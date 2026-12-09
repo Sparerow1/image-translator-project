@@ -1,0 +1,60 @@
+# Desktop UI and review editor
+
+## What it does
+
+The PySide6 desktop shell (`PLAN.md` "Architecture", "Review UI"):
+
+- Import 1–10 PNG/JPG images, pick the target language (ZH/EN) and a series
+  name. The source is always Japanese, shown as a fixed "source: JA" label
+  (the Manga/Manhwa toggle was removed on 2026-12-09).
+- Run translation off the GUI thread with a progress bar and per-region
+  overlay previews on the canvas.
+- Optional **review editor**: when enabled the run pauses before
+  restore/typeset; the user edits OCR text and translation per region, toggles
+  per-region SFX, sees confidence/flag indicators, then clicks **Continue**.
+- Export the typeset pages.
+- Settings dialog: per-stage model dropdowns (from the registry), translation
+  provider, API keys (stored via keyring), GPU/review/SFX toggles.
+
+## How it's implemented
+
+- `image_translator/ui/main_window.py` — `MainWindow` composing the splitter
+  of `JobQueue | ImageCanvas | ReviewPanel`, controls row, threaded job
+  wiring, and the review pause/resume.
+- `ui/image_canvas.py` — `ImageCanvas` (QGraphicsView) with selectable,
+  drag-movable `RegionItem` overlays (dialogue vs SFX colors); emits
+  `region_selected` / `region_changed`.
+- `ui/review_panel.py` — `ReviewPanel`; edits are staged and committed on
+  **Apply** (non-destructive); flagged regions marked with ⚠.
+- `ui/job_queue.py`, `ui/settings_dialog.py`, `ui/worker.py`
+  (`PipelineWorker` QThread), `app.py`, `__main__.py`.
+- The UI never imports model libraries directly — it goes through
+  `services/` and `ModelRegistry` (backend stays Qt-free).
+
+See `docs/reference/image_translator/ui.md`.
+
+## Configuration
+
+- `AppConfig` (persisted JSON via `platformdirs`); `review_before_render`,
+  `translate_sfx`, `compute_prefer_gpu`, model/provider selections.
+- API keys via `keyring_store` (never in config/logs). On boxes with no OS
+  keyring backend (common on WSL/headless), Settings still opens and **saving a
+  key works**: it's kept in the process environment for the session (an info
+  dialog explains it isn't persisted), and reads fall back to the
+  `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` env vars — so translation works
+  immediately. To persist across launches, set the env var before starting or
+  install a keyring backend.
+
+## Testing
+
+- `tests/e2e/test_app_flow.py` (pytest-qt, offscreen): content-type locks
+  source language; full import→translate→export with a written file and
+  region count > 0; review-pause→continue.
+- Run with `QT_QPA_PLATFORM=offscreen` (and system GL libs on
+  `LD_LIBRARY_PATH` where not installed — see `docs/PROGRESS.md`).
+
+## Status
+
+Phase 1 shell + Phase 4 review editor: **complete & tested**. PyInstaller
+packaging and a dedicated glossary-management panel remain
+(see `docs/PROGRESS.md`).

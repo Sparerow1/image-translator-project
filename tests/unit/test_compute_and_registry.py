@@ -1,0 +1,96 @@
+"""Unit tests for compute backends and the model registry."""
+
+from __future__ import annotations
+
+import pytest
+
+from image_translator.compute import CPUBackend, available_backends, backend, detect_backend
+from image_translator.errors import RegistryError
+from image_translator.models.enums import Stage
+from image_translator.registry.builtin import build_default_registry
+from image_translator.registry.registry import ModelRegistry
+
+
+class FakeGPUBackend:
+    name = "cuda"
+    torch_device = "cuda"
+
+    def is_available(self) -> bool:
+        return True
+
+    def to_device(self, model):
+        return model
+
+
+def test_cpu_backend_always_available():
+    assert CPUBackend().is_available() is True
+
+
+def test_detect_backend_falls_back_to_cpu_without_gpu(monkeypatch):
+    # Simulate a machine with no usable GPU regardless of the local torch build.
+    monkeypatch.setattr(backend, "_cuda_is_available", lambda: False)
+    assert detect_backend(prefer_gpu=True).name == "cpu"
+
+
+def test_detect_backend_cpu_when_gpu_not_preferred():
+    assert detect_backend(prefer_gpu=False).name == "cpu"
+
+
+def test_gpu_probe_does_not_leak_cuda_warning():
+    # Probing GPU availability (e.g. with an old/unusable driver) must not emit
+    # the noisy torch CUDA UserWarning to the user.
+    import warnings
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        detect_backend(prefer_gpu=True)
+    cuda_warnings = [w for w in caught if "CUDA" in str(w.message)]
+    assert cuda_warnings == []
+
+
+def test_available_backends_includes_cpu():
+    names = [b.name for b in available_backends()]
+    assert "cpu" in names
+
+
+def test_registry_duplicate_registration_raises():
+    reg = ModelRegistry()
+    reg.register(Stage.DETECTION, "x", lambda c: object())
+    with pytest.raises(RegistryError):
+        reg.register(Stage.DETECTION, "x", lambda c: object())
+
+
+def test_registry_create_unknown_raises():
+    reg = ModelRegistry()
+    with pytest.raises(RegistryError):
+        reg.create(Stage.OCR, "missing", CPUBackend())
+
+
+def test_gpu_only_model_hidden_on_cpu_visible_on_gpu():
+    reg = ModelRegistry()
+    reg.register(Stage.RESTORATION, "gpu_model", lambda c: object(), gpu_only=True)
+    assert "gpu_model" not in reg.available(Stage.RESTORATION, CPUBackend())
+    assert "gpu_model" in reg.available(Stage.RESTORATION, FakeGPUBackend())
+
+
+def test_gpu_only_create_on_cpu_raises():
+    reg = ModelRegistry()
+    reg.register(Stage.RESTORATION, "gpu_model", lambda c: object(), gpu_only=True)
+    with pytest.raises(RegistryError):
+        reg.create(Stage.RESTORATION, "gpu_model", CPUBackend())
+
+
+def test_default_registry_has_japanese_manga_models_only():
+    reg = build_default_registry()
+    cpu = CPUBackend()
+    assert reg.available(Stage.DETECTION, cpu) == ["ctd", "opencv"]
+    assert reg.available(Stage.OCR, cpu) == ["manga_ocr"]
+    assert reg.available(Stage.RESTORATION, cpu) == [
+        "aot", "lama_large", "lama_mpe", "opencv_inpaint"]
+
+
+def test_default_registry_resolves_plan_defaults():
+    reg = build_default_registry()
+    for stage, model_id in [(Stage.DETECTION, "ctd"), (Stage.OCR, "manga_ocr"),
+                            (Stage.RESTORATION, "lama_mpe")]:
+        assert (stage, model_id) in reg

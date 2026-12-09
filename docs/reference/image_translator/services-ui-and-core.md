@@ -1,0 +1,55 @@
+# `image_translator/` — services, UI, and core modules
+
+## `services/pipeline_service.py`
+
+- `build_translation_provider(config, target_lang)` — resolves the
+  translation provider: `auto` → Sakura for ZH (JA→ZH-only model), Ollama
+  (Qwen 2.5 by default) for EN; or a named provider (`sakura`, `ollama`,
+  `transformers`, `claude`, `openai`). Unknown names raise `ValueError`.
+- `build_translation_orchestrator(config, target_lang)` — provider +
+  temperature (local vs cloud).
+- `PipelineService(config, *, registry=None, compute=None)` — shares a
+  registry + compute backend; `create_workspace(slug)`,
+  `create_orchestrator(job, ...)` returns a fully wired
+  `PipelineOrchestrator` (RAG optional — runs without it if unavailable).
+
+## `ui/` (PySide6)
+
+- `main_window.MainWindow(*, config, service, orchestrator_factory=None)` —
+  the shell; controls (fixed "source: JA" label, target, series),
+  splitter (`JobQueue | ImageCanvas | ReviewPanel`), threaded run with review
+  pause/resume, Settings. Public methods used by tests: `open_image`,
+  `set_target_lang`, `set_output_dir`,
+  `start_translation`, `export_current`; attrs `last_job_finished`,
+  `last_error`, `canvas`.
+- `image_canvas.ImageCanvas` / `RegionItem` — page view + selectable,
+  drag-movable region overlays; `region_selected`/`region_changed` signals.
+- `review_panel.ReviewPanel` — per-region editor; staged edits committed on
+  Apply; `applied`/`sfx_toggled`/`region_picked` signals.
+- `job_queue.JobQueue`, `settings_dialog.SettingsDialog`,
+  `worker.PipelineWorker` (QThread; `run`/`resume`/`cancel`, signals
+  `progress`/`region_ready`/`review_ready`/`finished`/`failed`).
+
+## Core modules
+
+- `config.py` — paths (`config_dir`, `cache_dir`, `models_cache_dir`,
+  `workspaces_dir`), `AppConfig`/`ModelSelection`/`ProviderSettings`
+  (save/load JSON via `platformdirs`). `ModelSelection` has `detector`
+  (`ctd`), `ocr` (`manga_ocr`), `restorer` (`lama_mpe`); its
+  `_migrate_legacy` before-validator maps pre-rescope configs (`ocr_manga` →
+  `ocr`, removed model ids → defaults; Korean/content-type keys are ignored).
+- `errors.py` — domain exceptions (`ModelLoadError`,
+  `ProviderUnavailableError`, `RegistryError`, `TranslationError`,
+  `PipelineError`, `ConfigError`).
+- `keyring_store.py` — `set/get/has/delete_api_key` + `env_var_for(provider)`.
+  The OS keyring is the store; reads degrade gracefully and fall back to a
+  per-provider env var (`OPENAI_API_KEY`/`ANTHROPIC_API_KEY`) when no keyring
+  backend is available, so the app never crashes on headless/WSL boxes.
+  `set_api_key` returns `"keyring"` when persisted, or — when no keyring backend
+  exists — sets the provider's env var **for the current process only**
+  (in-memory, not written to disk) and returns `"session"` so translation works
+  this run; it raises `ProviderUnavailableError` only when there is also no
+  env-var fallback for the provider. Secrets are never written to a plaintext
+  config file or logged.
+- `app.py` / `__main__.py` — `run()` and the `python -m image_translator`
+  entry point.

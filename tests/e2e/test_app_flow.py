@@ -1,0 +1,162 @@
+"""End-to-end UI flow tests (pytest-qt, offscreen, fake providers).
+
+Drives the user-visible flow: import -> translate (Japanese source is fixed)
+-> export. Asserts on outcomes (file written, regions present),
+not pixel-perfect rendering (``python-testing`` e2e guidance).
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from image_translator.compute import CPUBackend
+from image_translator.config import AppConfig, ModelSelection
+from image_translator.pipeline.orchestrator import PipelineOrchestrator
+from image_translator.providers.translation.fake import FakeTranslationProvider
+from image_translator.services.pipeline_service import PipelineService
+from image_translator.translation.orchestrator import TranslationOrchestrator
+
+pytestmark = pytest.mark.e2e
+
+
+@pytest.fixture
+def window(qtbot, fake_registry):
+    from image_translator.ui.main_window import MainWindow
+
+    registry, _ = fake_registry
+    config = AppConfig(models=ModelSelection(
+        detector="fake", ocr="fake", restorer="fake"))
+    service = PipelineService(config, registry=registry, compute=CPUBackend())
+
+    def factory(job):
+        return PipelineOrchestrator(
+            registry=registry, compute=CPUBackend(),
+            translation=TranslationOrchestrator(FakeTranslationProvider(target_tag="en")),
+            workspace=None)
+
+    win = MainWindow(config=config, service=service, orchestrator_factory=factory)
+    qtbot.addWidget(win)
+    return win
+
+
+def test_source_language_is_fixed_to_japanese(window):
+    assert "JA" in window.source_label.text()
+    # No content-type switch: the manga/manhwa toggle was removed.
+    assert not hasattr(window, "content_combo")
+
+
+def test_full_translation_flow(qtbot, window, make_image, tmp_path):
+    window.set_output_dir(tmp_path)
+    window.open_image(make_image())
+    window.start_translation(target_lang="en")
+
+    qtbot.waitUntil(lambda: window.last_job_finished, timeout=15_000)
+
+    assert window.last_error is None
+    assert window.canvas.region_count() > 0
+
+    output = tmp_path / "exported.png"
+    window.export_current(output)
+    assert output.exists()
+
+
+def test_settings_dialog_opens_without_keyring_backend(qtbot, monkeypatch):
+    """Regression: opening Settings crashed when no OS keyring backend exists."""
+    from image_translator import keyring_store
+    from image_translator.compute import CPUBackend
+    from image_translator.config import AppConfig
+    from image_translator.registry.builtin import build_default_registry
+    from image_translator.ui.settings_dialog import SettingsDialog
+
+    class _Errors:
+        class KeyringError(Exception):
+            pass
+
+        class NoKeyringError(KeyringError):
+            pass
+
+    class _NoBackend:
+        errors = _Errors
+
+        def get_password(self, *a):
+            raise self.errors.NoKeyringError("no backend")
+
+        def set_password(self, *a):
+            raise self.errors.NoKeyringError("no backend")
+
+        def delete_password(self, *a):
+            raise self.errors.NoKeyringError("no backend")
+
+    backend = _NoBackend()
+    monkeypatch.setattr(keyring_store, "_keyring_module", lambda: backend)
+    monkeypatch.setattr(keyring_store, "_keyring_required", lambda: backend)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    dialog = SettingsDialog(AppConfig(), build_default_registry(), CPUBackend())
+    qtbot.addWidget(dialog)  # construction must not raise
+
+
+def test_save_key_without_keyring_uses_session_env(qtbot, monkeypatch):
+    """Saving a key with no keyring backend stores it for the session (no error)."""
+    import os
+
+    from PySide6.QtWidgets import QLineEdit, QMessageBox
+
+    from image_translator import keyring_store
+    from image_translator.compute import CPUBackend
+    from image_translator.config import AppConfig
+    from image_translator.keyring_store import get_api_key
+    from image_translator.registry.builtin import build_default_registry
+    from image_translator.ui.settings_dialog import SettingsDialog
+
+    class _Errors:
+        class KeyringError(Exception):
+            pass
+
+        class NoKeyringError(KeyringError):
+            pass
+
+    class _NoBackend:
+        errors = _Errors
+
+        def get_password(self, *a):
+            raise self.errors.NoKeyringError("no backend")
+
+        def set_password(self, *a):
+            raise self.errors.NoKeyringError("no backend")
+
+    backend = _NoBackend()
+    monkeypatch.setattr(keyring_store, "_keyring_module", lambda: backend)
+    monkeypatch.setattr(os, "environ", dict(os.environ))  # isolated, auto-restored
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "information",
+                        staticmethod(lambda *a, **k: shown.append("information")))
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: shown.append("warning")))
+
+    dialog = SettingsDialog(AppConfig(), build_default_registry(), CPUBackend())
+    qtbot.addWidget(dialog)
+    edit = QLineEdit()
+    edit.setText("sk-ant-session")
+    dialog._save_key("claude", edit)
+
+    assert shown == ["information"]            # not the dead-end warning
+    assert get_api_key("claude") == "sk-ant-session"  # usable this session
+
+
+def test_review_pause_then_continue(qtbot, window, make_image, tmp_path):
+    window._config.review_before_render = True
+    window.set_output_dir(tmp_path)
+    window.open_image(make_image())
+    window.start_translation(target_lang="en")
+
+    # Pipeline pauses for review: Continue becomes enabled, panel is populated.
+    qtbot.waitUntil(lambda: window.continue_btn.isEnabled(), timeout=15_000)
+    assert window.review_panel._list.count() > 0
+
+    window._on_continue()
+    qtbot.waitUntil(lambda: window.last_job_finished, timeout=15_000)
+    assert window.last_error is None

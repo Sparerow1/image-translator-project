@@ -1,0 +1,82 @@
+[project]
+name = "image-translator"
+version = "0.1.0"
+description = "Desktop app that visually translates Japanese manga into English or Chinese"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.24",
+    "opencv-python-headless>=4.8",
+    "pillow>=10.0",
+    "pydantic>=2.0",
+    "platformdirs>=4.0",
+]
+
+[project.optional-dependencies]
+app = [
+    "PySide6>=6.6",
+    "keyring>=24.0",
+]
+rag = [
+    "chromadb>=0.5",
+    "sentence-transformers>=2.2",
+]
+cloud = [
+    "anthropic>=0.40",
+    "openai>=1.0",
+]
+local-llm = [
+    "ollama>=0.3",
+    "transformers>=4.40",
+]
+ocr-manga = [
+    "manga-ocr>=0.1",
+    "torch>=2.0",
+]
+detect = [
+    "torch>=2.0",
+    "torchvision>=0.15",
+]
+restore = [
+    "torch>=2.0",
+]
+app-all = [
+    "image-translator[app,rag,cloud,ocr-manga]",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-qt>=4.2",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+image-translator = "image_translator.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["image_translator*"]
+
+[tool.setuptools.package-data]
+image_translator = ["resources/**/*"]
+
+[tool.pytest.ini_options]
+markers = [
+    "integration: multi-stage pipeline tests",
+    "e2e: full app/UI flow, slower",
+]
+addopts = "-ra"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# str+Enum mixin kept for Python 3.10 compatibility (StrEnum is 3.11+).
+ignore = ["UP042"]

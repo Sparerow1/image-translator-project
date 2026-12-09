@@ -1,0 +1,81 @@
+# image-translator
+
+Open-source desktop app (PySide6) that visually translates **Japanese manga**
+into **English** or **Chinese (Simplified)**.
+
+It runs on **upstream pre-trained models**; no custom training is involved.
+
+| Stage | Default | Fallback |
+|-------|---------|----------|
+| Detection | CTD | OpenCV speech-bubble detector (no weights) |
+| OCR | MangaOCR | — |
+| Restoration | LaMa MPE (alternates: AOT, big-LaMa) | OpenCV inpaint (no weights) |
+| Translation | `auto`: Sakura (→ZH) / Ollama (→EN), or Claude / OpenAI | — |
+
+## The app (`image_translator/`)
+
+Backend layers (`models`, `compute`, `registry`, `providers`, `pipeline`,
+`translation`, `rag`, `typeset`, `services`) are Qt-free; the `ui` layer drives
+them off the GUI thread. The pipeline is
+**detect → crop → ocr → translate (multi-agent + RAG) → [review] → restore →
+typeset → export**.
+
+### Install
+
+```bash
+pip install -e .[app-all,dev]   # UI + RAG + cloud LLMs + MangaOCR + test tools
+# optional extras: [detect] [restore] (torch, for CTD / LaMa) [local-llm] (Ollama, transformers)
+```
+
+Or install everything the app uses with:
+
+```bash
+pip install -r requirements.txt
+```
+
+On Linux the Qt runtime needs system GL libraries:
+`sudo apt-get install -y libegl1 libgl1 libxkbcommon0`.
+
+### Run
+
+```bash
+python -m image_translator        # or: image-translator, or ./run-image-translator.sh
+```
+
+Pick a target language (EN/ZH; the source is always Japanese) and a series
+name, import 1–10 PNG/JPG pages, and translate. Enable *Review before render*
+in Settings to edit OCR/translation and per-region SFX before typesetting. API
+keys are stored in the OS keyring.
+
+**Runs without model downloads:** if the CTD or LaMa MPE weights aren't
+installed, the pipeline automatically falls back to the built-in weightless
+**OpenCV** detection and inpainting and shows a note instead of failing.
+MangaOCR (`[ocr-manga]`) is required for OCR. Translation needs a configured
+provider (a local server or a cloud API key); without one, regions are flagged
+for review rather than failing the job. See
+**[docs/features/offline-fallback.md](docs/features/offline-fallback.md)**.
+
+### Test
+
+```bash
+pytest                 # unit + integration + e2e (offscreen Qt)
+pytest -m "not e2e"    # fast loop (no UI)
+ruff check .
+```
+
+Tests run offline with fake providers (no model weights, no network). e2e UI
+tests use `pytest-qt` with `QT_QPA_PLATFORM=offscreen`. Tests that need a real
+page use local images in `samples/ja/` (gitignored) and skip if absent.
+
+Implementation status and per-feature/per-file docs:
+**[docs/PROGRESS.md](docs/PROGRESS.md)**, `docs/features/`, `docs/reference/`.
+
+## Plan
+
+Full product spec: **[PLAN.md](PLAN.md)**. Note: it still describes the earlier
+manga + manhwa scope and a custom-training track; see `docs/PROGRESS.md` →
+"PLAN.md drift" for what changed.
+
+## License
+
+MIT

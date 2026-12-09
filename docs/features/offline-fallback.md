@@ -1,0 +1,73 @@
+# Offline operation and graceful model fallback
+
+## What it does
+
+The app runs **end-to-end without any model downloads or network**, and never
+pops an error dialog just because a high-quality upstream model isn't
+installed. When the user's selected detector or restorer can't load (missing
+weights or heavy deps), the pipeline automatically falls back to a built-in
+**weightless OpenCV** provider and shows a small status note instead of
+failing the job. Translation failures (e.g. no LLM server configured) flag the
+affected region for review rather than aborting.
+
+This means: import images → Translate → you get detected regions, OCR text
+(Japanese via MangaOCR), cleared bubbles, and an exported image, even on a
+fresh machine with no GPU and no model weights.
+
+## How it's implemented
+
+- **Weightless providers**
+  - `OpenCVDetector` (`providers/detection.py`, id `opencv`) — speech-bubble
+    detection (Otsu threshold → flood-fill page background → keep enclosed
+    bubble interiors with text). Real region boxes, no weights; finds ~15–30
+    dialogue bubbles per manga page. Open/borderless narration and SFX are not
+    detected (wire upstream CTD for that).
+  - `OpenCVInpaintRestorer` (`providers/restoration.py`, id `opencv_inpaint`)
+    — `cv2.inpaint` text removal, no weights.
+- **No OCR fallback** — MangaOCR is the only OCR engine. If it is unavailable
+  the job fails with `PipelineError("OCR unavailable: …")` (the EasyOCR
+  fallback was removed with Korean support on 2026-12-09).
+- **Fallback ids** live in `registry/builtin.py`
+  (`FALLBACK_DETECTOR = "opencv"`, `FALLBACK_RESTORER = "opencv_inpaint"`).
+- **Graceful fallback** in `pipeline/orchestrator.py`: `_detect()` / `_inpaint()`
+  catch `ProviderUnavailableError` / `ModelLoadError` from the selected model,
+  create the registered fallback via the registry, emit a `StageResult` note,
+  and reuse the fallback for the rest of the run. If the *selected* model is
+  already the OpenCV fallback, the error propagates as `PipelineError` (no
+  fallback loop).
+- **Quiet GPU probe** (`compute/backend.py` `_cuda_is_available()`): probes
+  `torch.cuda.is_available()` with warnings suppressed and exceptions caught,
+  so an old/unusable GPU driver falls back to CPU without the noisy torch
+  UserWarning.
+- **Per-region translation failures** are caught in `_translate_region` and
+  flagged `needs_review` (empty translation), so a missing LLM server/key does
+  not crash the job.
+
+See `docs/reference/image_translator/providers.md`,
+`docs/reference/image_translator/compute.md`,
+`docs/reference/image_translator/pipeline.md`.
+
+## Configuration
+
+- PLAN.md defaults are unchanged (detector `ctd`, restorer `lama_mpe`); the
+  OpenCV providers are **alternates/fallbacks**, also directly selectable in
+  Settings (labelled "… (no weights)").
+- Install higher-quality upstream models with the extras
+  (`[detect]`, `[restore]`) to replace the
+  fallbacks.
+
+## Testing
+
+- `tests/unit/test_opencv_providers.py` — OpenCV detector finds regions /
+  infers orientation / blank → none; inpaint clears masked text, preserves
+  unmasked pixels, both telea/ns methods.
+- `tests/integration/test_pipeline_fallback.py` — pipeline falls back to
+  OpenCV and completes with a note; no fallback loop when OpenCV itself is
+  selected and fails.
+- `tests/unit/test_compute_and_registry.py::test_gpu_probe_does_not_leak_cuda_warning`.
+
+## Status
+
+Complete & tested. The OpenCV providers are intentionally lower-fidelity than
+CTD/LaMa — they exist so the app always works; wire the upstream models for
+best quality (see `docs/PROGRESS.md`).

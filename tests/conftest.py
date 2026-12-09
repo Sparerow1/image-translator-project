@@ -1,0 +1,141 @@
+"""Shared pytest fixtures for the Image Translator test suite.
+
+Backend tests run fully offline with fakes (no model weights, no network).
+UI/e2e tests use ``pytest-qt`` with the offscreen Qt platform.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from image_translator.compute import CPUBackend  # noqa: E402
+from image_translator.models.enums import Stage  # noqa: E402
+from image_translator.pipeline.orchestrator import PipelineOrchestrator  # noqa: E402
+from image_translator.providers.detection import FakeDetector  # noqa: E402
+from image_translator.providers.ocr import FakeOCRProvider  # noqa: E402
+from image_translator.providers.restoration import FakeRestorer  # noqa: E402
+from image_translator.providers.translation.fake import (  # noqa: E402
+    FakeTranslationProvider,
+)
+from image_translator.registry.registry import ModelRegistry  # noqa: E402
+from image_translator.translation.orchestrator import (  # noqa: E402
+    TranslationOrchestrator,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+JA_SAMPLE_DIR = PROJECT_ROOT / "samples" / "ja"
+
+
+@pytest.fixture
+def make_image(tmp_path):
+    """Factory creating a small RGB PNG on disk and returning its path."""
+
+    def _make(name: str = "page.png", size: tuple[int, int] = (200, 300),
+              color: tuple[int, int, int] = (240, 240, 240)) -> Path:
+        path = tmp_path / name
+        Image.new("RGB", size, color).save(path)
+        return path
+
+    return _make
+
+
+@pytest.fixture
+def sample_image_ja() -> Path:
+    """A real Japanese sample page; skip if local samples are absent."""
+    pages = sorted(JA_SAMPLE_DIR.glob("*.png")) + sorted(JA_SAMPLE_DIR.glob("*.jpg"))
+    if not pages:
+        pytest.skip("No local Japanese sample images present")
+    return pages[0]
+
+
+@pytest.fixture
+def fake_translation() -> TranslationOrchestrator:
+    """A translation orchestrator backed by the deterministic fake provider."""
+    return TranslationOrchestrator(FakeTranslationProvider(target_tag="en"))
+
+
+@pytest.fixture
+def fake_registry():
+    """A :class:`ModelRegistry` populated with fakes for every stage.
+
+    Returns ``(registry, model_selection_kwargs)``.
+    """
+    registry = ModelRegistry()
+    registry.register(Stage.DETECTION, "fake",
+                      lambda c: FakeDetector(region_count=2))
+    registry.register(Stage.OCR, "fake",
+                      lambda c: FakeOCRProvider({0: "こんにちは", 1: "世界"}))
+    registry.register(Stage.RESTORATION, "fake", lambda c: FakeRestorer())
+    selection = {"detector": "fake", "ocr": "fake", "restorer": "fake"}
+    return registry, selection
+
+
+@pytest.fixture
+def fake_orchestrator(fake_registry, fake_translation):
+    """A :class:`PipelineOrchestrator` wired entirely from fakes (no RAG)."""
+    registry, _ = fake_registry
+    return PipelineOrchestrator(registry=registry, compute=CPUBackend(),
+                                translation=fake_translation, workspace=None)
+
+
+class _FakeKeyringErrors:  # mimic the ``keyring.errors`` namespace
+    class KeyringError(Exception):
+        pass
+
+    class PasswordDeleteError(KeyringError):
+        pass
+
+    class NoKeyringError(KeyringError):
+        pass
+
+
+class FakeKeyring:
+    """In-memory stand-in for the ``keyring`` module used in tests."""
+
+    errors = _FakeKeyringErrors
+
+    def __init__(self) -> None:
+        self._store: dict[tuple[str, str], str] = {}
+
+    def set_password(self, service: str, name: str, value: str) -> None:
+        self._store[(service, name)] = value
+
+    def get_password(self, service: str, name: str) -> str | None:
+        return self._store.get((service, name))
+
+    def delete_password(self, service: str, name: str) -> None:
+        if (service, name) not in self._store:
+            raise self.errors.PasswordDeleteError()
+        del self._store[(service, name)]
+
+
+class NoBackendKeyring:
+    """Stand-in keyring whose backend is unavailable (raises NoKeyringError)."""
+
+    errors = _FakeKeyringErrors
+
+    def set_password(self, service: str, name: str, value: str) -> None:
+        raise self.errors.NoKeyringError("no backend")
+
+    def get_password(self, service: str, name: str) -> str | None:
+        raise self.errors.NoKeyringError("no backend")
+
+    def delete_password(self, service: str, name: str) -> None:
+        raise self.errors.NoKeyringError("no backend")
+
+
+@pytest.fixture
+def fake_keyring(monkeypatch):
+    """Patch ``keyring_store`` to use an in-memory keyring."""
+    from image_translator import keyring_store
+
+    fake = FakeKeyring()
+    monkeypatch.setattr(keyring_store, "_keyring_module", lambda: fake)
+    monkeypatch.setattr(keyring_store, "_keyring_required", lambda: fake)
+    return fake

@@ -1,0 +1,58 @@
+"""Integration tests for the review pause and provider/service resolution."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from image_translator.config import AppConfig, ModelSelection
+from image_translator.models.enums import TargetLang
+from image_translator.models.job import TranslationJob
+from image_translator.models.regions import TranslationResult
+from image_translator.providers.translation.claude import ClaudeProvider
+from image_translator.providers.translation.ollama import OllamaProvider
+from image_translator.providers.translation.sakura import SakuraProvider
+from image_translator.services.pipeline_service import build_translation_provider
+
+pytestmark = pytest.mark.integration
+
+MODELS = ModelSelection(detector="fake", ocr="fake", restorer="fake")
+
+
+def _job(image_path, tmp_path):
+    return TranslationJob(job_id="rp", target_lang=TargetLang.EN, image_paths=[image_path],
+                          series_slug="demo", output_dir=tmp_path)
+
+
+def test_review_edits_persist_into_exported_output(fake_orchestrator, make_image,
+                                                   tmp_path):
+    job = _job(make_image(), tmp_path)
+    state = fake_orchestrator.create_state(job, MODELS)
+    list(fake_orchestrator.run_pre_review(state))
+
+    # Simulate a review edit on the first region.
+    page = state.pages[0]
+    page.translated[0] = replace(
+        page.translated[0],
+        translation=TranslationResult(text="EDITED LINE"), needs_review=False)
+
+    list(fake_orchestrator.resume_post_review(state))
+    assert state.result is not None
+    assert state.result.total_regions == 2
+    assert state.result.output_paths[0].exists()
+
+
+def test_provider_auto_selects_local_default_by_target_language():
+    # Sakura is a JA->ZH model and cannot produce English, so "auto" must not
+    # pick it for EN (regression: it used to be picked for every JA job).
+    config = AppConfig()  # provider="auto"
+    assert isinstance(build_translation_provider(config, TargetLang.ZH), SakuraProvider)
+    assert isinstance(build_translation_provider(config, TargetLang.EN), OllamaProvider)
+
+
+def test_provider_explicit_cloud_selection():
+    config = AppConfig()
+    config.providers.provider = "claude"
+    provider = build_translation_provider(config, TargetLang.EN)
+    assert isinstance(provider, ClaudeProvider)

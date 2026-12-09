@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Build / IDE
+dist/
+build/
+.idea/
+.vscode/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.benchmarks/
+
+# Sample images (local only)
+samples/
+tests/fixtures/**/*.png
+tests/fixtures/**/*.jpg
+tests/fixtures/**/*.jpeg
+tests/fixtures/**/manifest.local.json

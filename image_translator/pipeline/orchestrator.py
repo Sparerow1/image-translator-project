@@ -1,0 +1,327 @@
+"""PipelineOrchestrator: detect -> crop -> ocr -> translate -> [review] ->
+restore -> typeset -> export.
+
+Each stage is a plain callable (thread-agnostic; the UI runs it on a QThread).
+Progress streams as :class:`StageResult` items. The review step is modeled as a
+pause point: :meth:`run_pre_review` stops after translation and
+:meth:`resume_post_review` continues with possibly-edited regions — review is
+not a special-cased branch (``python-backend``).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..compute.backend import ComputeBackend
+from ..config import ModelSelection
+from ..errors import (
+    ModelLoadError,
+    PipelineError,
+    ProviderUnavailableError,
+    RegistryError,
+    TranslationError,
+)
+from ..models.enums import RegionKind, Stage
+from ..models.job import JobResult, TranslationJob
+from ..models.regions import OCRResult, Page, TextRegion, TranslatedRegion, TranslationResult
+from ..models.translation import GlossaryHit, PageContext
+from ..rag.workspace import SeriesWorkspace
+from ..registry.builtin import FALLBACK_DETECTOR, FALLBACK_RESTORER
+from ..registry.registry import ModelRegistry
+from ..translation.orchestrator import TranslationOrchestrator
+from ..typeset.engine import TypesetEngine, estimate_char_limit
+from .cropper import CropConfig, build_ocr_crops, build_restoration_mask
+from .export import export_image, output_path_for
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class StageResult:
+    """One progress event emitted by the pipeline."""
+
+    stage: str
+    percent: int
+    page_index: int
+    message: str = ""
+    region: TranslatedRegion | None = None
+
+
+@dataclass(slots=True)
+class JobState:
+    """Mutable state carried across the review pause for one job."""
+
+    job: TranslationJob
+    models: ModelSelection
+    pages: list[Page] = field(default_factory=list)
+    result: JobResult | None = None
+
+
+# Ordered stage list used to compute progress percentages.
+_STAGES = ["detect", "crop", "ocr", "translate", "restore", "typeset", "export"]
+
+
+class PipelineOrchestrator:
+    """Runs the full visual-translation pipeline for a job."""
+
+    def __init__(self, *, registry: ModelRegistry, compute: ComputeBackend,
+                 translation: TranslationOrchestrator,
+                 workspace: SeriesWorkspace | None = None,
+                 crop_config: CropConfig | None = None,
+                 typeset_engine: TypesetEngine | None = None) -> None:
+        self.registry = registry
+        self.compute = compute
+        self.translation = translation
+        self.workspace = workspace
+        self.crop_config = crop_config or CropConfig()
+        self.typeset = typeset_engine or TypesetEngine()
+
+    # --- top-level orchestration -----------------------------------------
+    def create_state(self, job: TranslationJob, models: ModelSelection) -> JobState:
+        """Initialize per-page state for a job (no heavy work yet)."""
+        pages = [Page(index=i, image_path=Path(p))
+                 for i, p in enumerate(job.image_paths)]
+        return JobState(job=job, models=models, pages=pages)
+
+    def run(self, job: TranslationJob, models: ModelSelection
+            ) -> Iterator[StageResult]:
+        """Run the entire pipeline without a review pause."""
+        state = self.create_state(job, models)
+        yield from self.run_pre_review(state)
+        yield from self.resume_post_review(state)
+
+    def run_pre_review(self, state: JobState) -> Iterator[StageResult]:
+        """Run detect -> crop -> ocr -> translate, filling ``state.pages``."""
+        detector = self._detector(state.models)
+        ocr = self._ocr(state)
+        crop_config = self._crop_config_for(ocr)
+        total = len(state.pages)
+        for page in state.pages:
+            image = self._load_image(page.image_path)
+            yield self._progress("detect", page.index, total, "Detecting text")
+            page.regions, detector, note = self._detect(detector, image, page.index,
+                                                        state.models.detector)
+            if note:
+                yield StageResult("detect", self._percent("detect", page.index, total),
+                                  page.index, note)
+
+            yield self._progress("crop", page.index, total, "Cropping regions")
+            page.crops = build_ocr_crops(image, page.regions, crop_config)
+
+            yield self._progress("ocr", page.index, total, "Recognizing text")
+            page.translated = []
+            ocr_by_region = self._run_ocr(ocr, page)
+
+            yield self._progress("translate", page.index, total, "Translating")
+            yield from self._translate_page(state.job, page, ocr_by_region, total)
+
+    def resume_post_review(self, state: JobState) -> Iterator[StageResult]:
+        """Run restore -> typeset -> export with the current region state."""
+        restorer = self._restorer(state.models)
+        total = len(state.pages)
+        result = JobResult(job_id=state.job.job_id)
+        for page in state.pages:
+            image = self._load_image(page.image_path)
+
+            yield self._progress("restore", page.index, total, "Restoring background")
+            mask = build_restoration_mask(image, page.regions)
+            restored, restorer, note = self._inpaint(restorer, image, mask,
+                                                     state.models.restorer)
+            if note:
+                yield StageResult("restore", self._percent("restore", page.index, total),
+                                  page.index, note)
+
+            yield self._progress("typeset", page.index, total, "Typesetting")
+            typeset = self.typeset.render_page(restored, image, page.translated)
+
+            yield self._progress("export", page.index, total, "Exporting")
+            out_path = output_path_for(Path(page.image_path), state.job.output_dir)
+            export_image(typeset, out_path)
+            result.output_paths.append(out_path)
+            result.total_regions += len(page.translated)
+            result.flagged_regions += sum(1 for t in page.translated if t.needs_review)
+        if self.workspace is not None:
+            result.pending_glossary = len(
+                self.workspace.pending(state.job.target_lang))
+        state.result = result
+
+    # --- stage helpers ----------------------------------------------------
+    def _translate_page(self, job: TranslationJob, page: Page,
+                        ocr_by_region: dict[int, OCRResult], total: int
+                        ) -> Iterator[StageResult]:
+        sibling_texts = tuple(o.text for o in ocr_by_region.values() if o.text.strip())
+        for region in page.regions:
+            ocr_result = ocr_by_region.get(region.id, OCRResult(text=""))
+            translated = self._translate_region(job, page, region, ocr_result,
+                                                 sibling_texts)
+            page.translated.append(translated)
+            yield StageResult("translate", self._percent("translate", page.index, total),
+                              page.index, "Translated region", region=translated)
+        self._update_glossary(job, page)
+
+    def _translate_region(self, job: TranslationJob, page: Page, region: TextRegion,
+                          ocr_result: OCRResult, sibling_texts: tuple[str, ...]
+                          ) -> TranslatedRegion:
+        target = job.target_lang
+        if region.kind is RegionKind.SFX and not job.translate_sfx:
+            return TranslatedRegion(
+                region=region, ocr=ocr_result,
+                translation=TranslationResult(text=""), target_lang=target.value)
+        glossary_hits = self._glossary_hits(ocr_result.text, target)
+        char_limit = estimate_char_limit(region.bbox, region.orientation)
+        try:
+            if region.kind is RegionKind.SFX:
+                out = self.translation.translate_sfx(ocr_result.text, target_lang=target)
+            else:
+                ctx = PageContext(
+                    page_index=page.index, source_lang=job.source_lang.value,
+                    target_lang=target.value,
+                    sibling_texts=tuple(t for t in sibling_texts if t != ocr_result.text),
+                    glossary_hits=glossary_hits, char_limit=char_limit)
+                out = self.translation.translate_region(
+                    ocr_result.text, region_id=region.id, source_lang=job.source_lang,
+                    target_lang=target, page_context=ctx)
+        except TranslationError as exc:
+            logger.warning("Translation failed for region %s: %s", region.id, exc)
+            return TranslatedRegion(
+                region=region, ocr=ocr_result,
+                translation=TranslationResult(text=""), target_lang=target.value,
+                needs_review=True, review_reasons=(f"translation_error: {exc}",))
+        return TranslatedRegion(
+            region=region, ocr=ocr_result,
+            translation=TranslationResult(text=out.text, confidence=out.confidence,
+                                          glossary_terms_used=out.glossary_terms_used),
+            target_lang=target.value, needs_review=out.needs_review,
+            review_reasons=out.review_reasons)
+
+    def _glossary_hits(self, text: str, target) -> tuple[GlossaryHit, ...]:
+        if self.workspace is None or not text.strip():
+            return ()
+        try:
+            return tuple(self.workspace.lookup(text, target, n_results=3, min_score=0.3))
+        except (ProviderUnavailableError, RuntimeError):
+            logger.debug("Glossary lookup unavailable", exc_info=True)
+            return ()
+
+    def _update_glossary(self, job: TranslationJob, page: Page) -> None:
+        """Incremental per-page RAG write (confidence-gated)."""
+        if self.workspace is None:
+            return
+        first_seen = f"job:{job.job_id} page:{page.index}"
+        for tr in page.translated:
+            if tr.region.kind is RegionKind.SFX or not tr.translation.text:
+                continue
+            try:
+                proposals = self.translation.propose_glossary(
+                    tr.ocr.text, tr.translation.text, source_lang=job.source_lang,
+                    target_lang=job.target_lang, first_seen=first_seen)
+            except TranslationError:
+                continue
+            for entry in proposals:
+                try:
+                    self.workspace.propose(entry, job.target_lang)
+                except (ProviderUnavailableError, RuntimeError):
+                    logger.debug("Glossary write skipped", exc_info=True)
+
+    def _crop_config_for(self, ocr) -> CropConfig:
+        """Disable crop rotation for OCR engines that read vertical natively.
+
+        MangaOCR handles vertical text directly, so pre-rotating its crops would
+        corrupt the reading; recognizers that only read horizontal text keep the
+        vertical-rotate behaviour.
+        """
+        if getattr(ocr, "handles_vertical", False) and self.crop_config.vertical_rotate:
+            from dataclasses import replace
+            return replace(self.crop_config, vertical_rotate=False)
+        return self.crop_config
+
+    @staticmethod
+    def _run_ocr(ocr, page: Page) -> dict[int, OCRResult]:
+        """Recognize each crop on ``page``, keyed by region id.
+
+        There is no OCR fallback: MangaOCR (the ``ocr-manga`` extra, included in
+        ``app-all``) is required, so an unavailable engine fails the job with a
+        clear :class:`PipelineError`.
+        """
+        results: dict[int, OCRResult] = {}
+        for crop in page.crops:
+            try:
+                results[crop.region_id] = ocr.recognize(crop)
+            except ProviderUnavailableError as exc:
+                raise PipelineError(f"OCR unavailable: {exc}") from exc
+        return results
+
+    def _detect(self, detector, image, page_index: int, selected_id: str):
+        """Detect, falling back to the weightless OpenCV detector if needed.
+
+        Returns ``(regions, detector_to_reuse, note)``. On fallback the OpenCV
+        detector is returned so later pages reuse it, and ``note`` carries a
+        user-visible message instead of raising an error dialog.
+        """
+        try:
+            return detector.detect(image), detector, None
+        except (ProviderUnavailableError, ModelLoadError) as exc:
+            if selected_id == FALLBACK_DETECTOR:
+                raise PipelineError(
+                    f"Detection unavailable on page {page_index}: {exc}") from exc
+            fallback = self._fallback(Stage.DETECTION, FALLBACK_DETECTOR, exc,
+                                      "Detection")
+            note = (f"'{selected_id}' detector unavailable — using the built-in "
+                    "OpenCV detector (no weights).")
+            logger.warning(note)
+            return fallback.detect(image), fallback, note
+
+    def _inpaint(self, restorer, image, mask, selected_id: str):
+        """Inpaint, falling back to OpenCV inpainting if the model is unavailable."""
+        try:
+            return restorer.inpaint(image, mask), restorer, None
+        except (ProviderUnavailableError, ModelLoadError) as exc:
+            if selected_id == FALLBACK_RESTORER:
+                raise PipelineError(f"Restoration unavailable: {exc}") from exc
+            fallback = self._fallback(Stage.RESTORATION, FALLBACK_RESTORER, exc,
+                                      "Restoration")
+            note = (f"'{selected_id}' restorer unavailable — using the built-in "
+                    "OpenCV inpainter (no weights).")
+            logger.warning(note)
+            return fallback.inpaint(image, mask), fallback, note
+
+    def _fallback(self, stage: Stage, model_id: str, cause: Exception, label: str):
+        """Create the registered weightless fallback for a stage, or re-raise."""
+        try:
+            return self.registry.create(stage, model_id, self.compute)
+        except RegistryError as exc:
+            raise PipelineError(f"{label} unavailable and no fallback registered: "
+                                f"{cause}") from exc
+
+    # --- model resolution -------------------------------------------------
+    def _detector(self, models: ModelSelection):
+        return self.registry.create(Stage.DETECTION, models.detector, self.compute)
+
+    def _ocr(self, state: JobState):
+        return self.registry.create(Stage.OCR, state.models.ocr, self.compute)
+
+    def _restorer(self, models: ModelSelection):
+        return self.registry.create(Stage.RESTORATION, models.restorer, self.compute)
+
+    @staticmethod
+    def _load_image(path: Path):
+        from PIL import Image
+        try:
+            return Image.open(path).convert("RGB")
+        except OSError as exc:
+            raise PipelineError(f"Could not open image {path}") from exc
+
+    @staticmethod
+    def _percent(stage: str, page_index: int, total: int) -> int:
+        stage_idx = _STAGES.index(stage)
+        per_page = 1 / max(1, total)
+        base = (page_index * per_page) + (stage_idx / len(_STAGES)) * per_page
+        return min(100, int(base * 100))
+
+    def _progress(self, stage: str, page_index: int, total: int, message: str
+                  ) -> StageResult:
+        return StageResult(stage, self._percent(stage, page_index, total),
+                           page_index, message)

@@ -1,0 +1,23 @@
+---
+description: Require model-training work to use the project training context file
+alwaysApply: true
+---
+
+# Model Training Context Rule
+
+For any task involving model training, fine-tuning, RunPod/cloud GPU setup,
+training data preparation, checkpoints, evaluation, or Track B training:
+
+1. Read `model_training_context.md` before taking action.
+2. Treat `model_training_context.md` as the source of truth for model-training
+   state, commands, environments, remote paths, failures/fixes, checkpoints,
+   metrics, and next steps.
+3. Update `model_training_context.md` after every meaningful model-training
+   action, including setup changes, commands run, errors, fixes, completed
+   uploads, active runs, checkpoint locations, and evaluation results.
+4. Do not rely only on chat history for model-training continuity.
+5. Keep `PLAN.md` read-only; record actual training status in
+   `model_training_context.md` and `docs/PROGRESS.md` when appropriate.
+
+If the user asks about model-training status or next actions, consult
+`model_training_context.md` first, then verify live remote state when needed.
