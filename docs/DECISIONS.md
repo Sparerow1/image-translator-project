@@ -1,0 +1,129 @@
+# Decisions
+
+Log of project-level decisions: what was decided, why, and what it commits us
+to. Newest first. `PLAN.md` is the original spec (read-only for agents);
+where a decision here contradicts it, this file and `docs/PROGRESS.md`
+describe the current reality until the user updates `PLAN.md`.
+
+Each entry: **Status** (Decided / Open / Superseded), **Context**,
+**Decision**, **Consequences**.
+
+---
+
+## D3 — Stay MIT; use only GPL-safe model integrations
+
+- **Date:** 2026-12-09
+- **Status:** Decided. License URLs and terms still to be verified in the
+  model spike (roadmap step 2).
+
+### Context
+
+The two models we want for higher quality come from GPL-3.0 projects:
+CTD (comic-text-detector) for detection and LaMa MPE (manga-image-translator)
+for text removal. This project is MIT. Copying GPL code into an app and
+distributing it makes the whole app GPL.
+
+Licensing has three separate layers:
+
+| Layer | Risk to MIT | Notes |
+|---|---|---|
+| **Code** (model definitions, post-processing) | High: copying it makes the app GPL | This is what we must avoid |
+| **Weights** (`.onnx` / `.pt` files) | Unclear: unsettled whether weights are copyrightable or covered by a repo's GPL | Avoid redistributing them |
+| **Training data** (Manga109) | Separate from GPL; applies on either route | Manga109's terms restrict commercial use; manga-ocr, CTD and likely the manga LaMa models were trained on it |
+
+Options considered:
+
+- **A. Stay MIT** with GPL-safe integrations (chosen).
+- **B. Relicense to GPL-3.0** and reuse manga-image-translator code directly.
+  Less work and no grey areas around code, but every fork must stay GPL.
+
+### Decision
+
+Stay **MIT**. Integrate models only in ways that copy no GPL code:
+
+- **Detection:** CTD's **ONNX export**, run via OpenCV's `cv2.dnn` (OpenCV is
+  already a dependency; no model code, no torch needed). We write our own
+  post-processing (output tensors → boxes, orientation, text mask).
+- **Text removal:** IOPaint's **anime-manga big-LaMa** TorchScript weights
+  (believed Apache-2.0) loaded with `torch.jit.load`, instead of LaMa MPE
+  (which needs GPL model code).
+
+### Consequences / rules
+
+1. **No code from comic-text-detector or manga-image-translator** is copied
+   or adapted. Post-processing is written from the model's output format
+   (tensor shapes and meaning), checked against real outputs from the spike.
+2. **Weights are never committed or bundled** in the repo or the installer.
+   They download on first run from the original source into
+   `~/.cache/image-translator/models/`, with a checksum check.
+3. Add **`THIRD_PARTY_MODELS.md`** (after the spike confirms sources):
+   each model, source URL, license, and the Manga109 non-commercial note.
+   The first-run download prompt links to it.
+4. **OpenCV fallbacks stay**, so the app works if a user declines a download.
+5. `PLAN.md`'s "Restoration: LaMa MPE (default)" will no longer hold once
+   big-LaMa is wired; record that as drift in `docs/PROGRESS.md`.
+6. Cost accepted: we write and maintain our own CTD post-processing, and
+   lose LaMa MPE specifically (anime-manga big-LaMa should be close; the
+   spike will confirm).
+
+### Still open
+
+- **Commercial use later?** Not decided. Doesn't change this decision, but
+  the Manga109 terms would matter for any paid product or service.
+- **Download on first run vs. bundling weights**: the rules above assume
+  download on first run; not yet explicitly confirmed by the user.
+
+---
+
+## D2 — Drop custom model training
+
+- **Date:** 2026-12-09
+- **Status:** Decided
+
+### Context
+
+"Track B" aimed to fine-tune custom detection/OCR/inpainting models. Results:
+the DBNet detector was good (hmean 0.934), but no OCR model met the CER ≤ 15%
+gate (best SAR ≈ 16.4% test CER; the BERT post-corrector made it worse).
+Upstream pre-trained models (manga-ocr, CTD, LaMa) already target manga.
+
+### Decision
+
+Drop all custom training. The app uses upstream pre-trained models only.
+
+### Consequences
+
+- Training code, datasets, checkpoints and training tests were removed from
+  the repo. The archive (`../image-translator-archive/`, 23 GB) was later
+  deleted, so that material is gone.
+- Remaining quality work is wiring upstream models (see D3), not training.
+
+---
+
+## D1 — Japanese manga only (EN + ZH targets)
+
+- **Date:** 2026-12-09
+- **Status:** Decided
+
+### Context
+
+The original plan covered Japanese manga and Korean manhwa. Korean added a
+content-type toggle, a separate OCR stack (PaddleOCR, which crashes on the
+dev machine, with an EasyOCR fallback), Korean translation defaults and
+webtoon-strip handling.
+
+### Decision
+
+Support **Japanese manga only**. Keep **both target languages** (English and
+Chinese) and **both local and cloud** translation providers.
+
+### Consequences
+
+- Removed: Manga/Manhwa toggle, `SourceLang.KO`, PaddleOCR, EasyOCR,
+  MIT-48px, CRAFT, Paddle-det, the OCR fallback, Korean samples and prompts.
+- MangaOCR is the only OCR engine (no fallback).
+- Translation `auto` now picks by target language: Sakura for ZH (it is
+  JA→ZH only), Ollama for EN.
+- The repo was flattened out of `model-fine-tune/` to the root.
+- `PLAN.md` still describes the old scope; see `docs/PROGRESS.md` →
+  "PLAN.md drift".

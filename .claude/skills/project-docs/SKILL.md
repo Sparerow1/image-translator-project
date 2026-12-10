@@ -24,6 +24,7 @@ quickly and keep agents — including subagents — aligned.
 | What a specific file/class/method does | `docs/reference/<path mirroring source tree>.md` |
 | How a feature/pipeline stage works end-to-end, what implements it, how it's tested | `docs/features/<feature-name>.md` |
 | What changed recently / open threads / PLAN.md drift | `docs/PROGRESS.md` (dated entries + "Open questions / PLAN.md drift") |
+| Why a scope/architecture/licensing choice was made (and the rules it imposes) | `docs/DECISIONS.md` |
 | App overview, install/run, default model table | `README.md` |
 | Coding/testing/UI conventions | `.claude/skills/*` (python-code-quality, pyside6-ui, python-backend, python-testing, translator-ui-design) |
 | Process rules | `.claude/rules/*` (build-and-test, qa-verification, documentation) |

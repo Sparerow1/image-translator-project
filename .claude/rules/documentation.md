@@ -24,6 +24,7 @@ and flag it to the user.
 ```
 docs/
 ├── PROGRESS.md            # single source of truth for done vs. remaining
+├── DECISIONS.md           # decision log: what was decided, why, rules it sets
 ├── reference/             # per-file docs, mirrors source tree
 │   └── <path/to/module>.md
 └── features/              # per-feature/pipeline-stage docs

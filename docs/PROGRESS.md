@@ -4,7 +4,26 @@ Live tracker for **what's done vs. what remains**, replacing edits to
 `PLAN.md` (which is read-only for agents — see
 `.claude/rules/documentation.md`). Every task that passes
 `.claude/rules/qa-verification.md` appends a dated entry here and updates
-"Remaining work" and "Open questions / PLAN.md drift" below.
+"Remaining work" and "Open questions / PLAN.md drift" below. Why things were
+decided lives in `docs/DECISIONS.md`.
+
+## Start here (next session)
+
+*Last updated 2026-12-09.*
+
+- **Where we are:** roadmap steps 0 (housekeeping) and 1 (licensing: stay
+  MIT, `docs/DECISIONS.md` D3) are done. The app works end to end with the
+  OpenCV fallbacks for detection and text removal.
+- **Next step:** roadmap step 2, the model spike (download CTD ONNX +
+  anime-manga big-LaMa, verify licenses/URLs, compare against OpenCV on
+  `samples/ja/`). The user **deferred it** on 2026-12-09 — confirm with them
+  before starting.
+- **Open questions for the user:** commercial use later? (Manga109 terms);
+  is downloading weights on first run OK? (assumed by D3).
+- **Uncommitted at end of session:** doc edits (`CLAUDE.md`,
+  `docs/PROGRESS.md`, `docs/DECISIONS.md`, `docs/features/ocr.md`,
+  `.claude/skills/project-docs/SKILL.md`, `.claude/rules/documentation.md`) —
+  the user commits.
 
 ## Status summary
 
@@ -20,13 +39,14 @@ Live tracker for **what's done vs. what remains**, replacing edits to
   detection/restoration models (CTD, LaMa MPE) are scaffolded but not wired;
   the pipeline falls back to the built-in OpenCV providers. **104 tests pass**
   (unit + integration + e2e), `ruff` clean.
-- **Archived (outside the repo):** training code, datasets, checkpoints,
+- **Archived, then deleted:** training code, datasets, checkpoints,
   training tests/docs, Korean samples/fixtures, the KO grammar skill, and the
-  old training virtualenv were moved to `../image-translator-archive/`
-  (nothing was deleted).
+  old training virtualenv were moved to `../image-translator-archive/`,
+  which was then deleted on 2026-12-09 (23 GB / ~215k files in OneDrive were hanging Windows Explorer). They are no longer available locally.
 - **Sample pages**: `samples/ja/` (gitignored; tests skip if absent).
 - **Process setup**: `.claude/rules/`, `.claude/skills/`, root `CLAUDE.md`.
-- **`docs/`**: this file plus `docs/reference/` (per-package API docs) and
+- **`docs/`**: this file, `docs/DECISIONS.md` (decision log: scope,
+  training, licensing), `docs/reference/` (per-package API docs) and
   `docs/features/` (per pipeline-stage/feature docs).
 
 ## What's implemented (per `PLAN.md` Implementation phases)
@@ -41,6 +61,24 @@ Live tracker for **what's done vs. what remains**, replacing edits to
 | 6 — Polish | Compute backends (CPU/CUDA/ROCm + quiet probe), graceful model fallback, config persistence + legacy-config migration, export | **Mostly done** — PyInstaller packaging not set up |
 | B — Fine-tuning | — | **Dropped** (2026-12-09); archived outside the repo |
 
+## Roadmap
+
+Agreed order of remaining work (2026-12-09). Each code step goes through
+build-and-test → independent QA → docs.
+
+| # | Step | Status |
+|---|------|--------|
+| 0 | Housekeeping: `git init`, fresh venv, update `PLAN.md` | **Done** (user) |
+| 1 | Licensing decision | **Done**: stay MIT, GPL-safe integrations only (`docs/DECISIONS.md` D3) |
+| 2 | Model spike: download CTD ONNX + anime-manga big-LaMa, verify licenses/URLs/checksums, compare vs OpenCV on `samples/ja/` | **Next** |
+| 3 | Wire CTD via `cv2.dnn` + own post-processing; first-run weight download; `THIRD_PARTY_MODELS.md` | To do |
+| 4 | Feed CTD's pixel text mask into restoration (instead of filled boxes) | To do |
+| 5 | Wire anime-manga big-LaMa restorer (OpenCV inpaint stays as fallback) | To do |
+| 6 | Page-level translation (one call per page, JSON out; optional single QA pass) | To do — changes `PLAN.md` translation design, needs user OK |
+| 7 | Glossary UI: Settings → Series Glossary panel + "N pending entries" banner | To do |
+| 8 | Optional: Nano Banana cloud restorer / SFX redraw provider | Optional |
+| 9 | PyInstaller packaging + GitHub release | To do |
+
 ## Remaining work / open questions
 
 - **Wire CTD and LaMa MPE** (next planned step). Their classes are structured
@@ -52,11 +90,14 @@ Live tracker for **what's done vs. what remains**, replacing edits to
     candidate route.
   - Restoration: `LaMaMPERestorer`, `AOTRestorer`, `LaMaRestorer`
     (`providers/restoration.py`).
-  - **Open question — licensing:** the upstream CTD / LaMa MPE code is
-    GPL-3.0 while this project is MIT. Candidate GPL-safe routes: CTD via its
-    ONNX export with our own post-processing; restoration via IOPaint's
-    anime-manga big-LaMa TorchScript weights instead of LaMa MPE. Needs a
-    user decision; licenses and URLs to be verified in a spike first.
+  - **Licensing (decided 2026-12-09, `docs/DECISIONS.md` D3):** stay MIT.
+    CTD via its ONNX export with our own post-processing; restoration via
+    IOPaint's anime-manga big-LaMa TorchScript weights instead of LaMa MPE.
+    No GPL code copied; weights downloaded on first run, never bundled.
+    Licenses and URLs still to be verified in the spike (roadmap step 2).
+  - **Open:** commercial use later? (Manga109 training-data terms restrict
+    commercial use.) Download-on-first-run for weights not yet explicitly
+    confirmed by the user.
 - **OCR has no fallback**: MangaOCR (`ocr-manga` extra, in `app-all`) is
   required; if missing, jobs fail with a clear `PipelineError`.
 - **Translation provider `auto`** now picks by target language: Sakura for ZH,
@@ -69,8 +110,6 @@ Live tracker for **what's done vs. what remains**, replacing edits to
   are not built.
 - **Embeddings**: `multilingual-e5-small` when `sentence-transformers` is
   installed; otherwise a deterministic offline hash embedding (weaker).
-- **Version control**: the project is not yet a git repository (user will
-  `git init`).
 
 ### PLAN.md drift
 
@@ -106,20 +145,37 @@ Live tracker for **what's done vs. what remains**, replacing edits to
   `LD_LIBRARY_PATH` to run the Qt/e2e tests. CI / packaging should install
   `libegl1 libgl1 libxkbcommon0` (and friends) the normal way.
 - The old `model-fine-tune/.venv` was a training environment without PySide6;
-  it was archived. Create a fresh venv with `pip install -e .[app-all,dev]`.
+  it was removed. Create a fresh venv with `pip install -e .[app-all,dev]`.
 
 ## Session log
 
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
-them now live in `../image-translator-archive/training/`.
+them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-09 — Progress tracking set up; spike deferred
+
+- Added `docs/DECISIONS.md` (decision log: D1 JA-only, D2 no training, D3
+  stay MIT) and the roadmap + "Start here" sections in this file.
+  `CLAUDE.md` now tells every session to read both files first and keep them
+  updated.
+- The model spike (roadmap step 2) was **deferred by the user**; nothing
+  started.
+
+### 2026-12-09 — Licensing decision: stay MIT
+
+- Decided to stay MIT and integrate CTD / LaMa only in GPL-safe ways (ONNX
+  CTD + own post-processing; IOPaint anime-manga big-LaMa instead of LaMa
+  MPE; no GPL code copied; weights downloaded at runtime, not bundled).
+  Recorded as D3 in `docs/DECISIONS.md` along with D1 (JA-only) and D2 (no
+  training). Added the roadmap above. No code changes.
 
 ### 2026-12-09 — Rescope to Japanese manga only; drop model training
 
 - **Archived** (moved to `../image-translator-archive/`): `training/`,
   `manga-fine-tune-datasets/`, `Train-SAR.md`, `model_training_context.md`,
   `data/`, `.benchmarks`, 16 training unit tests, `korean-sample/`,
-  `tests/fixtures/ko`, `grammar/ko.md`, Track B docs, the training venv.
+  `tests/fixtures/ko`, `grammar/ko.md`, Track B docs, the training venv. (The archive folder was deleted later the same day.)
 - **Flattened** `model-fine-tune/` into the repo root; `Japanese sample/` →
   `samples/ja/`.
 - **Code:** removed `ContentType`, `SourceLang.KO`, `ModelTrack`; added

@@ -51,5 +51,5 @@ CUDA when available). PaddleOCR, EasyOCR and MIT-48px were removed with the
 Japanese-only rescope (2026-12-09).
 
 Earlier custom OCR training (Track B) is no longer part of this project; its
-history is kept outside the repo in
-`../image-translator-archive/docs/features/ocr-with-track-b-history.md`.
+history was kept outside the repo in
+`../image-translator-archive/docs/features/ocr-with-track-b-history.md` (archive deleted 2026-12-09).

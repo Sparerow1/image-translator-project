@@ -11,15 +11,32 @@ Session log. Current implementation status and per-file/per-feature
 documentation live under `docs/` (see `.claude/rules/documentation.md`).
 The app runs on **upstream pre-trained models only**. Korean/manhwa support
 and custom model training (former "Track B") were dropped on 2026-12-09 and
-archived outside the repo (`../image-translator-archive/`). `PLAN.md` still
+archived to `../image-translator-archive/`, which was later deleted (also 2026-12-09). `PLAN.md` still
 describes the old scope; `docs/PROGRESS.md` → "PLAN.md drift" lists the
 differences.
+
+## Progress tracking (read first, update last)
+
+Two files track this project across sessions. **Read both at the start of
+every session**, before suggesting or doing any work:
+
+- **`docs/PROGRESS.md`** — what's done and what's next. Start with its
+  "Start here (next session)" section and the "Roadmap" table.
+- **`docs/DECISIONS.md`** — what was decided and why (scope, no training,
+  MIT licensing rules). Don't re-open a decided item unless the user asks;
+  follow the rules each decision sets (e.g. D3: never copy GPL code, never
+  bundle model weights).
+
+**Keep them current:** when work finishes, a step is deferred, or the user
+makes a decision, update `docs/PROGRESS.md` ("Start here", roadmap status,
+a dated session-log entry) and add or update the entry in
+`docs/DECISIONS.md` — even when no code changed.
 
 ## Workflow (always apply, in order)
 
 0. **Context first** — use `.claude/skills/project-docs` to find the
-   relevant `PLAN.md` section(s) and `docs/PROGRESS.md`'s latest entries
-   for this task's area before writing any code. Don't rely on memory of
+   relevant `PLAN.md` section(s), `docs/PROGRESS.md`'s latest entries and
+   `docs/DECISIONS.md` for this task's area before writing any code. Don't rely on memory of
    earlier decisions in a long session; the live files are the source of
    truth.
 1. **`.claude/rules/build-and-test.md`** — after any code change: app must
@@ -72,6 +89,7 @@ tests/                   # unit / integration / e2e — extend per python-testin
 samples/ja/              # JA sample pages, local-only/gitignored (detection/OCR/furigana coverage)
 docs/
   PROGRESS.md             # done vs. remaining, dated session entries, PLAN.md drift notes
+  DECISIONS.md            # decision log (scope, no training, MIT/GPL-safe model licensing)
   reference/              # per-file docs, mirrors source tree
   features/               # per-feature/pipeline-stage docs
 .claude/
