@@ -30,9 +30,21 @@ Thread-agnostic plain callables; the UI runs them on a QThread.
   `download_notice()` (if the provider has one and it returns text) as a
   `StageResult` message, via `_download_notice(provider)`.
 - `resume_post_review(state)` — restore→typeset→export; sets `state.result`.
+  The restoration mask is `build_restoration_mask(image,
+  _regions_to_clear(page), page.text_mask)`.
+- `_regions_to_clear(page) -> list[TextRegion]` — the regions whose original
+  text is erased: each `page.translated` entry with non-blank translation
+  text, using its own (possibly review-edited) region. This is the same set
+  the typesetter draws, so a region left untranslated (SFX with
+  `translate_sfx` off, a failed translation, text cleared in review) keeps its
+  original text instead of becoming an empty bubble.
+- `_run_detector(detector, image) -> (regions, text_mask)` — calls
+  `detect_with_mask` when the detector has it (CTD), else `detect` with
+  `text_mask=None`. `run_pre_review` stores the mask on `page.text_mask`.
 - Model resolution via the registry (`models.detector`, `models.ocr`,
   `models.restorer`).
-- **Graceful fallback**: `_detect()` / `_inpaint()` catch
+- **Graceful fallback**: `_detect()` (returns `(regions, text_mask,
+  detector, note)`) / `_inpaint()` catch
   `ProviderUnavailableError` / `ModelLoadError` from the selected
   detector / restorer and retry via the registry's fallback
   (`FALLBACK_DETECTOR` `opencv`, `FALLBACK_RESTORER` `opencv_inpaint`, from
@@ -49,7 +61,14 @@ Thread-agnostic plain callables; the UI runs them on a QThread.
 - `crop_region(image, region, config)` — pad + (vertical) rotate.
 - `build_ocr_crops(image, regions, config)` — one crop per region, **furigana
   never emitted**.
-- `build_restoration_mask(image, regions)` — L-mode mask incl. furigana ink.
+- `build_restoration_mask(image, regions, text_mask=None, *,
+  min_mask_pixels=8) -> Image` — mode-`L` erase mask (255 = erase). With a
+  pixel `text_mask` (page-sized `uint8`, 255 = ink), each region box and
+  furigana box gets only the ink inside it; ink outside every box is never
+  marked. A box with fewer than `min_mask_pixels` ink pixels, or every box when
+  there is no mask (or its shape doesn't match the page), is filled whole.
+  Box edges are inclusive, as with the old rectangle fill. No dilation here:
+  the restorer grows the mask (`mask_dilate_px`).
 
 ## `furigana.py`
 

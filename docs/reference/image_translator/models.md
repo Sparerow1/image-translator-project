@@ -27,7 +27,10 @@ pipeline stages. No torch, no PySide6.
 - `OCRResult`, `TranslationResult`.
 - `TranslatedRegion` — region + ocr + translation + `needs_review`/reasons;
   `region_id`, `flagged()`.
-- `Page` — per-image accumulator (`regions`, `crops`, `translated`).
+- `Page` — per-image accumulator (`regions`, `crops`, `translated`,
+  `text_mask`). `text_mask` is the detector's page-sized `uint8` pixel text
+  mask (CTD) or `None`; typed `object` to keep `models` free of a numpy
+  import.
 
 ## `translation.py`
 

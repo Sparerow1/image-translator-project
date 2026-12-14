@@ -9,18 +9,22 @@ via `ModelRegistry`; heavy deps are lazy-imported and raise
 ## `base.py` (protocols)
 
 - `TextDetector.detect(image) -> list[TextRegion]`
+- `MaskingTextDetector.detect_with_mask(image) -> (list[TextRegion],
+  np.ndarray)` — optional extension: also returns a page-sized `uint8` text
+  mask (255 = ink). CTD implements it; the orchestrator uses it when present.
 - `OCRProvider.recognize(crop) -> OCRResult`
 - `Restorer.inpaint(image, mask) -> Image`
 
 ## `detection.py`
 
 - `CTDDetector(device, confidence_threshold=0.2, nms_threshold=0.35,
-  input_size=1024, allow_download=True, cache_root=None, opener=None)`
+  input_size=1024, mask_threshold=0.3, allow_download=True, cache_root=None,
+  opener=None)`
   (default, id `ctd`) — runs CTD's **ONNX export through OpenCV `cv2.dnn`**
   (CPU only; no torch). The weights (`weights = CTD_ONNX`) download and are
   SHA-256-checked on the first `detect()` via `weights.ensure_weights`; the
   `cv2.dnn.Net` is then cached on the instance, and load + forward run under a
-  lock. Only the `blk` output is used (the `seg` pixel mask is roadmap step 4).
+  lock. Both outputs are used: `blk` → regions, `seg` → page text mask.
   `device` is accepted for factory uniformity but ignored.
   - `detect(image) -> list[TextRegion]` — letterbox → forward → 
     `decode_ctd_blocks` → reading order. Regions are `DIALOGUE`, orientation
@@ -28,6 +32,10 @@ via `ModelRegistry`; heavy deps are lazy-imported and raise
     when weights are unavailable (downloads off, network failure, bad
     checksum, file OpenCV can't load) — the orchestrator then falls back to
     `OpenCVDetector`.
+  - `detect_with_mask(image) -> (regions, text_mask)` — same regions as
+    `detect()` (which calls it), plus the page text mask decoded from the
+    `seg` output with `mask_threshold` (default 0.3). The mask covers all text
+    CTD sees, including text outside any region; restoration clips it.
   - `download_notice() -> str | None` — "Downloading the CTD text detector
     (95 MB, first run only)..." if the next `detect()` will download; `None`
     when cached, already loaded, or downloads are off. The orchestrator shows
@@ -42,6 +50,11 @@ via `ModelRegistry`; heavy deps are lazy-imported and raise
   inside a higher-scored box (NMS keeps such nested pairs, which would be
   OCR'd twice) → divide by `scale`, clip to the page, drop slivers. Highest
   score first.
+- `seg_to_page_mask(seg, *, scale, image_size, threshold) -> np.ndarray` —
+  our own `seg` decoding: cut the letterbox padding (`round(dim × scale)`
+  rows/columns are page), resize to the page with linear interpolation, then
+  255 where probability > `threshold`. Assumes the `seg` resolution equals the
+  letterbox size (true for CTD at 1024).
 - `orientation_from_box(box)` — vertical if height > 1.3 × width.
 - `sort_reading_order(boxes, page_height)` — 12%-of-page bands top to bottom,
   right to left within a band. Shared by CTD and OpenCV.
