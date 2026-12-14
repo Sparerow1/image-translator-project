@@ -117,15 +117,20 @@ def test_real_ctd_with_opencv_inpaint_clears_text(fake_translation, sample_image
     job = TranslationJob(job_id="ctd-inpaint", target_lang=TargetLang.EN,
                          image_paths=[sample_image_ja], series_slug="demo",
                          output_dir=tmp_path)
-    list(orch.run(job, ModelSelection(detector="ctd", ocr="fake",
-                                      restorer="opencv_inpaint")))
+    state = orch.create_state(job, ModelSelection(detector="ctd", ocr="fake",
+                                                  restorer="opencv_inpaint"))
+    list(orch.run_pre_review(state))
+    list(orch.resume_post_review(state))
 
     source, mask, restored = restorer.seen
     before = np.asarray(source.convert("L"), dtype=float)
     after = np.asarray(restored.convert("L"), dtype=float)
     erase = np.asarray(mask) > 0
-    page_share = erase.mean()
-    assert 0 < page_share < 0.25                 # ink only (boxes covered ~59%)
+    from image_translator.pipeline.cropper import build_restoration_mask
+
+    cleared = orch._regions_to_clear(state.pages[0])
+    box_fill = np.asarray(build_restoration_mask(source, cleared)) > 0
+    assert 0 < erase.sum() < 0.6 * box_fill.sum()   # ink only, not whole boxes
     assert after[erase].mean() > before[erase].mean() + 20   # dark strokes cleared
     # Far from any erased pixel (beyond the restorer's dilation + radius),
     # the page is untouched.
