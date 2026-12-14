@@ -106,8 +106,8 @@ class PipelineOrchestrator:
         for page in state.pages:
             image = self._load_image(page.image_path)
             yield self._progress("detect", page.index, total, "Detecting text")
-            page.regions, detector, note = self._detect(detector, image, page.index,
-                                                        state.models.detector)
+            page.regions, page.text_mask, detector, note = self._detect(
+                detector, image, page.index, state.models.detector)
             if note:
                 yield StageResult("detect", self._percent("detect", page.index, total),
                                   page.index, note)
@@ -131,7 +131,8 @@ class PipelineOrchestrator:
             image = self._load_image(page.image_path)
 
             yield self._progress("restore", page.index, total, "Restoring background")
-            mask = build_restoration_mask(image, page.regions)
+            mask = build_restoration_mask(image, self._regions_to_clear(page),
+                                          page.text_mask)
             restored, restorer, note = self._inpaint(restorer, image, mask,
                                                      state.models.restorer)
             if note:
@@ -264,15 +265,36 @@ class PipelineOrchestrator:
         notice = getattr(provider, "download_notice", None)
         return notice() if callable(notice) else None
 
+    @staticmethod
+    def _regions_to_clear(page: Page) -> list[TextRegion]:
+        """Regions whose original text is erased: exactly those typeset over.
+
+        A region with no translation (untranslated SFX, a failed translation,
+        or text the user cleared in review) keeps its original text rather
+        than being left as an empty bubble. Uses each translated region's own
+        (possibly review-edited) box.
+        """
+        return [tr.region for tr in page.translated if tr.translation.text.strip()]
+
+    @staticmethod
+    def _run_detector(detector, image):
+        """Return ``(regions, text_mask)``; the mask is None if unsupported."""
+        with_mask = getattr(detector, "detect_with_mask", None)
+        if callable(with_mask):
+            return with_mask(image)
+        return detector.detect(image), None
+
     def _detect(self, detector, image, page_index: int, selected_id: str):
         """Detect, falling back to the weightless OpenCV detector if needed.
 
-        Returns ``(regions, detector_to_reuse, note)``. On fallback the OpenCV
-        detector is returned so later pages reuse it, and ``note`` carries a
-        user-visible message instead of raising an error dialog.
+        Returns ``(regions, text_mask, detector_to_reuse, note)``. ``text_mask``
+        is the detector's pixel text mask, or None if it has none. On fallback
+        the OpenCV detector is returned so later pages reuse it, and ``note``
+        carries a user-visible message instead of raising an error dialog.
         """
         try:
-            return detector.detect(image), detector, None
+            regions, text_mask = self._run_detector(detector, image)
+            return regions, text_mask, detector, None
         except (ProviderUnavailableError, ModelLoadError) as exc:
             if selected_id == FALLBACK_DETECTOR:
                 raise PipelineError(
@@ -282,7 +304,8 @@ class PipelineOrchestrator:
             note = (f"'{selected_id}' detector unavailable — using the built-in "
                     "OpenCV detector (no weights).")
             logger.warning(note)
-            return fallback.detect(image), fallback, note
+            regions, text_mask = self._run_detector(fallback, image)
+            return regions, text_mask, fallback, note
 
     def _inpaint(self, restorer, image, mask, selected_id: str):
         """Inpaint, falling back to OpenCV inpainting if the model is unavailable."""

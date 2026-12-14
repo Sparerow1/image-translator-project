@@ -78,3 +78,58 @@ def test_pipeline_runs_with_real_ctd(fake_translation, sample_image_ja, tmp_path
     assert not any("Downloading" in m for m in messages)       # already cached
     assert len(state.pages[0].translated) >= 1
     assert list(tmp_path.glob("*_translated*"))
+
+
+def test_real_ctd_pixel_mask_erases_far_less_than_boxes(ctd, sample_image_ja):
+    import numpy as np
+
+    from image_translator.pipeline.cropper import build_restoration_mask
+
+    image = Image.open(sample_image_ja).convert("RGB")
+    regions, text_mask = ctd.detect_with_mask(image)
+    pixel = np.asarray(build_restoration_mask(image, regions, text_mask)) > 0
+    boxes = np.asarray(build_restoration_mask(image, regions)) > 0
+
+    assert text_mask.shape == (image.height, image.width)
+    assert pixel.any()
+    assert not (pixel & ~boxes).any()          # never outside the boxes
+    assert pixel.sum() < 0.6 * boxes.sum()     # ink, not whole boxes
+
+
+def test_real_ctd_with_opencv_inpaint_clears_text(fake_translation, sample_image_ja,
+                                                  tmp_path):
+    import numpy as np
+
+    from image_translator.providers.restoration import OpenCVInpaintRestorer
+
+    class _Recording(OpenCVInpaintRestorer):
+        def inpaint(self, image, mask):
+            self.seen = (image, mask, super().inpaint(image, mask))
+            return self.seen[2]
+
+    restorer = _Recording()
+    reg = ModelRegistry()
+    reg.register(Stage.DETECTION, "ctd", lambda c: CTDDetector(allow_download=False))
+    reg.register(Stage.OCR, "fake", lambda c: FakeOCRProvider(default_text="テスト"))
+    reg.register(Stage.RESTORATION, "opencv_inpaint", lambda c: restorer)
+    orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
+                                translation=fake_translation, workspace=None)
+    job = TranslationJob(job_id="ctd-inpaint", target_lang=TargetLang.EN,
+                         image_paths=[sample_image_ja], series_slug="demo",
+                         output_dir=tmp_path)
+    list(orch.run(job, ModelSelection(detector="ctd", ocr="fake",
+                                      restorer="opencv_inpaint")))
+
+    source, mask, restored = restorer.seen
+    before = np.asarray(source.convert("L"), dtype=float)
+    after = np.asarray(restored.convert("L"), dtype=float)
+    erase = np.asarray(mask) > 0
+    page_share = erase.mean()
+    assert 0 < page_share < 0.25                 # ink only (boxes covered ~59%)
+    assert after[erase].mean() > before[erase].mean() + 20   # dark strokes cleared
+    # Far from any erased pixel (beyond the restorer's dilation + radius),
+    # the page is untouched.
+    import cv2
+    near = cv2.dilate(erase.astype(np.uint8), np.ones((31, 31), np.uint8)) > 0
+    assert np.abs(after[~near] - before[~near]).max() == 0
+    assert list(tmp_path.glob("*_translated*"))

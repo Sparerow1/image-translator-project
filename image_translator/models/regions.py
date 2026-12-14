@@ -113,10 +113,16 @@ class TranslatedRegion:
 
 @dataclass(slots=True)
 class Page:
-    """One source image plus its accumulated regions through the pipeline."""
+    """One source image plus its accumulated regions through the pipeline.
+
+    ``text_mask`` is the detector's pixel text mask for the page (``uint8``
+    ``(H, W)`` numpy array, 255 = text ink) when the detector provides one
+    (CTD); ``None`` otherwise. Restoration uses it to erase only text ink.
+    """
 
     index: int
     image_path: object  # pathlib.Path
     regions: list[TextRegion] = field(default_factory=list)
     crops: list[RegionCrop] = field(default_factory=list)
     translated: list[TranslatedRegion] = field(default_factory=list)
+    text_mask: object | None = None  # numpy.ndarray; object avoids a hard import
