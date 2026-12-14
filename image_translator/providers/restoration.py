@@ -95,6 +95,29 @@ def plan_crops(mask: np.ndarray, *, margin: int, merge_slack: float = 1.0) -> li
     return sorted(boxes, key=lambda b: (b[1], b[0]))
 
 
+def feather_alpha(inner: np.ndarray, outer: np.ndarray, blur_px: int) -> np.ndarray:
+    """Blend weights for pasting an inpainted page back over the original.
+
+    1 inside ``inner`` (fully replaced), fading towards 0 across the band out
+    to ``outer``, and exactly 0 outside ``outer`` (never touched).
+
+    Args:
+        inner: ``uint8`` mask that must be fully replaced (>0).
+        outer: ``uint8`` mask containing ``inner`` plus the feather band.
+        blur_px: Width of the band; 0 gives a hard edge.
+
+    Returns:
+        ``float32`` ``(H, W)`` array in ``[0, 1]``.
+    """
+    import cv2
+
+    alpha = (inner > 0).astype(np.float32)
+    if blur_px > 0:
+        k = 2 * blur_px + 1
+        alpha = np.maximum(alpha, cv2.GaussianBlur(alpha, (k, k), 0))
+    return np.where(outer > 0, alpha, 0.0).astype(np.float32)
+
+
 class LaMaMangaRestorer:
     """Anime-manga big-LaMa inpainter (default restorer, id ``lama_manga``).
 
@@ -109,8 +132,9 @@ class LaMaMangaRestorer:
        crop overlapping an earlier one sees clean neighbours instead of text.
     3. Each crop larger than ``inpaint_size`` on its long side is scaled down
        for the model and back up afterwards; padded to a multiple of 8.
-    4. Paste the result back only inside the grown mask, feathered by
-       ``mask_blur_px`` so the seam doesn't show. Everything else is untouched.
+    4. Paste the result back: fully inside the grown mask, blended across a
+       further ``mask_blur_px`` band (the model redraws that band too) so the
+       seam doesn't show. Everything beyond the band is untouched.
 
     The weights (~206 MB) download on first use and are SHA-256-checked. If
     they are unavailable, torch is missing, or inference fails (e.g. GPU out
@@ -194,12 +218,15 @@ class LaMaMangaRestorer:
 
     def inpaint(self, image: Image, mask: Image) -> Image:
         """Return ``image`` with the masked text redrawn by big-LaMa."""
-        import cv2
         from PIL import Image as PILImage
 
         source = np.asarray(image.convert("RGB"))
-        grown = grow_mask(np.asarray(mask.convert("L")), self.mask_dilate_px)
-        crops = plan_crops(grown, margin=self.crop_margin_px)
+        raw = np.asarray(mask.convert("L"))
+        # ``inner`` is fully replaced; the model also redraws an extra
+        # ``mask_blur_px`` band (``outer``) that is blended for a soft seam.
+        inner = grow_mask(raw, self.mask_dilate_px)
+        outer = grow_mask(raw, self.mask_dilate_px + max(0, self.mask_blur_px))
+        crops = plan_crops(outer, margin=self.crop_margin_px)
         if not crops:
             return image.convert("RGB")
 
@@ -208,16 +235,14 @@ class LaMaMangaRestorer:
                 self._model = self._load()
             filled = source.copy()
             for left, top, right, bottom in crops:
-                region = grown[top:bottom, left:right]
+                region = outer[top:bottom, left:right]
+                # Read from the page as filled so far, so overlapping crops see
+                # clean neighbours instead of the original text.
                 patch = self._inpaint_crop(filled[top:bottom, left:right], region)
                 view = filled[top:bottom, left:right]
                 view[region > 0] = patch[region > 0]
 
-        alpha = grown.astype(np.float32) / 255
-        if self.mask_blur_px > 0:
-            k = 2 * self.mask_blur_px + 1
-            alpha = np.maximum(alpha, cv2.GaussianBlur(alpha, (k, k), 0))
-        alpha = alpha[..., None]
+        alpha = feather_alpha(inner, outer, self.mask_blur_px)[..., None]
         result = filled * alpha + source * (1 - alpha)
         return PILImage.fromarray(np.clip(result.round(), 0, 255).astype(np.uint8))
 

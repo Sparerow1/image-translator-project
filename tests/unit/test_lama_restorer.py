@@ -144,16 +144,79 @@ def test_large_crops_are_scaled_down_to_inpaint_size(monkeypatch):
     assert out.size == (300, 200)
 
 
-def test_each_crop_is_filled_from_the_page_filled_so_far(monkeypatch):
-    # Two far-apart holes -> two crops -> two model calls.
-    restorer, model = _restorer(monkeypatch, mask_dilate_px=0, mask_blur_px=0,
-                                crop_margin_px=8)
+def test_overlapping_crops_read_the_page_filled_so_far(monkeypatch):
+    # Two holes whose crops overlap at a corner but are too far apart to merge:
+    # the second crop must see the first hole already filled (grey), not text.
+    restorer, _ = _restorer(monkeypatch, mask_dilate_px=0, mask_blur_px=0,
+                            crop_margin_px=20)
+    seen: list[torch.Tensor] = []
+
+    def _record(image, mask):
+        # Badly behaved on purpose: greys every pixel, not just the hole.
+        seen.append(image.clone())
+        return torch.full_like(image, 0.5)
+
+    monkeypatch.setattr(restorer, "_model", _record)
     arr = np.zeros((200, 300), np.uint8)
-    arr[10:30, 10:30] = 255
-    arr[150:180, 250:280] = 255
-    out = np.asarray(restorer.inpaint(_page(), Image.fromarray(arr)))
-    assert len(model.calls) == 2
-    assert (out[20, 20] == 128).all() and (out[160, 260] == 128).all()
+    arr[40:60, 40:60] = 255
+    arr[75:95, 75:95] = 255
+    page = Image.fromarray(np.zeros((200, 300, 3), np.uint8))   # black "text" page
+    restorer.inpaint(page, Image.fromarray(arr))
+
+    assert len(seen) == 2
+    # Second crop starts at (55, 55). Page pixel (57, 57) is inside hole 1, so
+    # it must already be filled; (56, 70) is crop-1 context outside any hole,
+    # so it must still be the original page, not the model's stray output.
+    assert float(seen[1][0, 0, 2, 2]) == pytest.approx(128 / 255, abs=1e-3)
+    assert float(seen[1][0, 0, 1, 15]) == 0.0
+
+
+class _GreyEverywhere:
+    """A badly behaved model that changes every pixel, not just the hole."""
+
+    def __call__(self, image, mask):
+        return torch.full_like(image, 0.5)
+
+
+@pytest.mark.parametrize("inpaint_size", [1024, 32])   # normal and scaled paths
+def test_paste_back_never_touches_pixels_beyond_the_feather(monkeypatch, inpaint_size):
+    restorer = LaMaMangaRestorer(mask_dilate_px=4, mask_blur_px=3, crop_margin_px=24,
+                                 inpaint_size=inpaint_size)
+    monkeypatch.setattr(restorer, "_load", lambda: _GreyEverywhere())
+    page = _page()
+    out = np.asarray(restorer.inpaint(page, _mask()))
+    src = np.asarray(page)
+    reach = grow_mask(np.asarray(_mask()), 4 + 3) > 0
+    assert (out[~reach] == src[~reach]).all()
+    assert (out[100, 120] == 128).all()
+
+
+def test_feather_blends_a_band_of_mask_blur_px(monkeypatch):
+    restorer, _ = _restorer(monkeypatch, mask_dilate_px=4, mask_blur_px=3,
+                            crop_margin_px=16)
+    page = _page()
+    out = np.asarray(restorer.inpaint(page, _mask())).astype(int)
+    src = np.asarray(page).astype(int)
+    inner = grow_mask(np.asarray(_mask()), 4) > 0
+    band = (grow_mask(np.asarray(_mask()), 7) > 0) & ~inner
+    assert (out[inner] == 128).all()                     # fully replaced
+    blended = (out[band] != src[band]).any(axis=-1)
+    assert blended.mean() > 0.5                          # the band is softened
+    assert not (out[band] == 128).all(axis=-1).all()     # but not fully replaced
+
+
+def test_feather_alpha_shape():
+    from image_translator.providers.restoration import feather_alpha
+
+    raw = np.zeros((40, 40), np.uint8)
+    raw[15:25, 15:25] = 255
+    inner, outer = grow_mask(raw, 2), grow_mask(raw, 5)
+    alpha = feather_alpha(inner, outer, 3)
+    assert (alpha[inner > 0] == 1).all()
+    assert (alpha[outer == 0] == 0).all()
+    band = (outer > 0) & (inner == 0)
+    assert ((alpha[band] > 0) & (alpha[band] < 1)).any()
+    assert (feather_alpha(inner, inner, 0) == (inner > 0)).all()
 
 
 def test_empty_mask_returns_page_without_loading_model(monkeypatch):
