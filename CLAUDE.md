@@ -56,6 +56,12 @@ a dated session-log entry) and add or update the entry in
 Steps 1–3 apply in order, to every task that touches code — features,
 fixes, refactors, pipeline stages, providers, UI.
 
+**Git — `.claude/rules/git-workflow.md`** (standing permission, no need to
+ask): during steps 1–3, commit each small piece as soon as it looks good.
+Keep commits tiny, with a clear message, staging files explicitly. **Push
+once, when the run is over** (after docs), and only as a fast-forward. Never
+push failing or unverified work. The GitHub repo is public.
+
 ## Skills
 
 - **`.claude/skills/project-docs`** — how to find the relevant `PLAN.md`
