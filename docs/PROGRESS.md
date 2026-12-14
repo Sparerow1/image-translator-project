@@ -11,16 +11,18 @@ decided lives in `docs/DECISIONS.md`.
 
 *Last updated 2026-12-14.*
 
-- **Where we are:** roadmap steps 0–4 are done. CTD finds the text (step 3),
-  and its pixel text mask now drives restoration (step 4, 2026-12-14). Only
-  the text ink inside regions that get a translation is erased (~4% of a
-  page against ~13% for CTD boxes), and untranslated regions keep their
-  original text. White bubbles come out clean.
-- **Next step:** roadmap step 5, the big-LaMa restorer (IOPaint anime-manga
-  weights, `torch.jit.load`, first-run download via `providers/weights.py`).
-  Inpaint per-region crops so CPU-only users aren't stuck at ~22 s/page; keep
-  `cv2.inpaint` as the fallback. It must apply its own `mask_dilate_px`,
-  because the mask builder doesn't dilate.
+- **Where we are:** roadmap steps 0–5 are done. The full upstream model
+  chain is wired:
+  - CTD finds the text (step 3).
+  - Its pixel mask picks exactly the ink to erase (step 4).
+  - The anime-manga **big-LaMa** redraws the art underneath (step 5,
+    2026-12-14), at ~1 s/page on a GPU and ~7–14 s/page on CPU.
+
+  OpenCV stays as the fallback for both detection and text removal.
+- **Next step:** roadmap step 6, page-level translation (one LLM call per
+  page with JSON output). It changes `PLAN.md`'s translation design, so
+  **it needs the user's OK first**. Step 7 (glossary UI) and step 9
+  (packaging) don't.
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
 ## Status summary
@@ -37,8 +39,9 @@ decided lives in `docs/DECISIONS.md`.
   real **CTD** model (since 2026-12-13); restoration models (LaMa) are
   scaffolded but not wired, so restoration uses OpenCV inpainting. If CTD is
   unavailable the pipeline falls back to the OpenCV detector. Restoration
-  erases only CTD's pixel text mask inside translated regions (since
-  2026-12-14). **166 tests pass** (unit + integration + e2e), `ruff` clean.
+  erases only CTD's pixel text mask inside translated regions and redraws it
+  with big-LaMa (both since 2026-12-14). **200 tests pass** (unit +
+  integration + e2e), `ruff` clean.
 - **Archived, then deleted:** training code, datasets, checkpoints,
   training tests/docs, Korean samples/fixtures, the KO grammar skill, and the
   old training virtualenv were moved to `../image-translator-archive/`,
@@ -57,7 +60,7 @@ decided lives in `docs/DECISIONS.md`.
 | 2 — Detect + crop + OCR | Cropper + furigana strip; MangaOCR wired; CTD wired (`cv2.dnn`, first-run download); OpenCV weightless detector as fallback | **Done** (2026-12-13) |
 | 3 — Translate | TranslationOrchestrator (translate + context/grammar/naturalness QA + 1 retry + flag), bundled skills, ChromaDB RAG with confidence gates, providers (Sakura/Ollama/transformers/Claude/OpenAI) | **Done** (live calls need a configured provider/key) |
 | 4 — Review UI | ReviewPanel (editable OCR/translation, per-region SFX toggle, confidence/flag surfacing), canvas overlays, resumable review pause | **Done** |
-| 5 — Restoration + typeset | Resumable restore→typeset→export; OpenCV inpaint restorer wired + logic typeset (style analysis, H/V layout, render) | **Working** — LaMa MPE / AOT / big-LaMa inference not wired |
+| 5 — Restoration + typeset | Resumable restore→typeset→export; pixel-mask erase; big-LaMa (anime-manga) restorer with OpenCV inpaint fallback; logic typeset (style analysis, H/V layout, render) | **Done** (2026-12-14) |
 | 6 — Polish | Compute backends (CPU/CUDA/ROCm + quiet probe), graceful model fallback, config persistence + legacy-config migration, export | **Mostly done** — PyInstaller packaging not set up |
 | B — Fine-tuning | — | **Dropped** (2026-12-09); archived outside the repo |
 
@@ -73,21 +76,30 @@ build-and-test → independent QA → docs.
 | 2 | Model spike: download CTD ONNX + anime-manga big-LaMa, verify licenses/URLs/checksums, compare vs OpenCV on `samples/ja/` | **Done** (2026-12-11): GO on both, see `docs/spikes/2026-12-11-model-spike.md` |
 | 3 | Wire CTD via `cv2.dnn` + own post-processing; first-run weight download; `THIRD_PARTY_MODELS.md` | **Done** (2026-12-13) |
 | 4 | Feed CTD's pixel text mask into restoration (instead of filled boxes) | **Done** (2026-12-14) |
-| 5 | Wire anime-manga big-LaMa restorer (OpenCV inpaint stays as fallback) | **Next** |
-| 6 | Page-level translation (one call per page, JSON out; optional single QA pass) | To do — changes `PLAN.md` translation design, needs user OK |
+| 5 | Wire anime-manga big-LaMa restorer (OpenCV inpaint stays as fallback) | **Done** (2026-12-14) |
+| 6 | Page-level translation (one call per page, JSON out; optional single QA pass) | **Next** — changes `PLAN.md` translation design, needs user OK |
 | 7 | Glossary UI: Settings → Series Glossary panel + "N pending entries" banner | To do |
 | 8 | Optional: Nano Banana cloud restorer / SFX redraw provider | Optional |
 | 9 | PyInstaller packaging + GitHub release | To do |
 
 ## Remaining work / open questions
 
-- **Wire the LaMa restorer** (roadmap step 5). `LaMaMPERestorer`,
-  `AOTRestorer`, `LaMaRestorer` (`providers/restoration.py`) are structured
-  but raise "inference not wired in this build". Per D3, use IOPaint's
-  anime-manga big-LaMa TorchScript weights (MIT) via `torch.jit.load`, with
-  the same downloader (`providers/weights.py`: add a `WeightSpec`) and a
-  `THIRD_PARTY_MODELS.md` entry. Licenses/checksums are in
-  `docs/spikes/2026-12-11-model-spike.md`.
+- **LaMa follow-ups** (from step 5 QA, optional):
+  - CPU speed: ~7–14 s/page. Using `cv2.inpaint` for crops whose
+    surroundings are plain white (most bubbles) and LaMa only on textured
+    areas would cut this a lot (D5 left it for later).
+  - A dark title badge (`samples/ja/102.png`, "score39 試行錯誤") comes out
+    as a dark bar (seen in the spike too).
+  - The model is reloaded and its 206 MB file re-hashed for every job; cache
+    it across jobs. No CPU retry after a CUDA out-of-memory error (the rest
+    of the job uses OpenCV).
+  - `torch.jit.load` is deprecated in torch 2.12 and `pyproject.toml` has no
+    upper bound on torch, so a future release could break loading. Track it
+    or pin an upper bound.
+  - When a large crop is scaled down, thin mask pixels can drop out of the
+    model's mask (low risk with the 8 px growth).
+  - IOPaint (the weights host) is archived; if the file disappears, convert
+    the Hugging Face checkpoint.
 - **CTD follow-ups** (from step 3 QA, optional):
   - Downloads show one "Downloading…" status line; there is no progress bar
     and no cancel. `ensure_weights` already takes a `progress` callback.
@@ -155,10 +167,13 @@ build-and-test → independent QA → docs.
 - **Restoration (2026-12-14):** the app erases only regions with a non-blank
   translation (the set the typesetter draws), using CTD's pixel mask clipped
   to each box. PLAN.md states neither rule. New CTD parameter
-  `mask_threshold: 0.3` is not in PLAN.md. PLAN.md's restoration params
-  (`mask_dilate_px: 8`, `mask_blur_px: 3`) belong to the not-yet-wired LaMa
-  restorer. The effective restorer is still `cv2.inpaint` (6 px dilation, no
-  blur).
+  `mask_threshold: 0.3` is not in PLAN.md.
+- **Restorer (2026-12-14, D5):** the default is `lama_manga` (anime-manga
+  big-LaMa), not PLAN.md's `lama_mpe`. `lama_mpe`, `aot` and `lama_large`
+  were removed, and saved configs selecting them load as `lama_manga`.
+  `mask_dilate_px: 8` and `mask_blur_px: 3` match PLAN.md. `inpaint_size` is
+  **1024**, not 512: 512 visibly blurred the scaled crops. `crop_margin_px:
+  64` is new.
 - **Settings:** new `allow_model_downloads` ("Download models on first use",
   default on) is not in PLAN.md's Settings table.
 - (Pre-existing) the default Claude model id is pinned as
@@ -179,6 +194,45 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-14 — big-LaMa restorer (roadmap step 5)
+
+- **User decisions (D5):** big-LaMa is the default restorer. LaMa MPE, AOT and
+  lama_large are removed. LaMa runs on every crop for now.
+- `LaMaMangaRestorer` (`providers/restoration.py`) loads IOPaint's
+  TorchScript export with `torch.jit.load` (CUDA when available). The weights
+  (206 MB, MIT) download on first use via `ensure_weights` and the Settings
+  toggle. For each page it:
+  1. grows the mask 8 px;
+  2. plans crops with 64 px of context, merging only crops that mostly
+     overlap;
+  3. fills the crops in order from the page filled so far, scaling crops
+     over 1024 px and padding to a multiple of 8;
+  4. blends across a 3 px feather band.
+
+  Failures fall back to `cv2.inpaint` with a note. The orchestrator shows a
+  "Downloading the LaMa inpainting model…" message before restoring when
+  needed.
+- Measured on `samples/ja/` 101/102/115: ~0.6–1.5 s/page on CUDA, ~7–14
+  s/page on CPU. Art behind text (screentone, clothing, backgrounds) is
+  redrawn instead of smudged. A dark title badge still becomes a dark bar.
+- **Tests:** 200 pass (was 166), `ruff` clean, app launches. Also checked
+  the full default pipeline through `PipelineService` on CUDA. New tests:
+  `tests/unit/test_lama_restorer.py`, `tests/integration/test_lama_real.py`
+  (real weights), LaMa fallback/notice tests, config migration, registry,
+  and an e2e Settings test.
+- **QA:** the first independent pass FAILED on test gaps:
+  - paste-back beyond the mask was untested;
+  - a misnamed crop-order test;
+  - feathering was a no-op (`mask_blur_px` had no effect).
+
+  Fixed: feathering made real (`feather_alpha`), the tests rewritten, and
+  `torch.jit.Error` now falls back too. The second pass returned PASS, with
+  10 code mutations all caught. Docs were started while the second QA pass
+  was still running (before its verdict); they were checked against the
+  final code.
+- New `THIRD_PARTY_MODELS.md` entry, D5 in `docs/DECISIONS.md`, and README
+  updated.
 
 ### 2026-12-14 — Pixel-mask restoration (roadmap step 4)
 
