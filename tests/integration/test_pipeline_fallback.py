@@ -156,3 +156,52 @@ def test_failed_ctd_download_announces_then_falls_back(fake_translation, make_im
     fallback_at = next(i for i, m in enumerate(messages) if "OpenCV detector" in m)
     assert download_at < fallback_at
     assert list(tmp_path.glob("*_translated*"))
+
+
+def _lama_registry(restorer_factory) -> ModelRegistry:
+    reg = ModelRegistry()
+    reg.register(Stage.DETECTION, "fake", lambda c: FakeDetector(region_count=2))
+    reg.register(Stage.OCR, "fake", lambda c: FakeOCRProvider(default_text="あ"))
+    reg.register(Stage.RESTORATION, "lama_manga", restorer_factory)
+    reg.register(Stage.RESTORATION, "opencv_inpaint", lambda c: OpenCVInpaintRestorer())
+    return reg
+
+
+LAMA_MODELS = ModelSelection(detector="fake", ocr="fake", restorer="lama_manga")
+
+
+def test_real_lama_with_downloads_off_falls_back_to_opencv(fake_translation, make_image,
+                                                           tmp_path):
+    from image_translator.providers.restoration import LaMaMangaRestorer
+
+    reg = _lama_registry(lambda c: LaMaMangaRestorer(allow_download=False,
+                                                     cache_root=tmp_path / "cache"))
+    orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
+                                translation=fake_translation, workspace=None)
+    events = list(orch.run(_job(make_image(), tmp_path), LAMA_MODELS))
+    messages = [e.message for e in events]
+    assert not any("Downloading" in m for m in messages)
+    assert any("'lama_manga' restorer unavailable" in m for m in messages)
+    assert list(tmp_path.glob("*_translated*"))
+
+
+def test_failed_lama_download_announces_then_falls_back(fake_translation, make_image,
+                                                        tmp_path):
+    import urllib.error
+
+    from image_translator.providers.restoration import LaMaMangaRestorer
+
+    def offline(url):
+        raise urllib.error.URLError("offline")
+
+    reg = _lama_registry(lambda c: LaMaMangaRestorer(cache_root=tmp_path / "cache",
+                                                     opener=offline))
+    orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
+                                translation=fake_translation, workspace=None)
+    events = list(orch.run(_job(make_image(), tmp_path), LAMA_MODELS))
+    messages = [e.message for e in events]
+    download_at = next(i for i, m in enumerate(messages) if "Downloading the LaMa" in m)
+    fallback_at = next(i for i, m in enumerate(messages) if "OpenCV inpainter" in m)
+    assert events[download_at].stage == "restore"
+    assert download_at < fallback_at
+    assert list(tmp_path.glob("*_translated*"))

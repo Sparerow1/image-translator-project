@@ -127,6 +127,10 @@ class PipelineOrchestrator:
         restorer = self._restorer(state.models)
         total = len(state.pages)
         result = JobResult(job_id=state.job.job_id)
+        notice = self._download_notice(restorer)
+        if notice and state.pages:
+            yield StageResult("restore", self._percent("restore", 0, total),
+                              state.pages[0].index, notice)
         for page in state.pages:
             image = self._load_image(page.image_path)
 
@@ -261,7 +265,7 @@ class PipelineOrchestrator:
 
     @staticmethod
     def _download_notice(provider) -> str | None:
-        """Return the provider's first-run download message, if it has one."""
+        """Return a provider's first-run download message (CTD, LaMa), if any."""
         notice = getattr(provider, "download_notice", None)
         return notice() if callable(notice) else None
 
