@@ -82,6 +82,18 @@ CTD_ONNX = WeightSpec(
     size_bytes=94_669_756,
 )
 
+# IOPaint's TorchScript export of the anime/manga fine-tuned big-LaMa
+# (Hugging Face dreMaz/AnimeMangaInpainting, MIT). Verified by the same spike.
+BIG_LAMA_MANGA = WeightSpec(
+    name="big-LaMa (anime-manga)",
+    filename="anime-manga-big-lama.pt",
+    subdir="restoration",
+    url=("https://github.com/Sanster/models/releases/download/"
+         "AnimeMangaInpainting/anime-manga-big-lama.pt"),
+    sha256="479d3afdcb7ed2fd944ed4ebcc39ca45b33491f0f2e43eb1000bd623cfb41823",
+    size_bytes=205_717_870,
+)
+
 
 def weight_path(spec: WeightSpec, cache_root: Path | None = None) -> Path:
     """Return where ``spec`` lives in the cache (it may not exist yet)."""

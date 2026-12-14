@@ -157,3 +157,14 @@ def test_is_cached_checks_presence_and_size(tmp_path):
 def test_default_opener_is_blocked_in_tests(tmp_path):
     with pytest.raises(ModelLoadError, match="network disabled"):
         ensure_weights(_spec(), cache_root=tmp_path)
+
+
+def test_big_lama_spec_pins_spike_verified_source():
+    from image_translator.providers.weights import BIG_LAMA_MANGA
+
+    assert BIG_LAMA_MANGA.sha256 == (
+        "479d3afdcb7ed2fd944ed4ebcc39ca45b33491f0f2e43eb1000bd623cfb41823")
+    assert BIG_LAMA_MANGA.size_bytes == 205_717_870
+    assert BIG_LAMA_MANGA.url.startswith(
+        "https://github.com/Sanster/models/releases/download/AnimeMangaInpainting/")
+    assert BIG_LAMA_MANGA.subdir == "restoration"
