@@ -10,6 +10,38 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
+## D5 — big-LaMa (anime-manga) is the only model restorer
+
+- **Date:** 2026-12-14
+- **Status:** Decided (user approved the step 5 defaults).
+
+### Context
+
+`PLAN.md` lists LaMa MPE as the default restorer, with AOT and advimman
+big-LaMa as alternates. D3 ruled out LaMa MPE (it needs GPL model code), and
+none of the three had a GPL-safe model wired in, so they could only ever
+fall back to OpenCV.
+
+### Decision
+
+- The default restorer is the **anime-manga big-LaMa** TorchScript model
+  (`lama_manga`, MIT, downloaded on first use).
+- `lama_mpe`, `aot` and `lama_large` are **removed** from the app and from
+  Settings. Saved configs that select them load as `lama_manga`.
+- `opencv_inpaint` stays as the selectable, weightless fallback.
+- LaMa runs on every masked crop for now. Using `cv2.inpaint` for plain
+  white bubbles, to speed up CPU-only machines, is a possible later
+  optimization.
+
+### Consequences
+
+- `PLAN.md`'s restorer table and defaults no longer match; recorded as
+  drift in `docs/PROGRESS.md`.
+- PyTorch becomes a practical requirement for good text removal (it is
+  already installed for MangaOCR).
+
+---
+
 ## D4 — Commit as you go, push when the run ends
 
 - **Date:** 2026-12-14
