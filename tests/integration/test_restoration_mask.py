@@ -145,3 +145,41 @@ def test_detector_without_mask_erases_whole_boxes(fake_translation, make_image,
     box = state.pages[0].regions[0].bbox
     assert mask[int(box.y) + 2, int(box.x) + 2] == 255
     assert mask[int(box.y2) - 2, int(box.x2) - 2] == 255
+
+
+def test_ctd_failing_mid_job_keeps_earlier_masks(fake_translation, make_image, tmp_path):
+    """Page 1 keeps its pixel mask; after a ModelLoadError page 2 falls back to
+    the OpenCV detector, which has no mask, so it erases whole boxes."""
+    from image_translator.errors import ModelLoadError
+    from image_translator.providers.detection import OpenCVDetector
+
+    class _FailsOnSecondPage(_MaskingDetector):
+        calls = 0
+
+        def detect_with_mask(self, image):
+            type(self).calls += 1
+            if type(self).calls > 1:
+                raise ModelLoadError("weights vanished")
+            return super().detect_with_mask(image)
+
+    restorer = _RecordingRestorer()
+    reg = ModelRegistry()
+    reg.register(Stage.DETECTION, "det", lambda c: _FailsOnSecondPage())
+    reg.register(Stage.DETECTION, "opencv", lambda c: OpenCVDetector())
+    reg.register(Stage.OCR, "fake", lambda c: FakeOCRProvider(default_text="テスト"))
+    reg.register(Stage.RESTORATION, "rec", lambda c: restorer)
+    orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
+                                translation=fake_translation, workspace=None)
+    job = TranslationJob(job_id="mid", target_lang=TargetLang.EN,
+                         image_paths=[make_image("p1.png"), make_image("p2.png")],
+                         series_slug="demo", output_dir=tmp_path)
+    state = orch.create_state(job, MODELS)
+    events = list(orch.run_pre_review(state))
+    list(orch.resume_post_review(state))
+
+    first, second = state.pages
+    assert first.text_mask is not None
+    assert second.text_mask is None
+    assert any("OpenCV detector" in e.message for e in events)
+    assert len(restorer.masks) == 2
+    assert np.count_nonzero(restorer.masks[0]) == 200   # page 1: ink only
