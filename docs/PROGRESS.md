@@ -23,6 +23,10 @@ decided lives in `docs/DECISIONS.md`.
   page with JSON output). It changes `PLAN.md`'s translation design, so
   **it needs the user's OK first**. Step 7 (glossary UI) and step 9
   (packaging) don't.
+- **Small wins if step 6 is on hold:** speed up CPU-only text removal
+  (`cv2.inpaint` for plain white bubbles, LaMa only on textured art); cache
+  the LaMa model across jobs; download progress bar/cancel. See "Remaining
+  work" for the full follow-up lists.
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
 ## Status summary
