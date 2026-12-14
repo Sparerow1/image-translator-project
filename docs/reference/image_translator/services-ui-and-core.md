@@ -45,9 +45,10 @@
   (save/load JSON via `platformdirs`). `AppConfig.allow_model_downloads`
   (default `True`; older configs load as `True`) controls first-run weight
   downloads. `ModelSelection` has `detector`
-  (`ctd`), `ocr` (`manga_ocr`), `restorer` (`lama_mpe`); its
+  (`ctd`), `ocr` (`manga_ocr`), `restorer` (`lama_manga`); its
   `_migrate_legacy` before-validator maps pre-rescope configs (`ocr_manga` →
-  `ocr`, removed model ids → defaults; Korean/content-type keys are ignored).
+  `ocr`, removed model ids → defaults, including the restorers `lama_mpe`/`aot`/
+  `lama_large` → `lama_manga`; Korean/content-type keys are ignored).
 - `errors.py` — domain exceptions (`ModelLoadError`,
   `ProviderUnavailableError`, `RegistryError`, `TranslationError`,
   `PipelineError`, `ConfigError`).

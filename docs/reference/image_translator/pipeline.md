@@ -29,6 +29,8 @@ Thread-agnostic plain callables; the UI runs them on a QThread.
   `workspace.propose`). Before the first page it yields the detector's
   `download_notice()` (if the provider has one and it returns text) as a
   `StageResult` message, via `_download_notice(provider)`.
+  `resume_post_review` does the same for the restorer (LaMa) as a
+  `restore`-stage message before the first page.
 - `resume_post_review(state)` — restore→typeset→export; sets `state.result`.
   The restoration mask is `build_restoration_mask(image,
   _regions_to_clear(page), page.text_mask)`.

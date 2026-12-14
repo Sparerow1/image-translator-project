@@ -36,7 +36,7 @@ class ComputeBackend(Protocol):
 ```
 
 - Every stage implementation (CTDDetector, MangaOCR, SakuraProvider,
-  LaMaMPERestorer, etc.) implements exactly one of these — no stage class
+  LaMaMangaRestorer, etc.) implements exactly one of these — no stage class
   reaches into another stage's internals.
 - New implementations register with `ModelRegistry`, never hardcoded into
   `PipelineOrchestrator`.

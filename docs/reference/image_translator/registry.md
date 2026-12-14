@@ -26,9 +26,10 @@ through it — never concrete provider classes or static lists.
 - `build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True)
   -> ModelRegistry` — upstream models: detection
   (`ctd` + weightless `opencv`), OCR (`manga_ocr`), restoration
-  (`lama_mpe`/`aot`/`lama_large` + weightless `opencv_inpaint`).
-  `allow_downloads` is called on every `create` of `ctd` and passed as
-  `CTDDetector(allow_download=...)`, so a Settings change applies to the
+  (`lama_manga` big-LaMa + weightless `opencv_inpaint`; `lama_mpe`/`aot`/
+  `lama_large` were removed 2026-12-14, D5).
+  `allow_downloads` is called on every `create` of `ctd` and `lama_manga`
+  and passed as `allow_download=...`, so a Settings change applies to the
   next job without rebuilding the registry.
 - Fallback ids: `FALLBACK_DETECTOR="opencv"`,
   `FALLBACK_RESTORER="opencv_inpaint"` — used by the orchestrator's graceful

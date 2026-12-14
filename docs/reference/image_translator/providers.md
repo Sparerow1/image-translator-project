@@ -75,6 +75,8 @@ First-run weight download with SHA-256 verification (D3 rule 2; sources in
 
 - `WeightSpec(name, filename, subdir, url, sha256, size_bytes)` + `size_mb`.
 - `CTD_ONNX` — the pinned CTD file (spike-verified 2026-12-11).
+- `BIG_LAMA_MANGA` — the pinned anime-manga big-LaMa file (subdir
+  `restoration`, 206 MB, same spike).
 - `weight_path(spec, cache_root=None) -> Path` —
   `<models cache>/<subdir>/<filename>`.
 - `is_cached(spec, cache_root=None) -> bool` — present with the expected size
@@ -102,8 +104,35 @@ First-run weight download with SHA-256 verification (D3 rule 2; sources in
 
 ## `restoration.py`
 
-- `LaMaMPERestorer` (default), `AOTRestorer`, `LaMaRestorer` — lazy upstream;
-  forward pass not yet wired.
+- `LaMaMangaRestorer(device, mask_dilate_px=8, mask_blur_px=3,
+  inpaint_size=1024, crop_margin_px=64, allow_download=True, cache_root=None,
+  opener=None)` (default, id `lama_manga`) — anime-manga big-LaMa
+  TorchScript (`weights = BIG_LAMA_MANGA`) loaded with `torch.jit.load` on
+  `device` (CUDA when available) on the first non-empty `inpaint`; cached on
+  the instance; load + inference under a lock.
+  - `inpaint(image, mask) -> Image` — `inner = grow_mask(mask,
+    mask_dilate_px)`, `outer = grow_mask(mask, mask_dilate_px + mask_blur_px)`
+    → `plan_crops(outer, margin=crop_margin_px)` → for each crop, in order,
+    run the model on the page *as filled so far* (crops over `inpaint_size`
+    on the long side are scaled down and back up; padded to a multiple of 8
+    with symmetric padding) and write its output inside `outer` → blend with
+    `feather_alpha(inner, outer, mask_blur_px)`. Pixels beyond `outer` are
+    never changed. An empty mask returns the page without loading the model.
+  - Errors: torch missing → `ProviderUnavailableError`; weights unavailable
+    → `ModelLoadError` (from `ensure_weights`); `torch.jit.load` failure →
+    `ModelLoadError`; inference `RuntimeError` (e.g. CUDA OOM) or
+    `torch.jit.Error` → `ProviderUnavailableError`. All make the
+    orchestrator fall back to `OpenCVInpaintRestorer`.
+  - `download_notice() -> str | None` — "Downloading the LaMa inpainting
+    model (206 MB, first run only)..." when a download will happen.
+- `grow_mask(mask, px) -> np.ndarray` — binarize to 0/255 and dilate with
+  an elliptical kernel of radius `px`.
+- `plan_crops(mask, *, margin, merge_slack=1.0) -> list[Box]` — one crop per
+  connected blob (bounding box + `margin`, clipped to the page). Two crops
+  merge only if their union is no bigger than `merge_slack ×` their combined
+  area, so crops don't snowball into one page-sized crop. Sorted top-down.
+- `feather_alpha(inner, outer, blur_px) -> np.ndarray` — blend weights: 1
+  inside `inner`, Gaussian-faded across the band, 0 outside `outer`.
 - `OpenCVInpaintRestorer(mask_dilate_px, radius, method)` — **weightless,
   offline** `cv2.inpaint` (Telea/NS). The pipeline's automatic restoration
   fallback.
