@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .base import OCRProvider, Restorer, TextDetector
+from .base import MaskingTextDetector, OCRProvider, Restorer, TextDetector
 from .detection import CTDDetector, FakeDetector, OpenCVDetector
 from .ocr import FakeOCRProvider, MangaOCRProvider
 from .restoration import (
@@ -19,6 +19,7 @@ __all__ = [
     "FakeDetector",
     "FakeOCRProvider",
     "FakeRestorer",
+    "MaskingTextDetector",
     "LaMaMPERestorer",
     "LaMaRestorer",
     "MangaOCRProvider",

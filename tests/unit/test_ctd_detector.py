@@ -23,6 +23,7 @@ from image_translator.providers.detection import (
     decode_ctd_blocks,
     letterbox,
     orientation_from_box,
+    seg_to_page_mask,
     sort_reading_order,
 )
 from image_translator.providers.weights import WeightSpec
@@ -98,6 +99,36 @@ def test_decode_drops_tiny_boxes():
     assert _decode(_blk(_row(100, 100, 2, 50, obj=0.9))) == []
 
 
+# --- seg_to_page_mask -------------------------------------------------------
+def _seg(size: int = 1024) -> np.ndarray:
+    return np.zeros((1, 1, size, size), dtype=np.float32)
+
+
+def test_seg_mask_thresholds_probabilities():
+    seg = _seg()
+    seg[0, 0, 100:200, 300:400] = 0.9   # text
+    seg[0, 0, 500:600, 500:600] = 0.2   # below threshold
+    mask = seg_to_page_mask(seg, scale=1.0, image_size=(1024, 1024), threshold=0.3)
+    assert mask.dtype == np.uint8 and mask.shape == (1024, 1024)
+    assert mask[150, 350] == 255
+    assert mask[550, 550] == 0
+    assert set(np.unique(mask)) == {0, 255}
+
+
+def test_seg_mask_drops_padding_and_maps_to_page_size():
+    # A 2048x1024 page letterboxed to 1024: scale 0.5, the page fills the top
+    # 512 input rows; the padding below must not leak into the page mask.
+    seg = _seg()
+    seg[0, 0, 0:100, 0:50] = 0.9      # top-left of the page
+    seg[0, 0, 700:900, :] = 0.9       # padding area
+    mask = seg_to_page_mask(seg, scale=0.5, image_size=(2048, 1024), threshold=0.3)
+    assert mask.shape == (1024, 2048)
+    assert mask[50, 40] == 255           # input (25, 20) -> page (50, 40)
+    assert mask[150, 40] == 255
+    assert mask[250, 40] == 0
+    assert mask[1000, 1000] == 0 and mask[600:, :].max() == 0
+
+
 # --- reading order / orientation --------------------------------------------
 @pytest.mark.parametrize(("box", "expected"), [
     (BBox(0, 0, 40, 120), Orientation.VERTICAL),
@@ -117,16 +148,17 @@ def test_reading_order_is_top_band_first_then_right_to_left():
 
 # --- CTDDetector -------------------------------------------------------------
 class _FakeNet:
-    def __init__(self, blk: np.ndarray) -> None:
+    def __init__(self, blk: np.ndarray, seg: np.ndarray | None = None) -> None:
         self.blk = blk
+        self.seg = seg if seg is not None else np.zeros((1, 1, 1024, 1024), np.float32)
         self.inputs: list[tuple[tuple[int, ...], str]] = []
 
     def setInput(self, blob, name):  # noqa: N802 - cv2 API
         self.inputs.append((blob.shape, name))
 
     def forward(self, names):
-        assert names == ["blk"]
-        return [self.blk]
+        assert names == ["blk", "seg"]
+        return [self.blk, self.seg]
 
 
 def test_detector_returns_regions_in_reading_order(monkeypatch):
@@ -145,6 +177,22 @@ def test_detector_returns_regions_in_reading_order(monkeypatch):
     assert left.orientation is Orientation.VERTICAL
     assert right.confidence == pytest.approx(0.7)
     assert all(r.kind is RegionKind.DIALOGUE for r in regions)
+
+
+def test_detect_with_mask_returns_page_sized_text_mask(monkeypatch):
+    seg = _seg()
+    seg[0, 0, 200:400, 170:230] = 0.95
+    net = _FakeNet(_blk(_row(200, 300, 60, 200, obj=0.9)), seg)
+    detector = CTDDetector()
+    monkeypatch.setattr(detector, "_load", lambda: net)
+    # 512x512 page -> scale 2.0; ink at input rows 200-400 -> page rows 100-200.
+    regions, mask = detector.detect_with_mask(Image.new("RGB", (512, 512), "white"))
+
+    assert len(regions) == 1
+    assert mask.shape == (512, 512)
+    assert mask[150, 100] == 255
+    assert mask[300, 100] == 0
+    assert regions == detector.detect(Image.new("RGB", (512, 512), "white"))
 
 
 def test_detector_loads_network_once(monkeypatch):

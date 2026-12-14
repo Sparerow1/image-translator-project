@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from ..models.regions import OCRResult, RegionCrop, TextRegion
 
 if TYPE_CHECKING:
+    import numpy as np
     from PIL.Image import Image
 
 
@@ -21,6 +22,20 @@ class TextDetector(Protocol):
 
     def detect(self, image: Image) -> list[TextRegion]:
         """Return detected regions in reading order where possible."""
+        ...
+
+
+@runtime_checkable
+class MaskingTextDetector(TextDetector, Protocol):
+    """A detector that also returns a pixel-level text mask for the page.
+
+    Optional: the orchestrator uses :meth:`detect_with_mask` when a detector
+    has it, so restoration can erase only text ink. Detectors without it get
+    box-shaped erasing.
+    """
+
+    def detect_with_mask(self, image: Image) -> tuple[list[TextRegion], np.ndarray]:
+        """Return ``(regions, mask)``; ``mask`` is ``uint8`` ``(H, W)``, 255 = text."""
         ...
 
 

@@ -118,6 +118,34 @@ def decode_ctd_blocks(blk: np.ndarray, *, scale: float, image_size: tuple[int, i
     return kept
 
 
+def seg_to_page_mask(seg: np.ndarray, *, scale: float, image_size: tuple[int, int],
+                     threshold: float) -> np.ndarray:
+    """Turn CTD's ``seg`` output into a binary text mask in page pixels.
+
+    ``seg`` is ``[1, 1, S, S]`` per-pixel text probability over the
+    letterboxed input (spike, 2026-12-11). The padding is cut off, the rest is
+    resized back to the page, and pixels above ``threshold`` become 255.
+
+    Args:
+        seg: The raw ``seg`` output array.
+        scale: Letterbox scale (input pixels per original pixel).
+        image_size: Original ``(width, height)``.
+        threshold: Probability above which a pixel counts as text ink.
+
+    Returns:
+        ``uint8`` array of shape ``(height, width)``: 255 = text, 0 = not.
+    """
+    import cv2
+
+    width, height = image_size
+    prob = np.asarray(seg, dtype=np.float32).reshape(seg.shape[-2], seg.shape[-1])
+    used_w = min(prob.shape[1], max(1, round(width * scale)))
+    used_h = min(prob.shape[0], max(1, round(height * scale)))
+    page = cv2.resize(prob[:used_h, :used_w], (width, height),
+                      interpolation=cv2.INTER_LINEAR)
+    return np.where(page > threshold, 255, 0).astype(np.uint8)
+
+
 def _overlap_fraction(inner: BBox, outer: BBox) -> float:
     """Fraction of ``inner``'s area that lies inside ``outer``."""
     w = min(inner.x2, outer.x2) - max(inner.x, outer.x)
@@ -137,8 +165,9 @@ class CTDDetector:
     no network, bad checksum) :meth:`detect` raises :class:`ModelLoadError` and
     the pipeline falls back to :class:`OpenCVDetector`.
 
-    Only the text-block output (``blk``) is used here. The pixel text mask
-    (``seg``) is roadmap step 4.
+    It uses two outputs: ``blk`` (text blocks → regions) and ``seg`` (per-pixel
+    text probability → a page text mask, returned by :meth:`detect_with_mask`
+    so restoration erases only text ink instead of whole boxes).
     """
 
     model_id = "ctd"
@@ -146,14 +175,15 @@ class CTDDetector:
 
     def __init__(self, *, device: str = "cpu", confidence_threshold: float = 0.2,
                  nms_threshold: float = 0.35, input_size: int = 1024,
-                 allow_download: bool = True, cache_root: Path | None = None,
-                 opener: Opener | None = None) -> None:
+                 mask_threshold: float = 0.3, allow_download: bool = True,
+                 cache_root: Path | None = None, opener: Opener | None = None) -> None:
         # ``device`` is accepted for factory uniformity; pip OpenCV's dnn module
         # has no CUDA backend, so CTD always runs on CPU (~1.3 s/page).
         self.device = device
         self.confidence_threshold = confidence_threshold
         self.nms_threshold = nms_threshold
         self.input_size = input_size
+        self.mask_threshold = mask_threshold
         self.allow_download = allow_download
         self.cache_root = cache_root
         self._opener = opener
@@ -182,8 +212,8 @@ class CTDDetector:
         net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
         return net
 
-    def _forward(self, rgb: np.ndarray) -> tuple[np.ndarray, float]:
-        """Run the network on an RGB page; return ``(blk, scale)``."""
+    def _forward(self, rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+        """Run the network on an RGB page; return ``(blk, seg, scale)``."""
         import cv2
 
         canvas, scale = letterbox(rgb, self.input_size)
@@ -192,22 +222,37 @@ class CTDDetector:
             if self._net is None:
                 self._net = self._load()
             self._net.setInput(blob, "images")
-            outputs = self._net.forward(["blk"])
-        return outputs[0], scale
+            blk, seg = self._net.forward(["blk", "seg"])
+        return blk, seg, scale
 
     def detect(self, image: Image) -> list[TextRegion]:
         """Detect text blocks on ``image`` and return them in reading order."""
+        regions, _ = self.detect_with_mask(image)
+        return regions
+
+    def detect_with_mask(self, image: Image) -> tuple[list[TextRegion], np.ndarray]:
+        """Detect text blocks and return them with the page's pixel text mask.
+
+        Returns:
+            ``(regions, text_mask)``: regions in reading order, and a ``uint8``
+            ``(height, width)`` mask where 255 marks text ink anywhere on the
+            page (including text outside any region, e.g. margin notes; the
+            restoration step clips it to the regions being replaced).
+        """
         rgb = np.asarray(image.convert("RGB"))
-        blk, scale = self._forward(rgb)
+        blk, seg, scale = self._forward(rgb)
         height, width = rgb.shape[:2]
         scored = decode_ctd_blocks(blk, scale=scale, image_size=(width, height),
                                    confidence_threshold=self.confidence_threshold,
                                    nms_threshold=self.nms_threshold)
         score_of = {box: score for box, score in scored}
         ordered = sort_reading_order([box for box, _ in scored], height)
-        return [TextRegion(id=i, bbox=box, orientation=orientation_from_box(box),
-                           kind=RegionKind.DIALOGUE, confidence=score_of[box])
-                for i, box in enumerate(ordered)]
+        regions = [TextRegion(id=i, bbox=box, orientation=orientation_from_box(box),
+                              kind=RegionKind.DIALOGUE, confidence=score_of[box])
+                   for i, box in enumerate(ordered)]
+        mask = seg_to_page_mask(seg, scale=scale, image_size=(width, height),
+                                threshold=self.mask_threshold)
+        return regions, mask
 
 
 class OpenCVDetector:
