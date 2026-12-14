@@ -9,20 +9,19 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-13.*
+*Last updated 2026-12-14.*
 
-- **Where we are:** roadmap steps 0–3 are done. **CTD is wired** (step 3,
-  2026-12-13): it is the default detector, runs through `cv2.dnn` with our
-  own post-processing, and downloads its weights (95 MB, SHA-256-checked) on
-  the first job. Text removal still uses the OpenCV box mask + `cv2.inpaint`,
-  so pages still look damaged after restoration even though detection is now
-  tight.
-- **Next step:** roadmap step 4, the pixel mask: take CTD's `seg` output
-  (`seg > 0.3`, clipped to the regions being translated, dilated ~5 px) and
-  feed it to `build_restoration_mask` instead of filled boxes. This is the
-  biggest visible quality gain. Then step 5 (big-LaMa on per-region crops).
+- **Where we are:** roadmap steps 0–4 are done. CTD finds the text (step 3),
+  and its pixel text mask now drives restoration (step 4, 2026-12-14). Only
+  the text ink inside regions that get a translation is erased (~4% of a
+  page against ~13% for CTD boxes), and untranslated regions keep their
+  original text. White bubbles come out clean.
+- **Next step:** roadmap step 5, the big-LaMa restorer (IOPaint anime-manga
+  weights, `torch.jit.load`, first-run download via `providers/weights.py`).
+  Inpaint per-region crops so CPU-only users aren't stuck at ~22 s/page; keep
+  `cv2.inpaint` as the fallback. It must apply its own `mask_dilate_px`,
+  because the mask builder doesn't dilate.
 - **Open question for the user:** commercial use later? (Manga109 terms).
-  Download-on-first-run was confirmed on 2026-12-13.
 
 ## Status summary
 
@@ -37,8 +36,9 @@ decided lives in `docs/DECISIONS.md`.
   MangaOCR (CUDA) and, earlier, with a live Claude key. Detection uses the
   real **CTD** model (since 2026-12-13); restoration models (LaMa) are
   scaffolded but not wired, so restoration uses OpenCV inpainting. If CTD is
-  unavailable the pipeline falls back to the OpenCV detector. **146 tests
-  pass** (unit + integration + e2e), `ruff` clean.
+  unavailable the pipeline falls back to the OpenCV detector. Restoration
+  erases only CTD's pixel text mask inside translated regions (since
+  2026-12-14). **166 tests pass** (unit + integration + e2e), `ruff` clean.
 - **Archived, then deleted:** training code, datasets, checkpoints,
   training tests/docs, Korean samples/fixtures, the KO grammar skill, and the
   old training virtualenv were moved to `../image-translator-archive/`,
@@ -72,8 +72,8 @@ build-and-test → independent QA → docs.
 | 1 | Licensing decision | **Done**: stay MIT, GPL-safe integrations only (`docs/DECISIONS.md` D3) |
 | 2 | Model spike: download CTD ONNX + anime-manga big-LaMa, verify licenses/URLs/checksums, compare vs OpenCV on `samples/ja/` | **Done** (2026-12-11): GO on both, see `docs/spikes/2026-12-11-model-spike.md` |
 | 3 | Wire CTD via `cv2.dnn` + own post-processing; first-run weight download; `THIRD_PARTY_MODELS.md` | **Done** (2026-12-13) |
-| 4 | Feed CTD's pixel text mask into restoration (instead of filled boxes) | **Next** |
-| 5 | Wire anime-manga big-LaMa restorer (OpenCV inpaint stays as fallback) | To do |
+| 4 | Feed CTD's pixel text mask into restoration (instead of filled boxes) | **Done** (2026-12-14) |
+| 5 | Wire anime-manga big-LaMa restorer (OpenCV inpaint stays as fallback) | **Next** |
 | 6 | Page-level translation (one call per page, JSON out; optional single QA pass) | To do — changes `PLAN.md` translation design, needs user OK |
 | 7 | Glossary UI: Settings → Series Glossary panel + "N pending entries" banner | To do |
 | 8 | Optional: Nano Banana cloud restorer / SFX redraw provider | Optional |
@@ -96,6 +96,16 @@ build-and-test → independent QA → docs.
   - CTD tags every block `DIALOGUE` (no SFX class) and produces no furigana
     sub-regions. Check on real pages whether furigana gets OCR'd.
   - CTD runs on CPU only (~1.5 s/page; pip OpenCV has no CUDA backend).
+- **Pixel-mask follow-ups** (from step 4 QA, optional):
+  - `seg_to_page_mask` assumes the `seg` resolution equals the letterbox size
+    (true for CTD at 1024). Derive the crop from `seg.shape` if that ever
+    changes.
+  - One full-page `uint8` mask is kept per page: ~1.8 MB for the samples,
+    up to ~24 MB for a 4000×6000 scan (×10 pages). Store per-region crops
+    or bit-pack if memory becomes an issue.
+  - Known gap (pre-existing): the review editor's SFX toggle only updates
+    `page.regions`, not `page.translated`, so after translation it changes
+    the canvas only, not what is erased or typeset.
 - **Open:** commercial use later? (Manga109 training-data terms restrict
   commercial use; noted in `THIRD_PARTY_MODELS.md`.)
 - **OCR has no fallback**: MangaOCR (`ocr-manga` extra, in `app-all`) is
@@ -142,6 +152,13 @@ build-and-test → independent QA → docs.
   `nms_threshold 0.35` and `input_size 1024`; `device` has no effect (CTD runs
   on CPU via `cv2.dnn`). The other params belong to the line-map output,
   which isn't used.
+- **Restoration (2026-12-14):** the app erases only regions with a non-blank
+  translation (the set the typesetter draws), using CTD's pixel mask clipped
+  to each box. PLAN.md states neither rule. New CTD parameter
+  `mask_threshold: 0.3` is not in PLAN.md. PLAN.md's restoration params
+  (`mask_dilate_px: 8`, `mask_blur_px: 3`) belong to the not-yet-wired LaMa
+  restorer. The effective restorer is still `cv2.inpaint` (6 px dilation, no
+  blur).
 - **Settings:** new `allow_model_downloads` ("Download models on first use",
   default on) is not in PLAN.md's Settings table.
 - (Pre-existing) the default Claude model id is pinned as
@@ -162,6 +179,31 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-14 — Pixel-mask restoration (roadmap step 4)
+
+- `CTDDetector.detect_with_mask` decodes CTD's `seg` output (padding cut,
+  resized to the page, threshold 0.3) into a page text mask. New optional
+  `MaskingTextDetector` protocol; the mask is stored on `Page.text_mask`.
+- `build_restoration_mask(image, regions, text_mask)` marks only the ink
+  inside each region and furigana box. A box without ink, or no mask at all,
+  falls back to the whole box. The builder doesn't dilate; the restorer does.
+- **Behaviour change:** the orchestrator erases only regions with a non-blank
+  translation (`_regions_to_clear`, the same set the typesetter draws). Before,
+  every detected region was erased, leaving empty bubbles for untranslated
+  SFX, failed translations and text cleared in review.
+- On all 32 `samples/ja/` pages: ~4.1% of each page erased (CTD boxes
+  12.7%). The side-by-side images showed clean bubbles and much less smearing
+  of text over art.
+- **Tests:** 166 pass (was 146), `ruff` clean, app launches. New
+  `tests/integration/test_restoration_mask.py`, plus new tests in
+  `test_cropper.py`, `test_ctd_detector.py`, `test_ctd_real.py` (real
+  weights) and one e2e test (cleared translation keeps the original text).
+  The behaviour-change tests fail on the old code.
+- **QA:** independent pass returned PASS with no required fixes. Two optional
+  test improvements were applied: a real-weights assertion that couldn't tell
+  old from new behaviour, and a CTD-fails-mid-job test. Both were re-checked.
+- Committed as small commits under the new git rule (D4).
 
 ### 2026-12-14 — Git workflow rule
 
