@@ -149,7 +149,7 @@ def test_detector_without_mask_erases_whole_boxes(fake_translation, make_image,
 
 def test_ctd_failing_mid_job_keeps_earlier_masks(fake_translation, make_image, tmp_path):
     """Page 1 keeps its pixel mask; after a ModelLoadError page 2 falls back to
-    the OpenCV detector, which has no mask, so it erases whole boxes."""
+    the OpenCV detector, which has no mask (``text_mask is None``)."""
     from image_translator.errors import ModelLoadError
     from image_translator.providers.detection import OpenCVDetector
 
