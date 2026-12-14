@@ -163,6 +163,14 @@ Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
 
+### 2026-12-14 — Git workflow rule
+
+- User decision (D4): agents commit small pieces as soon as they look good,
+  without asking, and push once when the run ends. Added
+  `.claude/rules/git-workflow.md` and a pointer in `CLAUDE.md`. No app code
+  changed.
+- Step 3 (CTD) was committed and pushed to `origin/main` (`0055bec`).
+
 ### 2026-12-13 — CTD wired (roadmap step 3)
 
 - **User decision:** downloading model weights on first run is OK (recorded

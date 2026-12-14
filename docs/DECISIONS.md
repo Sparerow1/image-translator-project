@@ -10,6 +10,35 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
+## D4 — Commit as you go, push when the run ends
+
+- **Date:** 2026-12-14
+- **Status:** Decided (user).
+
+### Context
+
+Until now agents committed and pushed only when asked. That left finished
+work sitting uncommitted, and one large commit mixed many unrelated changes.
+
+### Decision
+
+Agents commit **without asking** as soon as a piece of work looks good,
+using **tiny, single-purpose commits with clear messages**. They **push once,
+at the end of the run**.
+
+### Consequences / rules
+
+Full rule: `.claude/rules/git-workflow.md` (linked from `CLAUDE.md`).
+
+1. "Looks good" for code means it imports, `ruff` is clean, and that piece's
+   tests pass.
+2. Stage files explicitly. Never commit weights, samples or secrets.
+3. Push only after build-and-test, QA and docs are all done; fast-forward
+   only. If the remote has diverged, stop and ask; never force-push.
+4. Never push failing or unverified work. The GitHub repo is public.
+
+---
+
 ## D3 — Stay MIT; use only GPL-safe model integrations
 
 - **Date:** 2026-12-09
