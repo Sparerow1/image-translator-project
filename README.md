@@ -9,7 +9,7 @@ It runs on **upstream pre-trained models**; no custom training is involved.
 |-------|---------|----------|
 | Detection | CTD | OpenCV speech-bubble detector (no weights) |
 | OCR | MangaOCR | — |
-| Restoration | LaMa MPE (alternates: AOT, big-LaMa) | OpenCV inpaint (no weights) |
+| Restoration | big-LaMa (anime-manga) | OpenCV inpaint (no weights) |
 | Translation | `auto`: Sakura (→ZH) / Ollama (→EN), or Claude / OpenAI | — |
 
 ## The app (`image_translator/`)
@@ -47,12 +47,13 @@ name, import 1–10 PNG/JPG pages, and translate. Enable *Review before render*
 in Settings to edit OCR/translation and per-region SFX before typesetting. API
 keys are stored in the OS keyring.
 
-**Model downloads:** the CTD text detector (~95 MB) downloads on the first
-job, from its original source, and is checksum-verified; nothing is bundled.
+**Model downloads:** the CTD text detector (~95 MB) and the big-LaMa
+inpainting model (~206 MB) download on the first job, from their original
+sources, and are checksum-verified; nothing is bundled.
 Sources and licenses: **[THIRD_PARTY_MODELS.md](THIRD_PARTY_MODELS.md)**.
 Turn this off in Settings → "Download models on first use".
 
-**Runs without model downloads:** if the CTD or LaMa MPE weights aren't
+**Runs without model downloads:** if the CTD or LaMa weights aren't
 available, the pipeline automatically falls back to the built-in weightless
 **OpenCV** detection and inpainting and shows a note instead of failing.
 MangaOCR (`[ocr-manga]`) is required for OCR. Translation needs a configured

@@ -32,6 +32,10 @@ fresh machine with no GPU and no model weights.
   download fails (offline, timeout, dropped connection, disk error); the
   checksum doesn't match; or OpenCV can't load the file. All of these raise
   `ModelLoadError` (`providers/weights.py`, `CTDDetector._load`).
+- **When LaMa falls back:** the same download cases, plus torch not
+  installed, or an inference error such as GPU out of memory
+  (`ProviderUnavailableError`). The rest of the job then uses OpenCV
+  inpainting.
 - **Fallback ids** live in `registry/builtin.py`
   (`FALLBACK_DETECTOR = "opencv"`, `FALLBACK_RESTORER = "opencv_inpaint"`).
 - **Graceful fallback** in `pipeline/orchestrator.py`: `_detect()` / `_inpaint()`
@@ -54,12 +58,13 @@ See `docs/reference/image_translator/providers.md`,
 
 ## Configuration
 
-- PLAN.md defaults are unchanged (detector `ctd`, restorer `lama_mpe`); the
+- Defaults: detector `ctd`, restorer `lama_manga` (big-LaMa; PLAN.md still
+  says `lama_mpe`, see D5); the
   OpenCV providers are **alternates/fallbacks**, also directly selectable in
   Settings (labelled "… (no weights)").
 - CTD needs no extra install: its weights download on first use (Settings
   toggle `allow_model_downloads`). Restoration models will need the
-  `[restore]` extra once wired.
+  `[restore]` extra (PyTorch, already present with `[ocr-manga]`).
 
 ## Testing
 
@@ -75,5 +80,5 @@ See `docs/reference/image_translator/providers.md`,
 ## Status
 
 Complete & tested. The OpenCV providers are intentionally lower-fidelity than
-CTD/LaMa — they exist so the app always works. CTD is wired (2026-12-13);
-LaMa is roadmap step 5 (see `docs/PROGRESS.md`).
+CTD/LaMa — they exist so the app always works. CTD (2026-12-13) and
+big-LaMa (2026-12-14) are both wired.

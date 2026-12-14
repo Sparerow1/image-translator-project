@@ -17,8 +17,8 @@
 - `image_translator/registry/registry.py` — `ModelRegistry`
   (`register`, `available`, `create`, `entry`); GPU-only models hidden on CPU.
 - `image_translator/registry/builtin.py` — `build_default_registry()` with
-  the defaults (detector `ctd`; OCR `manga_ocr`; restorer
-  `lama_mpe`/`aot`/`lama_large`) plus the weightless `opencv` /
+  the defaults (detector `ctd`; OCR `manga_ocr`; restorer `lama_manga`)
+  plus the weightless `opencv` /
   `opencv_inpaint` alternates and the `FALLBACK_DETECTOR`/`FALLBACK_RESTORER`
   ids used for graceful fallback (`docs/features/offline-fallback.md`).
 - `image_translator/compute/backend.py` — `CPUBackend`, `CUDABackend`,
