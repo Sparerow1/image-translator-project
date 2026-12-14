@@ -45,7 +45,8 @@ def test_config_defaults_match_plan():
     cfg = AppConfig()
     assert cfg.models.detector == "ctd"
     assert cfg.models.ocr == "manga_ocr"
-    assert cfg.models.restorer == "lama_mpe"
+    # big-LaMa replaced PLAN.md's LaMa MPE default on 2026-12-14 (D3/D5).
+    assert cfg.models.restorer == "lama_manga"
     assert cfg.providers.claude_model.startswith("claude")
 
 
@@ -79,7 +80,7 @@ def test_legacy_config_with_manhwa_fields_loads(tmp_path):
     assert loaded.target_lang is TargetLang.ZH
     assert loaded.models.detector == "ctd"
     assert loaded.models.ocr == "manga_ocr"
-    assert loaded.models.restorer == "aot"
+    assert loaded.models.restorer == "lama_manga"   # aot removed -> default
     assert not hasattr(loaded, "content_type")
 
 
@@ -168,3 +169,13 @@ def test_config_saved_before_download_toggle_loads_with_downloads_on(tmp_path):
     path = tmp_path / "config.json"
     path.write_text(json.dumps({"target_lang": "en"}), encoding="utf-8")
     assert AppConfig.load(path).allow_model_downloads is True
+
+
+@pytest.mark.parametrize("old_id", ["lama_mpe", "aot", "lama_large"])
+def test_removed_restorer_ids_reset_to_big_lama(old_id):
+    assert ModelSelection.model_validate({"restorer": old_id}).restorer == "lama_manga"
+
+
+def test_opencv_inpaint_selection_is_kept():
+    models = ModelSelection.model_validate({"restorer": "opencv_inpaint"})
+    assert models.restorer == "opencv_inpaint"

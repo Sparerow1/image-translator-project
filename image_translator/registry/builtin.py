@@ -13,12 +13,7 @@ from collections.abc import Callable
 from ..models.enums import Stage
 from ..providers.detection import CTDDetector, OpenCVDetector
 from ..providers.ocr import MangaOCRProvider
-from ..providers.restoration import (
-    AOTRestorer,
-    LaMaMPERestorer,
-    LaMaRestorer,
-    OpenCVInpaintRestorer,
-)
+from ..providers.restoration import LaMaMangaRestorer, OpenCVInpaintRestorer
 from .registry import ModelRegistry
 
 # Weightless, offline fallbacks used when a selected model's weights/deps are
@@ -33,7 +28,7 @@ def build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True
 
     Args:
         allow_downloads: Called each time a model that needs downloaded
-            weights is created, so a Settings change applies to the next job
+            weights (CTD, big-LaMa) is created, so a Settings change applies to the next job
             without rebuilding the registry.
     """
     registry = ModelRegistry()
@@ -53,14 +48,10 @@ def build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True
                       label="MangaOCR")
 
     # --- Restoration ---
-    registry.register(Stage.RESTORATION, "lama_mpe",
-                      lambda c: LaMaMPERestorer(device=c.torch_device),
-                      label="LaMa MPE")
-    registry.register(Stage.RESTORATION, "aot",
-                      lambda c: AOTRestorer(device=c.torch_device), label="AOT")
-    registry.register(Stage.RESTORATION, "lama_large",
-                      lambda c: LaMaRestorer(device=c.torch_device),
-                      label="LaMa big-lama")
+    registry.register(Stage.RESTORATION, "lama_manga",
+                      lambda c: LaMaMangaRestorer(device=c.torch_device,
+                                                  allow_download=allow_downloads()),
+                      label="big-LaMa (manga)")
     registry.register(Stage.RESTORATION, "opencv_inpaint",
                       lambda c: OpenCVInpaintRestorer(),
                       label="OpenCV inpaint (no weights)")

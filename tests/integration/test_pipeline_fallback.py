@@ -52,7 +52,7 @@ def _registry() -> ModelRegistry:
     reg.register(Stage.DETECTION, "ctd", lambda c: _UnavailableDetector())
     reg.register(Stage.DETECTION, "opencv", lambda c: OpenCVDetector())
     reg.register(Stage.OCR, "manga_ocr", lambda c: FakeOCRProvider(default_text="あ"))
-    reg.register(Stage.RESTORATION, "lama_mpe", lambda c: _UnavailableRestorer())
+    reg.register(Stage.RESTORATION, "lama_manga", lambda c: _UnavailableRestorer())
     reg.register(Stage.RESTORATION, "opencv_inpaint", lambda c: OpenCVInpaintRestorer())
     return reg
 
@@ -68,7 +68,7 @@ def test_pipeline_falls_back_to_opencv_and_completes(fake_translation, make_imag
                                 translation=fake_translation, workspace=None)
     job = _job(make_image(), tmp_path)
     models = ModelSelection(detector="ctd", ocr="manga_ocr",
-                            restorer="lama_mpe")
+                            restorer="lama_manga")
     events = list(orch.run(job, models))
     messages = [e.message for e in events]
     assert any("OpenCV detector" in m for m in messages)

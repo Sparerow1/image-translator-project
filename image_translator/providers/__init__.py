@@ -6,22 +6,18 @@ from .base import MaskingTextDetector, OCRProvider, Restorer, TextDetector
 from .detection import CTDDetector, FakeDetector, OpenCVDetector
 from .ocr import FakeOCRProvider, MangaOCRProvider
 from .restoration import (
-    AOTRestorer,
     FakeRestorer,
-    LaMaMPERestorer,
-    LaMaRestorer,
+    LaMaMangaRestorer,
     OpenCVInpaintRestorer,
 )
 
 __all__ = [
-    "AOTRestorer",
     "CTDDetector",
     "FakeDetector",
     "FakeOCRProvider",
     "FakeRestorer",
+    "LaMaMangaRestorer",
     "MaskingTextDetector",
-    "LaMaMPERestorer",
-    "LaMaRestorer",
     "MangaOCRProvider",
     "OCRProvider",
     "OpenCVDetector",

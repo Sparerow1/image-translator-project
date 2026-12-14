@@ -1,59 +1,225 @@
-"""Image-restoration (inpainting) providers (upstream models, OpenCV fallback, fake).
+"""Image-restoration (inpainting) providers: big-LaMa, OpenCV fallback, fake.
 
-Default LaMa MPE (manga-tuned upstream); AOT and big-LaMa alternates. Real
-restorers lazy-load weights; the fake performs a simple, deterministic
-mask-fill so the pipeline and typeset stages can run offline.
+The default is the anime-manga **big-LaMa** model (IOPaint's TorchScript
+export, MIT), loaded with ``torch.jit.load``: no LaMa model code is needed or
+copied (``docs/DECISIONS.md`` D3). Its weights download on first use, like
+CTD's. ``OpenCVInpaintRestorer`` needs no weights and is the automatic
+fallback; ``FakeRestorer`` is a deterministic mask-fill for tests.
+
+LaMa MPE and AOT were removed on 2026-12-14: neither has a GPL-safe model.
 """
 
 from __future__ import annotations
 
 import logging
+import threading
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..errors import ProviderUnavailableError
+import numpy as np
+
+from ..errors import ModelLoadError, ProviderUnavailableError
+from .weights import BIG_LAMA_MANGA, Opener, ensure_weights, is_cached
 
 if TYPE_CHECKING:
     from PIL.Image import Image
 
 logger = logging.getLogger(__name__)
 
+Box = tuple[int, int, int, int]  # left, top, right, bottom (exclusive)
 
-class _LazyRestorer:
-    """Base for upstream restorers that load weights on first ``inpaint``."""
 
-    model_id = "abstract"
+def grow_mask(mask: np.ndarray, px: int) -> np.ndarray:
+    """Return ``mask`` (``uint8``, >0 = masked) dilated by ``px`` pixels as 0/255."""
+    import cv2
+
+    binary = np.where(mask > 0, 255, 0).astype(np.uint8)
+    if px <= 0:
+        return binary
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * px + 1, 2 * px + 1))
+    return cv2.dilate(binary, kernel)
+
+
+def _area(box: Box) -> int:
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def _union(a: Box, b: Box) -> Box:
+    return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+
+
+def plan_crops(mask: np.ndarray, *, margin: int, merge_slack: float = 1.0) -> list[Box]:
+    """Group the masked pixels into page crops to inpaint one at a time.
+
+    Each connected blob of the mask gets its bounding box plus ``margin``
+    pixels of surrounding context (clipped to the page). Two crops are merged
+    only when their union is no bigger than ``merge_slack`` times their
+    combined area, i.e. when they mostly overlap. Merging everything that
+    touches would snowball into one page-sized crop, which on CPU costs far
+    more than several small ones (inference time grows with crop area).
+
+    Args:
+        mask: ``uint8`` ``(H, W)`` mask, >0 = to inpaint.
+        margin: Context pixels to add around each blob.
+        merge_slack: Merge two crops when ``area(union) <= merge_slack *
+            (area(a) + area(b))``.
+
+    Returns:
+        ``(left, top, right, bottom)`` boxes (right/bottom exclusive), sorted
+        top-to-bottom then left-to-right. Empty if nothing is masked.
+    """
+    import cv2
+
+    height, width = mask.shape
+    count, _, stats, _ = cv2.connectedComponentsWithStats(
+        (mask > 0).astype(np.uint8), connectivity=8)
+    boxes: list[Box] = []
+    for i in range(1, count):
+        x, y, w, h = (int(v) for v in stats[i, :4])
+        boxes.append((max(0, x - margin), max(0, y - margin),
+                      min(width, x + w + margin), min(height, y + h + margin)))
+    merged = True
+    while merged:
+        merged = False
+        out: list[Box] = []
+        for box in boxes:
+            for j, other in enumerate(out):
+                union = _union(box, other)
+                if _area(union) <= merge_slack * (_area(box) + _area(other)):
+                    out[j] = union
+                    merged = True
+                    break
+            else:
+                out.append(box)
+        boxes = out
+    return sorted(boxes, key=lambda b: (b[1], b[0]))
+
+
+class LaMaMangaRestorer:
+    """Anime-manga big-LaMa inpainter (default restorer, id ``lama_manga``).
+
+    Works on **crops around each masked area**, not the whole page, so a
+    CPU-only machine stays at a few seconds per page (whole-page big-LaMa on
+    CPU took ~22 s in the 2026-12-11 spike). Steps for one page:
+
+    1. Grow the mask by ``mask_dilate_px`` so anti-aliased letter edges are
+       covered (the mask builder deliberately doesn't dilate).
+    2. :func:`plan_crops` with ``crop_margin_px`` of context. Crops are
+       filled one after another, each from the page *as filled so far*, so a
+       crop overlapping an earlier one sees clean neighbours instead of text.
+    3. Each crop larger than ``inpaint_size`` on its long side is scaled down
+       for the model and back up afterwards; padded to a multiple of 8.
+    4. Paste the result back only inside the grown mask, feathered by
+       ``mask_blur_px`` so the seam doesn't show. Everything else is untouched.
+
+    The weights (~206 MB) download on first use and are SHA-256-checked. If
+    they are unavailable, torch is missing, or inference fails (e.g. GPU out
+    of memory), :meth:`inpaint` raises and the pipeline falls back to
+    :class:`OpenCVInpaintRestorer`.
+    """
+
+    model_id = "lama_manga"
+    weights = BIG_LAMA_MANGA
 
     def __init__(self, *, device: str = "cpu", mask_dilate_px: int = 8,
-                 mask_blur_px: int = 3, inpaint_size: int = 512) -> None:
+                 mask_blur_px: int = 3, inpaint_size: int = 1024,
+                 crop_margin_px: int = 64, allow_download: bool = True,
+                 cache_root: Path | None = None, opener: Opener | None = None) -> None:
         self.device = device
         self.mask_dilate_px = mask_dilate_px
         self.mask_blur_px = mask_blur_px
         self.inpaint_size = inpaint_size
+        self.crop_margin_px = crop_margin_px
+        self.allow_download = allow_download
+        self.cache_root = cache_root
+        self._opener = opener
         self._model = None
+        self._lock = threading.Lock()
 
-    def inpaint(self, image: Image, mask: Image) -> Image:  # noqa: ARG002
-        raise ProviderUnavailableError(
-            f"{self.model_id}: inference not wired in this build; install the "
-            "'restore' extra and provide weights, or use a fake in tests."
-        )
+    def download_notice(self) -> str | None:
+        """Return a user-facing message if :meth:`inpaint` will download weights."""
+        if self._model is not None or not self.allow_download:
+            return None
+        if is_cached(self.weights, self.cache_root):
+            return None
+        return (f"Downloading the LaMa inpainting model ({self.weights.size_mb} MB, "
+                "first run only)...")
 
+    def _load(self):  # noqa: ANN202 - returns a TorchScript module
+        try:
+            import torch
+        except ImportError as exc:
+            raise ProviderUnavailableError(
+                "The LaMa restorer needs PyTorch. Install 'image-translator[restore]'."
+            ) from exc
+        path = ensure_weights(self.weights, allow_download=self.allow_download,
+                              cache_root=self.cache_root, opener=self._opener)
+        try:
+            model = torch.jit.load(str(path), map_location=self.device)
+        except (RuntimeError, ValueError) as exc:
+            raise ModelLoadError(f"Could not load LaMa weights from {path}: {exc}") from exc
+        model.eval()
+        return model
 
-class LaMaMPERestorer(_LazyRestorer):
-    """LaMa MPE — manga-tuned upstream LaMa (default)."""
+    def _run_model(self, rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        """Inpaint one ``uint8`` RGB crop where ``mask`` > 0; return ``uint8`` RGB."""
+        import torch
 
-    model_id = "lama_mpe"
+        height, width = mask.shape
+        pad_h, pad_w = (-height) % 8, (-width) % 8
+        rgb_p = np.pad(rgb, ((0, pad_h), (0, pad_w), (0, 0)), mode="symmetric")
+        mask_p = np.pad(mask, ((0, pad_h), (0, pad_w)), mode="symmetric")
+        image_t = torch.from_numpy(rgb_p).permute(2, 0, 1)[None].float().div(255)
+        mask_t = torch.from_numpy((mask_p > 0).astype(np.float32))[None, None]
+        try:
+            with torch.inference_mode():
+                out = self._model(image_t.to(self.device), mask_t.to(self.device))
+        except RuntimeError as exc:  # e.g. CUDA out of memory
+            raise ProviderUnavailableError(f"LaMa inference failed: {exc}") from exc
+        out = out[0].clamp(0, 1).mul(255).round().byte().permute(1, 2, 0).cpu().numpy()
+        return out[:height, :width]
 
+    def _inpaint_crop(self, rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        """Inpaint a crop, scaling it to ``inpaint_size`` if it is larger."""
+        import cv2
 
-class AOTRestorer(_LazyRestorer):
-    """AOT GAN inpainter (alternate)."""
+        height, width = mask.shape
+        scale = self.inpaint_size / max(height, width)
+        if scale >= 1:
+            return self._run_model(rgb, mask)
+        small = (max(1, round(width * scale)), max(1, round(height * scale)))
+        out = self._run_model(cv2.resize(rgb, small, interpolation=cv2.INTER_AREA),
+                              cv2.resize(mask, small, interpolation=cv2.INTER_NEAREST))
+        return cv2.resize(out, (width, height), interpolation=cv2.INTER_CUBIC)
 
-    model_id = "aot"
+    def inpaint(self, image: Image, mask: Image) -> Image:
+        """Return ``image`` with the masked text redrawn by big-LaMa."""
+        import cv2
+        from PIL import Image as PILImage
 
+        source = np.asarray(image.convert("RGB"))
+        grown = grow_mask(np.asarray(mask.convert("L")), self.mask_dilate_px)
+        crops = plan_crops(grown, margin=self.crop_margin_px)
+        if not crops:
+            return image.convert("RGB")
 
-class LaMaRestorer(_LazyRestorer):
-    """advimman big-LaMa (alternate)."""
+        with self._lock:
+            if self._model is None:
+                self._model = self._load()
+            filled = source.copy()
+            for left, top, right, bottom in crops:
+                region = grown[top:bottom, left:right]
+                patch = self._inpaint_crop(filled[top:bottom, left:right], region)
+                view = filled[top:bottom, left:right]
+                view[region > 0] = patch[region > 0]
 
-    model_id = "lama_large"
+        alpha = grown.astype(np.float32) / 255
+        if self.mask_blur_px > 0:
+            k = 2 * self.mask_blur_px + 1
+            alpha = np.maximum(alpha, cv2.GaussianBlur(alpha, (k, k), 0))
+        alpha = alpha[..., None]
+        result = filled * alpha + source * (1 - alpha)
+        return PILImage.fromarray(np.clip(result.round(), 0, 255).astype(np.uint8))
 
 
 class OpenCVInpaintRestorer:

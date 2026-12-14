@@ -85,14 +85,13 @@ def test_default_registry_has_japanese_manga_models_only():
     cpu = CPUBackend()
     assert reg.available(Stage.DETECTION, cpu) == ["ctd", "opencv"]
     assert reg.available(Stage.OCR, cpu) == ["manga_ocr"]
-    assert reg.available(Stage.RESTORATION, cpu) == [
-        "aot", "lama_large", "lama_mpe", "opencv_inpaint"]
+    assert reg.available(Stage.RESTORATION, cpu) == ["lama_manga", "opencv_inpaint"]
 
 
 def test_default_registry_resolves_plan_defaults():
     reg = build_default_registry()
     for stage, model_id in [(Stage.DETECTION, "ctd"), (Stage.OCR, "manga_ocr"),
-                            (Stage.RESTORATION, "lama_mpe")]:
+                            (Stage.RESTORATION, "lama_manga")]:
         assert (stage, model_id) in reg
 
 
@@ -102,3 +101,11 @@ def test_default_registry_passes_download_setting_to_ctd_per_create():
     assert reg.create(Stage.DETECTION, "ctd", CPUBackend()).allow_download is True
     allowed["value"] = False  # a Settings change applies to the next job
     assert reg.create(Stage.DETECTION, "ctd", CPUBackend()).allow_download is False
+
+
+def test_default_registry_passes_download_setting_to_lama():
+    allowed = {"value": True}
+    reg = build_default_registry(allow_downloads=lambda: allowed["value"])
+    assert reg.create(Stage.RESTORATION, "lama_manga", CPUBackend()).allow_download
+    allowed["value"] = False
+    assert not reg.create(Stage.RESTORATION, "lama_manga", CPUBackend()).allow_download

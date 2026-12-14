@@ -48,13 +48,16 @@ def workspaces_dir() -> Path:
     return cache_dir() / "workspaces"
 
 
-# Model ids dropped when the app was scoped down to Japanese manga only. A
-# config saved by an older build may still select one; it is reset to the
-# stage default on load instead of failing at job start.
+# Model ids that no longer exist (dropped in the Japanese-manga-only rescope,
+# or restorers with no GPL-safe model). A config saved by an older build may
+# still select one; it is reset to the stage default on load instead of
+# failing at job start.
 _REMOVED_MODEL_IDS: dict[str, frozenset[str]] = {
     "detector": frozenset({"paddle_det", "craft"}),
     "ocr": frozenset({"paddle_rec_ko", "paddle_rec_ja", "easyocr_ko", "easyocr_ja",
                       "mit_48px", "mit_48px_ctc"}),
+    # No GPL-safe models (docs/DECISIONS.md D3); replaced by big-LaMa 2026-12-14.
+    "restorer": frozenset({"lama_mpe", "aot", "lama_large"}),
 }
 
 
@@ -63,7 +66,7 @@ class ModelSelection(BaseModel):
 
     detector: str = "ctd"
     ocr: str = "manga_ocr"
-    restorer: str = "lama_mpe"
+    restorer: str = "lama_manga"
 
     @model_validator(mode="before")
     @classmethod
