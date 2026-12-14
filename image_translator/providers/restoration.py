@@ -198,7 +198,7 @@ class LaMaMangaRestorer:
         try:
             with torch.inference_mode():
                 out = self._model(image_t.to(self.device), mask_t.to(self.device))
-        except RuntimeError as exc:  # e.g. CUDA out of memory
+        except (RuntimeError, torch.jit.Error) as exc:  # e.g. CUDA out of memory
             raise ProviderUnavailableError(f"LaMa inference failed: {exc}") from exc
         out = out[0].clamp(0, 1).mul(255).round().byte().permute(1, 2, 0).cpu().numpy()
         return out[:height, :width]

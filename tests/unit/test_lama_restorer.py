@@ -219,6 +219,17 @@ def test_feather_alpha_shape():
     assert (feather_alpha(inner, inner, 0) == (inner > 0)).all()
 
 
+def test_torchscript_error_at_inference_becomes_provider_unavailable(monkeypatch):
+    restorer = LaMaMangaRestorer()
+
+    def _scripted_raise(image, mask):
+        raise torch.jit.Error("scripted raise")
+
+    monkeypatch.setattr(restorer, "_load", lambda: _scripted_raise)
+    with pytest.raises(ProviderUnavailableError):
+        restorer.inpaint(_page(), _mask())
+
+
 def test_empty_mask_returns_page_without_loading_model(monkeypatch):
     restorer = LaMaMangaRestorer()
 
