@@ -19,7 +19,9 @@ polluted with duplicated readings (`PLAN.md` "Furigana handling").
     32 `samples/ja/` pages it averages ~11 blocks/page at ~1.5 s/page on CPU.
     Settings: confidence 0.2, NMS IoU 0.35, input 1024 px; nested duplicate
     boxes are dropped. Orientation comes from box shape; all blocks are
-    tagged `DIALOGUE` (CTD has no SFX class).
+    tagged `DIALOGUE` (CTD has no SFX class). It also returns a pixel text
+    mask (`detect_with_mask`, from its `seg` output) that restoration uses
+    to erase only text ink (`docs/features/restoration-typesetting.md`).
   - `OpenCVDetector` (weightless **speech-bubble** detection, works offline —
     the automatic fallback when CTD is unavailable; boxes are much looser).
   - `FakeDetector` (deterministic, for tests; attaches `furigana_regions` to
@@ -70,7 +72,6 @@ See `docs/reference/image_translator/providers.md` and
 ## Status
 
 Crop + furigana + mask + `OpenCVDetector` + **CTD (wired 2026-12-13)**:
-complete & tested. Not yet done: CTD's pixel text mask for restoration
-(roadmap step 4); CTD doesn't produce furigana sub-regions, so the furigana
+complete & tested; CTD's pixel mask feeds restoration (2026-12-14). CTD doesn't produce furigana sub-regions, so the furigana
 strip only applies where a detector supplies them; no download progress bar
 or cancel button.
