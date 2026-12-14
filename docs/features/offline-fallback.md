@@ -2,7 +2,8 @@
 
 ## What it does
 
-The app runs **end-to-end without any model downloads or network**, and never
+The app runs **end-to-end without any model downloads or network** (with
+Settings → "Download models on first use" off, or when offline), and never
 pops an error dialog just because a high-quality upstream model isn't
 installed. When the user's selected detector or restorer can't load (missing
 weights or heavy deps), the pipeline automatically falls back to a built-in
@@ -21,12 +22,16 @@ fresh machine with no GPU and no model weights.
     detection (Otsu threshold → flood-fill page background → keep enclosed
     bubble interiors with text). Real region boxes, no weights; finds ~15–30
     dialogue bubbles per manga page. Open/borderless narration and SFX are not
-    detected (wire upstream CTD for that).
+    detected, and its boxes are loose. Used when CTD is unavailable.
   - `OpenCVInpaintRestorer` (`providers/restoration.py`, id `opencv_inpaint`)
     — `cv2.inpaint` text removal, no weights.
 - **No OCR fallback** — MangaOCR is the only OCR engine. If it is unavailable
   the job fails with `PipelineError("OCR unavailable: …")` (the EasyOCR
   fallback was removed with Korean support on 2026-12-09).
+- **When CTD falls back:** downloads turned off and weights not cached; the
+  download fails (offline, timeout, dropped connection, disk error); the
+  checksum doesn't match; or OpenCV can't load the file. All of these raise
+  `ModelLoadError` (`providers/weights.py`, `CTDDetector._load`).
 - **Fallback ids** live in `registry/builtin.py`
   (`FALLBACK_DETECTOR = "opencv"`, `FALLBACK_RESTORER = "opencv_inpaint"`).
 - **Graceful fallback** in `pipeline/orchestrator.py`: `_detect()` / `_inpaint()`
@@ -52,9 +57,9 @@ See `docs/reference/image_translator/providers.md`,
 - PLAN.md defaults are unchanged (detector `ctd`, restorer `lama_mpe`); the
   OpenCV providers are **alternates/fallbacks**, also directly selectable in
   Settings (labelled "… (no weights)").
-- Install higher-quality upstream models with the extras
-  (`[detect]`, `[restore]`) to replace the
-  fallbacks.
+- CTD needs no extra install: its weights download on first use (Settings
+  toggle `allow_model_downloads`). Restoration models will need the
+  `[restore]` extra once wired.
 
 ## Testing
 
@@ -63,11 +68,12 @@ See `docs/reference/image_translator/providers.md`,
   unmasked pixels, both telea/ns methods.
 - `tests/integration/test_pipeline_fallback.py` — pipeline falls back to
   OpenCV and completes with a note; no fallback loop when OpenCV itself is
-  selected and fails.
+  selected and fails; real `CTDDetector` with downloads off, and with a failed
+  download (the "Downloading…" note comes first, then the fallback note).
 - `tests/unit/test_compute_and_registry.py::test_gpu_probe_does_not_leak_cuda_warning`.
 
 ## Status
 
 Complete & tested. The OpenCV providers are intentionally lower-fidelity than
-CTD/LaMa — they exist so the app always works; wire the upstream models for
-best quality (see `docs/PROGRESS.md`).
+CTD/LaMa — they exist so the app always works. CTD is wired (2026-12-13);
+LaMa is roadmap step 5 (see `docs/PROGRESS.md`).

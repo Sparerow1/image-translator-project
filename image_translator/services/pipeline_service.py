@@ -70,7 +70,8 @@ class PipelineService:
                  registry: ModelRegistry | None = None,
                  compute: ComputeBackend | None = None) -> None:
         self.config = config or AppConfig.load()
-        self.registry = registry or build_default_registry()
+        self.registry = registry or build_default_registry(
+            allow_downloads=lambda: self.config.allow_model_downloads)
         self.compute = compute or detect_backend(
             prefer_gpu=self.config.compute_prefer_gpu)
 

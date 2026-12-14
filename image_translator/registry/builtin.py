@@ -8,6 +8,8 @@ entries are not filtered by language.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from ..models.enums import Stage
 from ..providers.detection import CTDDetector, OpenCVDetector
 from ..providers.ocr import MangaOCRProvider
@@ -25,13 +27,22 @@ FALLBACK_DETECTOR = "opencv"
 FALLBACK_RESTORER = "opencv_inpaint"
 
 
-def build_default_registry() -> ModelRegistry:
-    """Return a registry populated with the upstream models (``PLAN.md``)."""
+def build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True
+                           ) -> ModelRegistry:
+    """Return a registry populated with the upstream models (``PLAN.md``).
+
+    Args:
+        allow_downloads: Called each time a model that needs downloaded
+            weights is created, so a Settings change applies to the next job
+            without rebuilding the registry.
+    """
     registry = ModelRegistry()
 
     # --- Detection ---
     registry.register(Stage.DETECTION, "ctd",
-                      lambda c: CTDDetector(device=c.torch_device), label="CTD")
+                      lambda c: CTDDetector(device=c.torch_device,
+                                            allow_download=allow_downloads()),
+                      label="CTD")
     registry.register(Stage.DETECTION, "opencv",
                       lambda c: OpenCVDetector(device=c.torch_device),
                       label="OpenCV (no weights)")

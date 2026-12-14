@@ -1,22 +1,24 @@
-"""Text-detection providers (upstream CTD, a weightless OpenCV detector, a fake).
+"""Text-detection providers: upstream CTD, a weightless OpenCV detector, a fake.
 
-CTD lazy-loads its weights on the first ``detect`` call and raises
-:class:`ProviderUnavailableError` if the backing library or downloaded weights
-are missing — the app stays importable and fast
-without them (``python-backend`` "lazy load in create()/first use").
+CTD downloads and loads its weights on the first ``detect`` call and raises
+:class:`ModelLoadError` if they are unavailable, so the app stays importable
+and fast without them (``python-backend`` "lazy load in create()/first use").
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..config import models_cache_dir
-from ..errors import ModelLoadError, ProviderUnavailableError
+import numpy as np
+
+from ..errors import ModelLoadError
 from ..models.enums import Orientation, RegionKind
 from ..models.geometry import BBox
 from ..models.regions import TextRegion
+from .weights import CTD_ONNX, Opener, ensure_weights, is_cached
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -24,69 +26,188 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class _LazyWeightDetector:
-    """Base for upstream detectors that download/load weights on first use."""
-
-    model_id = "abstract"
-    weight_filename = ""
-
-    def __init__(self, *, device: str = "cpu", confidence_threshold: float = 0.4,
-                 box_threshold: float = 0.7) -> None:
-        self.device = device
-        self.confidence_threshold = confidence_threshold
-        self.box_threshold = box_threshold
-        self._model = None
-
-    def _weights_path(self) -> Path:
-        return models_cache_dir() / "detection" / self.weight_filename
-
-    def _load(self):  # noqa: ANN202 - returns backend-specific model object
-        raise NotImplementedError
-
-    def _ensure_loaded(self) -> None:
-        if self._model is None:
-            self._model = self._load()
-
-    def detect(self, image: Image) -> list[TextRegion]:  # noqa: ARG002
-        self._ensure_loaded()
-        raise ProviderUnavailableError(
-            f"{self.model_id}: inference not wired in this build — install the "
-            "'detect' extra and provide weights, or use a fake in tests."
-        )
+def orientation_from_box(box: BBox) -> Orientation:
+    """Infer text direction from box shape: taller than wide -> vertical."""
+    return Orientation.VERTICAL if box.height > 1.3 * box.width else Orientation.HORIZONTAL
 
 
-class CTDDetector(_LazyWeightDetector):
-    """Comic Text Detector (default detector).
+def sort_reading_order(boxes: list[BBox], page_height: float) -> list[BBox]:
+    """Sort boxes in manga reading order: top-to-bottom bands, right-to-left.
 
-    Weights: ``comictextdetector.pt`` from the manga-image-translator releases.
+    Boxes whose tops fall in the same horizontal band (12% of the page height)
+    are read right to left.
+    """
+    band = max(1.0, page_height * 0.12)
+    return sorted(boxes, key=lambda b: (round(b.y / band), -b.x))
+
+
+def letterbox(rgb: np.ndarray, size: int) -> tuple[np.ndarray, float]:
+    """Resize ``rgb`` so its long side is ``size`` and pad bottom/right to a square.
+
+    Returns:
+        ``(canvas, scale)`` where ``canvas`` is ``size x size x 3`` uint8 and
+        ``scale`` maps original pixels to canvas pixels.
+    """
+    import cv2
+
+    h, w = rgb.shape[:2]
+    scale = size / max(h, w)
+    new_w, new_h = max(1, round(w * scale)), max(1, round(h * scale))
+    interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
+    resized = cv2.resize(rgb, (new_w, new_h), interpolation=interp)
+    canvas = np.zeros((size, size, 3), dtype=np.uint8)
+    canvas[:new_h, :new_w] = resized
+    return canvas, scale
+
+
+def decode_ctd_blocks(blk: np.ndarray, *, scale: float, image_size: tuple[int, int],
+                      confidence_threshold: float, nms_threshold: float,
+                      min_side_px: float = 4.0,
+                      containment_threshold: float = 0.8) -> list[tuple[BBox, float]]:
+    """Turn CTD's ``blk`` output into text-block boxes in original-image pixels.
+
+    Written from the tensor layout measured in the 2026-12-11 spike, not from
+    upstream code (``docs/DECISIONS.md`` D3 rule 1): ``blk`` is
+    ``[1, N, 7]`` rows of ``cx, cy, w, h, objectness, cls0, cls1`` in
+    letterboxed-input pixels, already probabilities. Score is
+    ``objectness * max(cls)``; overlapping boxes are reduced with NMS, then a
+    box lying mostly inside a higher-scored box is dropped too (NMS keeps such
+    nested pairs because their IoU is low, and OCR would read the text twice).
+
+    Args:
+        blk: The raw ``blk`` output array.
+        scale: Letterbox scale (input pixels per original pixel).
+        image_size: Original ``(width, height)``, used to clip boxes.
+        confidence_threshold: Minimum score to keep a block.
+        nms_threshold: IoU above which the lower-scored box is dropped.
+        min_side_px: Drop boxes thinner than this (original pixels).
+        containment_threshold: Drop a box when at least this fraction of its
+            area lies inside an already-kept, higher-scored box.
+
+    Returns:
+        ``(bbox, score)`` pairs, highest score first.
+    """
+    import cv2
+
+    rows = np.asarray(blk, dtype=np.float32).reshape(-1, 7)
+    scores = rows[:, 4] * rows[:, 5:].max(axis=1)
+    keep = scores >= confidence_threshold
+    rows, scores = rows[keep], scores[keep]
+    if rows.size == 0:
+        return []
+    cx, cy, bw, bh = rows[:, 0], rows[:, 1], rows[:, 2], rows[:, 3]
+    xywh = np.stack([cx - bw / 2, cy - bh / 2, bw, bh], axis=1)
+    picked = cv2.dnn.NMSBoxes(xywh.tolist(), scores.tolist(),
+                              confidence_threshold, nms_threshold)
+    width, height = image_size
+    results: list[tuple[BBox, float]] = []
+    for i in np.asarray(picked, dtype=int).reshape(-1):
+        x, y, w, h = (xywh[i] / scale).tolist()
+        x1, y1 = max(0.0, x), max(0.0, y)
+        x2, y2 = min(float(width), x + w), min(float(height), y + h)
+        if x2 - x1 < min_side_px or y2 - y1 < min_side_px:
+            continue
+        results.append((BBox(x1, y1, x2 - x1, y2 - y1), float(scores[i])))
+    results.sort(key=lambda item: item[1], reverse=True)
+    kept: list[tuple[BBox, float]] = []
+    for box, score in results:
+        if any(_overlap_fraction(box, other) >= containment_threshold
+               for other, _ in kept):
+            continue
+        kept.append((box, score))
+    return kept
+
+
+def _overlap_fraction(inner: BBox, outer: BBox) -> float:
+    """Fraction of ``inner``'s area that lies inside ``outer``."""
+    w = min(inner.x2, outer.x2) - max(inner.x, outer.x)
+    h = min(inner.y2, outer.y2) - max(inner.y, outer.y)
+    if w <= 0 or h <= 0 or inner.area <= 0:
+        return 0.0
+    return (w * h) / inner.area
+
+
+class CTDDetector:
+    """Comic Text Detector (default detector), run through OpenCV's ``cv2.dnn``.
+
+    Uses CTD's ONNX export with our own post-processing, so no GPL code and no
+    torch are needed (``docs/DECISIONS.md`` D3). The weights (~95 MB) download
+    on first use into ``~/.cache/image-translator/models/detection/`` and are
+    SHA-256-checked (:mod:`.weights`). If they are unavailable (downloads off,
+    no network, bad checksum) :meth:`detect` raises :class:`ModelLoadError` and
+    the pipeline falls back to :class:`OpenCVDetector`.
+
+    Only the text-block output (``blk``) is used here. The pixel text mask
+    (``seg``) is roadmap step 4.
     """
 
     model_id = "ctd"
-    weight_filename = "comictextdetector.pt"
+    weights = CTD_ONNX
 
-    def __init__(self, *, device: str = "cpu", confidence_threshold: float = 0.4,
-                 box_threshold: float = 0.7, unclip_ratio: float = 2.3,
-                 merge_horizontal_lines: bool = False) -> None:
-        super().__init__(device=device, confidence_threshold=confidence_threshold,
-                         box_threshold=box_threshold)
-        self.unclip_ratio = unclip_ratio
-        self.merge_horizontal_lines = merge_horizontal_lines
+    def __init__(self, *, device: str = "cpu", confidence_threshold: float = 0.2,
+                 nms_threshold: float = 0.35, input_size: int = 1024,
+                 allow_download: bool = True, cache_root: Path | None = None,
+                 opener: Opener | None = None) -> None:
+        # ``device`` is accepted for factory uniformity; pip OpenCV's dnn module
+        # has no CUDA backend, so CTD always runs on CPU (~1.3 s/page).
+        self.device = device
+        self.confidence_threshold = confidence_threshold
+        self.nms_threshold = nms_threshold
+        self.input_size = input_size
+        self.allow_download = allow_download
+        self.cache_root = cache_root
+        self._opener = opener
+        self._net = None
+        self._lock = threading.Lock()  # cv2.dnn.Net is not safe to share across threads
 
-    def _load(self):
-        path = self._weights_path()
-        if not path.exists():
-            raise ModelLoadError(
-                f"CTD weights not found at {path}. They download on first run; "
-                "in this environment provide them manually or use a fake."
-            )
-        try:  # pragma: no cover - requires torch + weights
-            import torch
+    def download_notice(self) -> str | None:
+        """Return a user-facing message if :meth:`detect` will download weights."""
+        if self._net is not None or not self.allow_download:
+            return None
+        if is_cached(self.weights, self.cache_root):
+            return None
+        return (f"Downloading the CTD text detector ({self.weights.size_mb} MB, "
+                "first run only)...")
 
-            return torch.jit.load(str(path), map_location=self.device)
-        except ImportError as exc:
-            raise ProviderUnavailableError(
-                "CTD requires torch. Install 'image-translator[detect]'."
-            ) from exc
+    def _load(self):  # noqa: ANN202 - returns cv2.dnn.Net
+        path = ensure_weights(self.weights, allow_download=self.allow_download,
+                              cache_root=self.cache_root, opener=self._opener)
+        import cv2
+
+        try:
+            net = cv2.dnn.readNetFromONNX(str(path))
+        except cv2.error as exc:
+            raise ModelLoadError(f"Could not load CTD weights from {path}: {exc}") from exc
+        net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+        net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+        return net
+
+    def _forward(self, rgb: np.ndarray) -> tuple[np.ndarray, float]:
+        """Run the network on an RGB page; return ``(blk, scale)``."""
+        import cv2
+
+        canvas, scale = letterbox(rgb, self.input_size)
+        blob = cv2.dnn.blobFromImage(canvas, scalefactor=1 / 255.0, swapRB=False)
+        with self._lock:
+            if self._net is None:
+                self._net = self._load()
+            self._net.setInput(blob, "images")
+            outputs = self._net.forward(["blk"])
+        return outputs[0], scale
+
+    def detect(self, image: Image) -> list[TextRegion]:
+        """Detect text blocks on ``image`` and return them in reading order."""
+        rgb = np.asarray(image.convert("RGB"))
+        blk, scale = self._forward(rgb)
+        height, width = rgb.shape[:2]
+        scored = decode_ctd_blocks(blk, scale=scale, image_size=(width, height),
+                                   confidence_threshold=self.confidence_threshold,
+                                   nms_threshold=self.nms_threshold)
+        score_of = {box: score for box, score in scored}
+        ordered = sort_reading_order([box for box, _ in scored], height)
+        return [TextRegion(id=i, bbox=box, orientation=orientation_from_box(box),
+                           kind=RegionKind.DIALOGUE, confidence=score_of[box])
+                for i, box in enumerate(ordered)]
 
 
 class OpenCVDetector:
@@ -121,7 +242,6 @@ class OpenCVDetector:
 
     def detect(self, image: Image) -> list[TextRegion]:
         import cv2
-        import numpy as np
 
         gray = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2GRAY)
         h, w = gray.shape
@@ -160,16 +280,9 @@ class OpenCVDetector:
                 continue  # bubble interiors are fairly solid blobs
             boxes.append(BBox(float(x), float(y), float(bw), float(bh)))
 
-        # Reading order: manga reads top-to-bottom, right-to-left.
-        band = max(1.0, h * 0.12)
-        boxes.sort(key=lambda b: (round(b.y / band), -b.x))
-        regions: list[TextRegion] = []
-        for i, box in enumerate(boxes):
-            orientation = (Orientation.VERTICAL if box.height > 1.3 * box.width
-                           else Orientation.HORIZONTAL)
-            regions.append(TextRegion(id=i, bbox=box, orientation=orientation,
-                                      kind=RegionKind.DIALOGUE, confidence=0.5))
-        return regions
+        return [TextRegion(id=i, bbox=box, orientation=orientation_from_box(box),
+                           kind=RegionKind.DIALOGUE, confidence=0.5)
+                for i, box in enumerate(sort_reading_order(boxes, h))]
 
 
 class FakeDetector:

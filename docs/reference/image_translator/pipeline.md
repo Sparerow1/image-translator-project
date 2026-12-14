@@ -26,7 +26,9 @@ Thread-agnostic plain callables; the UI runs them on a QThread.
   rotation for OCR engines that read vertical natively (MangaOCR). Per page
   builds `PageContext` (siblings, glossary hits, char limit), translates each
   region, then incrementally updates the glossary (`propose_glossary` →
-  `workspace.propose`).
+  `workspace.propose`). Before the first page it yields the detector's
+  `download_notice()` (if the provider has one and it returns text) as a
+  `StageResult` message, via `_download_notice(provider)`.
 - `resume_post_review(state)` — restore→typeset→export; sets `state.result`.
 - Model resolution via the registry (`models.detector`, `models.ocr`,
   `models.restorer`).

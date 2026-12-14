@@ -156,3 +156,15 @@ def test_config_never_serializes_secret_fields():
     dumped = AppConfig().model_dump()
     assert "api_key" not in dumped
     assert "openai_key" not in str(dumped).lower()
+
+
+def test_model_downloads_allowed_by_default_and_round_trip(tmp_path):
+    assert AppConfig().allow_model_downloads is True
+    path = AppConfig(allow_model_downloads=False).save(tmp_path / "config.json")
+    assert AppConfig.load(path).allow_model_downloads is False
+
+
+def test_config_saved_before_download_toggle_loads_with_downloads_on(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"target_lang": "en"}), encoding="utf-8")
+    assert AppConfig.load(path).allow_model_downloads is True

@@ -1,0 +1,209 @@
+"""First-run model weight download with SHA-256 verification.
+
+Weights are never committed or bundled (``docs/DECISIONS.md`` D3 rule 2).
+They download from the original upstream source into
+``~/.cache/image-translator/models/<subdir>/`` the first time a provider
+needs them, and every file is checked against a pinned SHA-256 before use.
+Sources and licenses are listed in ``THIRD_PARTY_MODELS.md``.
+
+Downloads stream to a ``.part`` file that is hashed on the fly and only
+renamed into place once the checksum matches, so an interrupted or tampered
+download never leaves a file that looks valid.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import logging
+import os
+import threading
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO
+
+from ..config import models_cache_dir
+from ..errors import ModelLoadError
+
+logger = logging.getLogger(__name__)
+
+_CHUNK = 1 << 20  # 1 MiB
+# Everything a stream can raise mid-download. IncompleteRead (a dropped
+# connection) is an HTTPException, not an OSError.
+_DOWNLOAD_ERRORS = (urllib.error.URLError, OSError, TimeoutError,
+                    http.client.HTTPException)
+_TIMEOUT_S = 60
+
+# One lock per target file so two jobs never download the same weights at once.
+_locks: dict[Path, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+Opener = Callable[[str], BinaryIO]
+ProgressCallback = Callable[[int, int], None]
+
+
+@dataclass(frozen=True, slots=True)
+class WeightSpec:
+    """A pinned upstream weight file.
+
+    Attributes:
+        name: Human-readable model name for messages ("CTD").
+        filename: File name inside the cache sub-directory.
+        subdir: Cache sub-directory (``detection``, ``restoration``, ...).
+        url: Upstream download URL.
+        sha256: Expected lowercase hex SHA-256 of the file.
+        size_bytes: Expected size in bytes (fast pre-check and progress total).
+    """
+
+    name: str
+    filename: str
+    subdir: str
+    url: str
+    sha256: str
+    size_bytes: int
+
+    @property
+    def size_mb(self) -> int:
+        """Rounded size in megabytes, for user-facing messages."""
+        return round(self.size_bytes / 1_000_000)
+
+
+# Verified by the 2026-12-11 model spike (docs/spikes/2026-12-11-model-spike.md).
+CTD_ONNX = WeightSpec(
+    name="CTD (comic-text-detector)",
+    filename="comictextdetector.pt.onnx",
+    subdir="detection",
+    url=("https://github.com/zyddnys/manga-image-translator/releases/download/"
+         "beta-0.2.1/comictextdetector.pt.onnx"),
+    sha256="1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f",
+    size_bytes=94_669_756,
+)
+
+
+def weight_path(spec: WeightSpec, cache_root: Path | None = None) -> Path:
+    """Return where ``spec`` lives in the cache (it may not exist yet)."""
+    return (cache_root or models_cache_dir()) / spec.subdir / spec.filename
+
+
+def sha256_of(path: Path) -> str:
+    """Return the hex SHA-256 of a file, read in chunks."""
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(_CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def is_cached(spec: WeightSpec, cache_root: Path | None = None) -> bool:
+    """Return True if a file of the expected size is already cached.
+
+    A cheap check (no hashing) used to decide whether to warn the user that a
+    download is about to happen; :func:`ensure_weights` still verifies the hash.
+    """
+    path = weight_path(spec, cache_root)
+    return path.is_file() and path.stat().st_size == spec.size_bytes
+
+
+def _lock_for(path: Path) -> threading.Lock:
+    with _locks_guard:
+        return _locks.setdefault(path, threading.Lock())
+
+
+def _default_opener(url: str) -> BinaryIO:  # pragma: no cover - real network
+    request = urllib.request.Request(url, headers={"User-Agent": "image-translator"})
+    return urllib.request.urlopen(request, timeout=_TIMEOUT_S)  # noqa: S310 - pinned https URL
+
+
+def ensure_weights(spec: WeightSpec, *, allow_download: bool = True,
+                   cache_root: Path | None = None,
+                   progress: ProgressCallback | None = None,
+                   opener: Opener | None = None) -> Path:
+    """Return a verified local path for ``spec``, downloading it if needed.
+
+    Args:
+        spec: The pinned weight file to provide.
+        allow_download: If False and the file is missing or invalid, raise
+            instead of downloading (Settings → "Download models on first use").
+        cache_root: Override for the models cache root (tests).
+        progress: Optional ``(bytes_done, bytes_total)`` callback.
+        opener: Callable returning a readable binary stream for a URL
+            (injected in tests; defaults to :func:`urllib.request.urlopen`).
+
+    Returns:
+        Path to the verified weight file.
+
+    Raises:
+        ModelLoadError: Downloads are disabled and the file is missing, the
+            download failed, or the checksum did not match. Callers treat this
+            like any missing model, so the pipeline falls back to OpenCV.
+    """
+    path = weight_path(spec, cache_root)
+    with _lock_for(path):
+        try:
+            if path.is_file():
+                if (path.stat().st_size == spec.size_bytes
+                        and sha256_of(path) == spec.sha256):
+                    return path
+                logger.warning("Cached %s at %s failed verification; removing it",
+                               spec.name, path)
+                path.unlink(missing_ok=True)
+        except OSError as exc:
+            raise ModelLoadError(f"Could not check cached {spec.name} at {path}: "
+                                 f"{exc}") from exc
+
+        if not allow_download:
+            raise ModelLoadError(
+                f"{spec.name} weights are not downloaded and model downloads are "
+                "turned off in Settings.")
+
+        _download(spec, path, progress=progress, opener=opener or _default_opener)
+        return path
+
+
+def _discard(part: Path) -> None:
+    """Best-effort removal of a partial download; never masks the real error."""
+    try:
+        part.unlink(missing_ok=True)
+    except OSError:
+        logger.debug("Could not remove partial download %s", part)
+
+
+def _download(spec: WeightSpec, path: Path, *, progress: ProgressCallback | None,
+              opener: Opener) -> None:
+    """Stream ``spec.url`` to ``path`` via a ``.part`` file, verifying SHA-256.
+
+    Any failure (network, dropped connection, disk) raises ModelLoadError and
+    removes the ``.part`` file, so the pipeline can fall back cleanly.
+    """
+    part = path.with_name(path.name + ".part")
+    digest = hashlib.sha256()
+    done = 0
+    logger.info("Downloading %s (%d MB) from %s", spec.name, spec.size_mb, spec.url)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with opener(spec.url) as response, part.open("wb") as out:
+            while chunk := response.read(_CHUNK):
+                out.write(chunk)
+                digest.update(chunk)
+                done += len(chunk)
+                if progress is not None:
+                    progress(done, spec.size_bytes)
+    except _DOWNLOAD_ERRORS as exc:
+        _discard(part)
+        raise ModelLoadError(f"Could not download {spec.name}: {exc}") from exc
+
+    actual = digest.hexdigest()
+    if actual != spec.sha256:
+        _discard(part)
+        raise ModelLoadError(
+            f"Downloaded {spec.name} failed its checksum (expected {spec.sha256}, "
+            f"got {actual}); the file was discarded.")
+    try:
+        os.replace(part, path)
+    except OSError as exc:
+        _discard(part)
+        raise ModelLoadError(f"Could not save {spec.name} to {path}: {exc}") from exc
+    logger.info("Saved %s to %s", spec.name, path)

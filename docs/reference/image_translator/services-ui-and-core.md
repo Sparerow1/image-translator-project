@@ -9,7 +9,9 @@
 - `build_translation_orchestrator(config, target_lang)` — provider +
   temperature (local vs cloud).
 - `PipelineService(config, *, registry=None, compute=None)` — shares a
-  registry + compute backend; `create_workspace(slug)`,
+  registry + compute backend. The default registry reads
+  `self.config.allow_model_downloads` each time it creates CTD, and
+  `MainWindow` reassigns `service.config` when Settings are saved; `create_workspace(slug)`,
   `create_orchestrator(job, ...)` returns a fully wired
   `PipelineOrchestrator` (RAG optional — runs without it if unavailable).
 
@@ -18,7 +20,9 @@
 - `main_window.MainWindow(*, config, service, orchestrator_factory=None)` —
   the shell; controls (fixed "source: JA" label, target, series),
   splitter (`JobQueue | ImageCanvas | ReviewPanel`), threaded run with review
-  pause/resume, Settings. Public methods used by tests: `open_image`,
+  pause/resume, Settings (`_open_settings` saves the new config and assigns
+  it to `service.config`, so provider/download changes apply to the next job
+  without a restart). Public methods used by tests: `open_image`,
   `set_target_lang`, `set_output_dir`,
   `start_translation`, `export_current`; attrs `last_job_finished`,
   `last_error`, `canvas`.
@@ -26,7 +30,11 @@
   drag-movable region overlays; `region_selected`/`region_changed` signals.
 - `review_panel.ReviewPanel` — per-region editor; staged edits committed on
   Apply; `applied`/`sfx_toggled`/`region_picked` signals.
-- `job_queue.JobQueue`, `settings_dialog.SettingsDialog`,
+- `settings_dialog.SettingsDialog(config, registry, compute)` — model and
+  provider dropdowns, API keys, toggles (GPU, review, SFX, **"Download models
+  on first use"**, tooltip pointing to `THIRD_PARTY_MODELS.md`);
+  `updated_config()` returns the edited copy.
+- `job_queue.JobQueue`,
   `worker.PipelineWorker` (QThread; `run`/`resume`/`cancel`, signals
   `progress`/`region_ready`/`review_ready`/`finished`/`failed`).
 
@@ -34,7 +42,9 @@
 
 - `config.py` — paths (`config_dir`, `cache_dir`, `models_cache_dir`,
   `workspaces_dir`), `AppConfig`/`ModelSelection`/`ProviderSettings`
-  (save/load JSON via `platformdirs`). `ModelSelection` has `detector`
+  (save/load JSON via `platformdirs`). `AppConfig.allow_model_downloads`
+  (default `True`; older configs load as `True`) controls first-run weight
+  downloads. `ModelSelection` has `detector`
   (`ctd`), `ocr` (`manga_ocr`), `restorer` (`lama_mpe`); its
   `_migrate_legacy` before-validator maps pre-rescope configs (`ocr_manga` →
   `ocr`, removed model ids → defaults; Korean/content-type keys are ignored).

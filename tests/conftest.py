@@ -139,3 +139,19 @@ def fake_keyring(monkeypatch):
     monkeypatch.setattr(keyring_store, "_keyring_module", lambda: fake)
     monkeypatch.setattr(keyring_store, "_keyring_required", lambda: fake)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def _no_real_weight_downloads(monkeypatch):
+    """Tests never download model weights: the real network opener raises.
+
+    Tests that exercise downloading inject their own ``opener``. Weights that
+    are already in the user's cache (e.g. CTD) can still be used by the
+    integration tests that opt in.
+    """
+    from image_translator.providers import weights
+
+    def _blocked(url: str):
+        raise OSError(f"network disabled in tests: {url}")
+
+    monkeypatch.setattr(weights, "_default_opener", _blocked)

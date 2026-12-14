@@ -94,3 +94,11 @@ def test_default_registry_resolves_plan_defaults():
     for stage, model_id in [(Stage.DETECTION, "ctd"), (Stage.OCR, "manga_ocr"),
                             (Stage.RESTORATION, "lama_mpe")]:
         assert (stage, model_id) in reg
+
+
+def test_default_registry_passes_download_setting_to_ctd_per_create():
+    allowed = {"value": True}
+    reg = build_default_registry(allow_downloads=lambda: allowed["value"])
+    assert reg.create(Stage.DETECTION, "ctd", CPUBackend()).allow_download is True
+    allowed["value"] = False  # a Settings change applies to the next job
+    assert reg.create(Stage.DETECTION, "ctd", CPUBackend()).allow_download is False

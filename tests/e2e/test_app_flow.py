@@ -160,3 +160,39 @@ def test_review_pause_then_continue(qtbot, window, make_image, tmp_path):
     window._on_continue()
     qtbot.waitUntil(lambda: window.last_job_finished, timeout=15_000)
     assert window.last_error is None
+
+
+def test_settings_download_toggle_reflects_and_updates_config(qtbot, fake_keyring):
+    from image_translator.registry.builtin import build_default_registry
+    from image_translator.ui.settings_dialog import SettingsDialog
+
+    dialog = SettingsDialog(AppConfig(allow_model_downloads=True),
+                            build_default_registry(), CPUBackend())
+    qtbot.addWidget(dialog)
+    assert dialog._downloads.isChecked()
+    assert "THIRD_PARTY_MODELS.md" in dialog._downloads.toolTip()
+
+    dialog._downloads.setChecked(False)
+    assert dialog.updated_config().allow_model_downloads is False
+
+
+def test_saved_settings_reach_the_pipeline_service(window, monkeypatch, tmp_path,
+                                                  fake_keyring):
+    """Regression: Settings changes only applied to the service after a restart."""
+    from image_translator import config as config_module
+    from image_translator.ui import settings_dialog
+
+    monkeypatch.setattr(config_module, "config_dir", lambda: tmp_path)
+
+    def _accept_with_downloads_off(self):
+        self._downloads.setChecked(False)
+        self._provider.setCurrentText("claude")
+        return 1
+
+    monkeypatch.setattr(settings_dialog.SettingsDialog, "exec",
+                        _accept_with_downloads_off)
+    window._open_settings()
+
+    assert window._service.config.allow_model_downloads is False
+    assert window._service.config.providers.provider == "claude"
+    assert (tmp_path / "config.json").exists()

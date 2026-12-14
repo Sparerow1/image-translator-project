@@ -23,9 +23,13 @@ through it — never concrete provider classes or static lists.
 
 ## `builtin.py`
 
-- `build_default_registry() -> ModelRegistry` — upstream models: detection
+- `build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True)
+  -> ModelRegistry` — upstream models: detection
   (`ctd` + weightless `opencv`), OCR (`manga_ocr`), restoration
   (`lama_mpe`/`aot`/`lama_large` + weightless `opencv_inpaint`).
+  `allow_downloads` is called on every `create` of `ctd` and passed as
+  `CTDDetector(allow_download=...)`, so a Settings change applies to the
+  next job without rebuilding the registry.
 - Fallback ids: `FALLBACK_DETECTOR="opencv"`,
   `FALLBACK_RESTORER="opencv_inpaint"` — used by the orchestrator's graceful
   fallback. There is no OCR fallback.

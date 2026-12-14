@@ -9,21 +9,20 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-09.*
+*Last updated 2026-12-13.*
 
-- **Where we are:** roadmap steps 0 (housekeeping) and 1 (licensing: stay
-  MIT, `docs/DECISIONS.md` D3) are done. The app works end to end with the
-  OpenCV fallbacks for detection and text removal.
-- **Next step:** roadmap step 2, the model spike (download CTD ONNX +
-  anime-manga big-LaMa, verify licenses/URLs, compare against OpenCV on
-  `samples/ja/`). The user **deferred it** on 2026-12-09 — confirm with them
-  before starting.
-- **Open questions for the user:** commercial use later? (Manga109 terms);
-  is downloading weights on first run OK? (assumed by D3).
-- **Uncommitted at end of session:** doc edits (`CLAUDE.md`,
-  `docs/PROGRESS.md`, `docs/DECISIONS.md`, `docs/features/ocr.md`,
-  `.claude/skills/project-docs/SKILL.md`, `.claude/rules/documentation.md`) —
-  the user commits.
+- **Where we are:** roadmap steps 0–3 are done. **CTD is wired** (step 3,
+  2026-12-13): it is the default detector, runs through `cv2.dnn` with our
+  own post-processing, and downloads its weights (95 MB, SHA-256-checked) on
+  the first job. Text removal still uses the OpenCV box mask + `cv2.inpaint`,
+  so pages still look damaged after restoration even though detection is now
+  tight.
+- **Next step:** roadmap step 4, the pixel mask: take CTD's `seg` output
+  (`seg > 0.3`, clipped to the regions being translated, dilated ~5 px) and
+  feed it to `build_restoration_mask` instead of filled boxes. This is the
+  biggest visible quality gain. Then step 5 (big-LaMa on per-region crops).
+- **Open question for the user:** commercial use later? (Manga109 terms).
+  Download-on-first-run was confirmed on 2026-12-13.
 
 ## Status summary
 
@@ -35,10 +34,11 @@ decided lives in `docs/DECISIONS.md`.
 - **App** (`image_translator/` at the repo root): **implemented and tested**.
   The full pipeline (detect → crop → ocr → translate → [review] → restore →
   typeset → export) runs end-to-end. Verified on `samples/ja/` with real
-  MangaOCR (CUDA) and, earlier, with a live Claude key. Higher-fidelity
-  detection/restoration models (CTD, LaMa MPE) are scaffolded but not wired;
-  the pipeline falls back to the built-in OpenCV providers. **104 tests pass**
-  (unit + integration + e2e), `ruff` clean.
+  MangaOCR (CUDA) and, earlier, with a live Claude key. Detection uses the
+  real **CTD** model (since 2026-12-13); restoration models (LaMa) are
+  scaffolded but not wired, so restoration uses OpenCV inpainting. If CTD is
+  unavailable the pipeline falls back to the OpenCV detector. **146 tests
+  pass** (unit + integration + e2e), `ruff` clean.
 - **Archived, then deleted:** training code, datasets, checkpoints,
   training tests/docs, Korean samples/fixtures, the KO grammar skill, and the
   old training virtualenv were moved to `../image-translator-archive/`,
@@ -54,7 +54,7 @@ decided lives in `docs/DECISIONS.md`.
 | Phase | Deliverable | Status |
 |-------|-------------|--------|
 | 1 — Skeleton | PySide6 shell, fixed JA source + target picker, registry-driven Settings, keyring | **Done** |
-| 2 — Detect + crop + OCR | Cropper + furigana strip; MangaOCR wired; OpenCV weightless detector wired; CTD scaffolded | **Working** — CTD inference not wired |
+| 2 — Detect + crop + OCR | Cropper + furigana strip; MangaOCR wired; CTD wired (`cv2.dnn`, first-run download); OpenCV weightless detector as fallback | **Done** (2026-12-13) |
 | 3 — Translate | TranslationOrchestrator (translate + context/grammar/naturalness QA + 1 retry + flag), bundled skills, ChromaDB RAG with confidence gates, providers (Sakura/Ollama/transformers/Claude/OpenAI) | **Done** (live calls need a configured provider/key) |
 | 4 — Review UI | ReviewPanel (editable OCR/translation, per-region SFX toggle, confidence/flag surfacing), canvas overlays, resumable review pause | **Done** |
 | 5 — Restoration + typeset | Resumable restore→typeset→export; OpenCV inpaint restorer wired + logic typeset (style analysis, H/V layout, render) | **Working** — LaMa MPE / AOT / big-LaMa inference not wired |
@@ -70,9 +70,9 @@ build-and-test → independent QA → docs.
 |---|------|--------|
 | 0 | Housekeeping: `git init`, fresh venv, update `PLAN.md` | **Done** (user) |
 | 1 | Licensing decision | **Done**: stay MIT, GPL-safe integrations only (`docs/DECISIONS.md` D3) |
-| 2 | Model spike: download CTD ONNX + anime-manga big-LaMa, verify licenses/URLs/checksums, compare vs OpenCV on `samples/ja/` | **Next** |
-| 3 | Wire CTD via `cv2.dnn` + own post-processing; first-run weight download; `THIRD_PARTY_MODELS.md` | To do |
-| 4 | Feed CTD's pixel text mask into restoration (instead of filled boxes) | To do |
+| 2 | Model spike: download CTD ONNX + anime-manga big-LaMa, verify licenses/URLs/checksums, compare vs OpenCV on `samples/ja/` | **Done** (2026-12-11): GO on both, see `docs/spikes/2026-12-11-model-spike.md` |
+| 3 | Wire CTD via `cv2.dnn` + own post-processing; first-run weight download; `THIRD_PARTY_MODELS.md` | **Done** (2026-12-13) |
+| 4 | Feed CTD's pixel text mask into restoration (instead of filled boxes) | **Next** |
 | 5 | Wire anime-manga big-LaMa restorer (OpenCV inpaint stays as fallback) | To do |
 | 6 | Page-level translation (one call per page, JSON out; optional single QA pass) | To do — changes `PLAN.md` translation design, needs user OK |
 | 7 | Glossary UI: Settings → Series Glossary panel + "N pending entries" banner | To do |
@@ -81,23 +81,23 @@ build-and-test → independent QA → docs.
 
 ## Remaining work / open questions
 
-- **Wire CTD and LaMa MPE** (next planned step). Their classes are structured
-  (lazy weight loading, params, clear errors) but the forward pass raises
-  "inference not wired in this build":
-  - Detection: `CTDDetector` (`image_translator/providers/detection.py`). Note:
-    `_load` uses `torch.jit.load`, which likely won't load the upstream
-    `comictextdetector.pt` checkpoint; the ONNX export via `cv2.dnn` is the
-    candidate route.
-  - Restoration: `LaMaMPERestorer`, `AOTRestorer`, `LaMaRestorer`
-    (`providers/restoration.py`).
-  - **Licensing (decided 2026-12-09, `docs/DECISIONS.md` D3):** stay MIT.
-    CTD via its ONNX export with our own post-processing; restoration via
-    IOPaint's anime-manga big-LaMa TorchScript weights instead of LaMa MPE.
-    No GPL code copied; weights downloaded on first run, never bundled.
-    Licenses and URLs still to be verified in the spike (roadmap step 2).
-  - **Open:** commercial use later? (Manga109 training-data terms restrict
-    commercial use.) Download-on-first-run for weights not yet explicitly
-    confirmed by the user.
+- **Wire the LaMa restorer** (roadmap step 5). `LaMaMPERestorer`,
+  `AOTRestorer`, `LaMaRestorer` (`providers/restoration.py`) are structured
+  but raise "inference not wired in this build". Per D3, use IOPaint's
+  anime-manga big-LaMa TorchScript weights (MIT) via `torch.jit.load`, with
+  the same downloader (`providers/weights.py`: add a `WeightSpec`) and a
+  `THIRD_PARTY_MODELS.md` entry. Licenses/checksums are in
+  `docs/spikes/2026-12-11-model-spike.md`.
+- **CTD follow-ups** (from step 3 QA, optional):
+  - Downloads show one "Downloading…" status line; there is no progress bar
+    and no cancel. `ensure_weights` already takes a `progress` callback.
+  - The `detect` extra in `pyproject.toml` still lists torch/torchvision,
+    which CTD no longer needs. Remove it or repurpose it.
+  - CTD tags every block `DIALOGUE` (no SFX class) and produces no furigana
+    sub-regions. Check on real pages whether furigana gets OCR'd.
+  - CTD runs on CPU only (~1.5 s/page; pip OpenCV has no CUDA backend).
+- **Open:** commercial use later? (Manga109 training-data terms restrict
+  commercial use; noted in `THIRD_PARTY_MODELS.md`.)
 - **OCR has no fallback**: MangaOCR (`ocr-manga` extra, in `app-all`) is
   required; if missing, jobs fail with a clear `PipelineError`.
 - **Translation provider `auto`** now picks by target language: Sakura for ZH,
@@ -134,6 +134,16 @@ build-and-test → independent QA → docs.
 - **Skills / RAG wording:** `grammar/ko.md` and JA/KO workspace wording.
 - **Repository structure:** the `model-fine-tune/` layout is flattened to the
   repo root; samples live in `samples/ja/`.
+- **Detection (CTD, 2026-12-13):** PLAN.md names `comictextdetector.pt`; the
+  app uses the `comictextdetector.pt.onnx` export from the same release (D3).
+  PLAN.md's CTD params (`confidence_threshold: 0.4`, `box_threshold: 0.7`,
+  `unclip_ratio: 2.3`, `merge_horizontal_lines: false`, `device: auto`) are
+  replaced by `confidence_threshold 0.2` (spike recommendation),
+  `nms_threshold 0.35` and `input_size 1024`; `device` has no effect (CTD runs
+  on CPU via `cv2.dnn`). The other params belong to the line-map output,
+  which isn't used.
+- **Settings:** new `allow_model_downloads` ("Download models on first use",
+  default on) is not in PLAN.md's Settings table.
 - (Pre-existing) the default Claude model id is pinned as
   `claude-sonnet-4-6` in `image_translator/config.py`; PLAN.md only says
   "Sonnet default".
@@ -152,6 +162,55 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-13 — CTD wired (roadmap step 3)
+
+- **User decision:** downloading model weights on first run is OK (recorded
+  in `docs/DECISIONS.md` D3).
+- **New `providers/weights.py`:** pinned `WeightSpec`s plus `ensure_weights`.
+  It downloads to a `.part` file, SHA-256-checks it, moves it into place
+  atomically, uses a per-file lock, and repairs a corrupt cache. Every
+  failure becomes `ModelLoadError`, so the pipeline falls back to OpenCV.
+- **`CTDDetector` rewritten:** ONNX through `cv2.dnn`, our own `blk`
+  decoding (score = obj × max cls, NMS 0.35, nested-box suppression),
+  confidence 0.2, orientation from box shape, manga reading order. On all 32
+  `samples/ja/` pages: ~11 blocks/page, ~1.5 s/page on CPU. The orchestrator
+  shows a "Downloading the CTD text detector (95 MB, first run only)..."
+  message before the first page when a download is needed.
+- **Settings:** new "Download models on first use" checkbox
+  (`AppConfig.allow_model_downloads`, default on). **Bug fixed:** saved
+  Settings never reached `PipelineService`, so provider changes only applied
+  after a restart. `MainWindow` now updates `service.config`.
+- **New `THIRD_PARTY_MODELS.md`:** sources, checksums, licenses and the
+  Manga109 non-commercial note. README updated.
+- **Tests:** 146 pass (was 104), `ruff` clean, app launches. New:
+  `tests/unit/test_weights.py`, `tests/unit/test_ctd_detector.py`,
+  `tests/integration/test_ctd_real.py` (real weights; skips if absent), plus
+  fallback/service/config/registry/e2e Settings tests. `tests/conftest.py`
+  blocks real downloads in all tests. Verified one real download through the
+  app's downloader (2.4 s).
+- **QA:** the first independent pass FAILED on one bug. A dropped connection
+  mid-download (`http.client.IncompleteRead`) escaped as a non-
+  `ModelLoadError`, which crashed the job and left a `.part` file. Fixed with
+  a regression test; the second QA pass returned PASS.
+
+### 2026-12-11 — Model spike (roadmap step 2): GO on CTD + big-LaMa
+
+- Downloaded CTD ONNX (manga-image-translator release `beta-0.2.1`) and
+  IOPaint's `anime-manga-big-lama.pt`. Recorded URLs, sizes and SHA-256.
+  Licenses: CTD repos GPL-3.0 with no weight license (grey area accepted by
+  D3); LaMa weights MIT (HF `dreMaz/AnimeMangaInpainting`), not Apache-2.0 as
+  D3 assumed. IOPaint is archived on GitHub (hosting risk; fallback noted).
+- CTD runs in `cv2.dnn` (1.3 s/page CPU). Wrote our own post-processing from
+  the tensor shapes (blocks/NMS, `seg` text mask); no upstream code copied.
+  big-LaMa runs via `torch.jit.load` (0.9 s/page CUDA, 21.6 s/page CPU).
+- On all 32 `samples/ja/` pages: the OpenCV detector's boxes cover ~59% of
+  each page and its text removal ruins the art; CTD blocks are tight, and its
+  pixel mask + LaMa gives clean results. Recommendations for steps 3–5 are
+  in the report.
+- No app code changed, so build-and-test/QA did not apply. The spike script
+  and comparison images stayed in the session scratchpad (derived from the
+  local-only samples).
 
 ### 2026-12-09 — Progress tracking set up; spike deferred
 

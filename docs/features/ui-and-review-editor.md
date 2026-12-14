@@ -36,7 +36,9 @@ See `docs/reference/image_translator/ui.md`.
 ## Configuration
 
 - `AppConfig` (persisted JSON via `platformdirs`); `review_before_render`,
-  `translate_sfx`, `compute_prefer_gpu`, model/provider selections.
+  `translate_sfx`, `compute_prefer_gpu`, `allow_model_downloads` (Settings
+  checkbox "Download models on first use"), model/provider selections.
+  Saved settings apply to the next job without restarting the app.
 - API keys via `keyring_store` (never in config/logs). On boxes with no OS
   keyring backend (common on WSL/headless), Settings still opens and **saving a
   key works**: it's kept in the process environment for the session (an info

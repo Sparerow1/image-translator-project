@@ -99,6 +99,10 @@ class PipelineOrchestrator:
         ocr = self._ocr(state)
         crop_config = self._crop_config_for(ocr)
         total = len(state.pages)
+        notice = self._download_notice(detector)
+        if notice and state.pages:
+            yield StageResult("detect", self._percent("detect", 0, total),
+                              state.pages[0].index, notice)
         for page in state.pages:
             image = self._load_image(page.image_path)
             yield self._progress("detect", page.index, total, "Detecting text")
@@ -253,6 +257,12 @@ class PipelineOrchestrator:
             except ProviderUnavailableError as exc:
                 raise PipelineError(f"OCR unavailable: {exc}") from exc
         return results
+
+    @staticmethod
+    def _download_notice(provider) -> str | None:
+        """Return the provider's first-run download message, if it has one."""
+        notice = getattr(provider, "download_notice", None)
+        return notice() if callable(notice) else None
 
     def _detect(self, detector, image, page_index: int, selected_id: str):
         """Detect, falling back to the weightless OpenCV detector if needed.

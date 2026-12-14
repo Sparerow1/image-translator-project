@@ -56,3 +56,19 @@ def test_provider_explicit_cloud_selection():
     config.providers.provider = "claude"
     provider = build_translation_provider(config, TargetLang.EN)
     assert isinstance(provider, ClaudeProvider)
+
+
+def test_service_builds_ctd_with_current_download_setting():
+    from image_translator.compute import CPUBackend
+    from image_translator.config import AppConfig
+    from image_translator.models.enums import Stage
+    from image_translator.services.pipeline_service import PipelineService
+
+    service = PipelineService(AppConfig(allow_model_downloads=False),
+                              compute=CPUBackend())
+    ctd = service.registry.create(Stage.DETECTION, "ctd", service.compute)
+    assert ctd.allow_download is False
+
+    service.config = AppConfig(allow_model_downloads=True)  # Settings saved
+    ctd = service.registry.create(Stage.DETECTION, "ctd", service.compute)
+    assert ctd.allow_download is True

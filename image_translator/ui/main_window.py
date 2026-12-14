@@ -298,6 +298,9 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self._config = dialog.updated_config()
             self._config.save()
+            # The service builds providers from its own config; keep it in step
+            # so provider/download changes apply to the next job.
+            self._service.config = self._config
 
     def _set_busy(self, busy: bool) -> None:
         self.translate_btn.setEnabled(not busy)

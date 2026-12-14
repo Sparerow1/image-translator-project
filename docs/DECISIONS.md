@@ -13,8 +13,9 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 ## D3 — Stay MIT; use only GPL-safe model integrations
 
 - **Date:** 2026-12-09
-- **Status:** Decided. License URLs and terms still to be verified in the
-  model spike (roadmap step 2).
+- **Status:** Decided. Sources, checksums and licenses verified by the
+  2026-12-11 model spike (`docs/spikes/2026-12-11-model-spike.md`): both
+  routes work, GO on both.
 
 ### Context
 
@@ -45,7 +46,8 @@ Stay **MIT**. Integrate models only in ways that copy no GPL code:
   already a dependency; no model code, no torch needed). We write our own
   post-processing (output tensors → boxes, orientation, text mask).
 - **Text removal:** IOPaint's **anime-manga big-LaMa** TorchScript weights
-  (believed Apache-2.0) loaded with `torch.jit.load`, instead of LaMa MPE
+  (**MIT** per the Hugging Face model card, confirmed 2026-12-11; IOPaint
+  itself is Apache-2.0) loaded with `torch.jit.load`, instead of LaMa MPE
   (which needs GPL model code).
 
 ### Consequences / rules
@@ -70,8 +72,13 @@ Stay **MIT**. Integrate models only in ways that copy no GPL code:
 
 - **Commercial use later?** Not decided. Doesn't change this decision, but
   the Manga109 terms would matter for any paid product or service.
-- **Download on first run vs. bundling weights**: the rules above assume
-  download on first run; not yet explicitly confirmed by the user.
+- ~~Download on first run vs. bundling weights~~ — **confirmed by the user
+  on 2026-12-13**: weights download on first run (rule 2 stands). Settings
+  has a "Download models on first use" toggle (default on). Turning it off
+  makes a missing model fall back to OpenCV (rule 4). Instead of a blocking
+  prompt, the first run shows a "Downloading … (first run only)" status
+  message, and the toggle's tooltip points to `THIRD_PARTY_MODELS.md`
+  (rule 3).
 
 ---
 

@@ -107,3 +107,52 @@ def test_no_fallback_loop_when_opencv_itself_fails(fake_translation, make_image,
     # rather than looping.
     with pytest.raises(PipelineError):
         list(orch.run(job, models))
+
+
+def _ctd_registry(detector_factory) -> ModelRegistry:
+    reg = ModelRegistry()
+    reg.register(Stage.DETECTION, "ctd", detector_factory)
+    reg.register(Stage.DETECTION, "opencv", lambda c: OpenCVDetector())
+    reg.register(Stage.OCR, "fake", lambda c: FakeOCRProvider(default_text="あ"))
+    reg.register(Stage.RESTORATION, "fake", lambda c: FakeRestorer())
+    return reg
+
+
+def test_real_ctd_with_downloads_off_falls_back_to_opencv(fake_translation, make_image,
+                                                          tmp_path):
+    from image_translator.providers.detection import CTDDetector
+
+    cache = tmp_path / "cache"  # empty: CTD weights not downloaded
+    reg = _ctd_registry(lambda c: CTDDetector(allow_download=False, cache_root=cache))
+    orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
+                                translation=fake_translation, workspace=None)
+    job = _job(make_image(), tmp_path)
+    events = list(orch.run(job, ModelSelection(detector="ctd", ocr="fake",
+                                               restorer="fake")))
+    messages = [e.message for e in events]
+    assert not any("Downloading" in m for m in messages)
+    assert any("'ctd' detector unavailable" in m for m in messages)
+    assert list(tmp_path.glob("*_translated*"))
+
+
+def test_failed_ctd_download_announces_then_falls_back(fake_translation, make_image,
+                                                       tmp_path):
+    import urllib.error
+
+    from image_translator.providers.detection import CTDDetector
+
+    def offline(url):
+        raise urllib.error.URLError("offline")
+
+    reg = _ctd_registry(lambda c: CTDDetector(cache_root=tmp_path / "cache",
+                                              opener=offline))
+    orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
+                                translation=fake_translation, workspace=None)
+    job = _job(make_image(), tmp_path)
+    events = list(orch.run(job, ModelSelection(detector="ctd", ocr="fake",
+                                               restorer="fake")))
+    messages = [e.message for e in events]
+    download_at = next(i for i, m in enumerate(messages) if "Downloading the CTD" in m)
+    fallback_at = next(i for i, m in enumerate(messages) if "OpenCV detector" in m)
+    assert download_at < fallback_at
+    assert list(tmp_path.glob("*_translated*"))

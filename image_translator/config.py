@@ -112,6 +112,9 @@ class AppConfig(BaseModel):
     compute_prefer_gpu: bool = True
     review_before_render: bool = False
     translate_sfx: bool = False
+    # Download upstream model weights (e.g. CTD) on first use. When False a
+    # missing model falls back to the weightless OpenCV provider instead.
+    allow_model_downloads: bool = True
     default_export_dir: str | None = None
 
     def save(self, path: Path | None = None) -> Path:

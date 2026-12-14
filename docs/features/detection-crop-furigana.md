@@ -9,12 +9,21 @@ polluted with duplicated readings (`PLAN.md` "Furigana handling").
 
 ## How it's implemented
 
-- **Detection** — `image_translator/providers/detection.py`: `CTDDetector`
-  (default, lazy upstream weights),
-  `OpenCVDetector` (weightless **speech-bubble** detection, works offline — the
-  automatic fallback when CTD weights are missing; finds ~15–30 bubbles per
-  manga page), and `FakeDetector` (deterministic, for tests). Detectors attach
-  `furigana_regions` to vertical JA `TextRegion`s.
+- **Detection** — `image_translator/providers/detection.py`:
+  - `CTDDetector` (default) — the comic-text-detector model, run from its ONNX
+    export with OpenCV `cv2.dnn` and our own post-processing (no torch, no GPL
+    code; `docs/DECISIONS.md` D3). The ~95 MB weights download on the first
+    job and are SHA-256-checked (`providers/weights.py`); the status bar shows
+    "Downloading the CTD text detector (95 MB, first run only)...". It finds
+    tight boxes around bubbles and captions, vertical and horizontal: on the
+    32 `samples/ja/` pages it averages ~11 blocks/page at ~1.5 s/page on CPU.
+    Settings: confidence 0.2, NMS IoU 0.35, input 1024 px; nested duplicate
+    boxes are dropped. Orientation comes from box shape; all blocks are
+    tagged `DIALOGUE` (CTD has no SFX class).
+  - `OpenCVDetector` (weightless **speech-bubble** detection, works offline —
+    the automatic fallback when CTD is unavailable; boxes are much looser).
+  - `FakeDetector` (deterministic, for tests; attaches `furigana_regions` to
+    vertical JA `TextRegion`s).
 
 - **Crop rotation** — vertical regions are rotated for horizontal-only
   recognizers, but **not** for MangaOCR (`handles_vertical=True`), which reads
@@ -38,9 +47,20 @@ See `docs/reference/image_translator/providers.md` and
 - `CropConfig` (padding, normalize height, vertical rotate).
 - `FuriganaConfig` (enabled, size ratio, x offset).
 - Detector model id via `AppConfig.models.detector` / Settings dialog.
+- `AppConfig.allow_model_downloads` / Settings "Download models on first
+  use" (default on). Off + CTD not yet downloaded → OpenCV fallback.
 
 ## Testing
 
+- `tests/unit/test_ctd_detector.py` — CTD post-processing on hand-built
+  tensors (scoring, threshold, NMS, nested boxes, scaling/clipping, slivers),
+  letterbox, orientation, reading order; detector wiring with a fake network;
+  clear `ModelLoadError`s; download notice.
+- `tests/unit/test_weights.py` — download, checksum, cache reuse/repair,
+  network/dropped-connection/disk failures, downloads off.
+- `tests/integration/test_ctd_real.py` — the **real** CTD weights on a
+  `samples/ja/` page: regions, crop stage, full pipeline (skips if the
+  weights or samples aren't present locally; never downloads).
 - `tests/unit/test_furigana.py` — column classification (narrow/wide/far/
   disabled) and partition.
 - `tests/unit/test_cropper.py` — one crop per region, furigana excluded from
@@ -49,8 +69,8 @@ See `docs/reference/image_translator/providers.md` and
 
 ## Status
 
-Crop + furigana + mask + the weightless `OpenCVDetector`: **complete &
-tested** (app detects regions offline). Higher-fidelity CTD
-inference is scaffolded but not wired — the pipeline falls back to
-`OpenCVDetector` automatically (see `docs/features/offline-fallback.md`,
-`docs/PROGRESS.md`).
+Crop + furigana + mask + `OpenCVDetector` + **CTD (wired 2026-12-13)**:
+complete & tested. Not yet done: CTD's pixel text mask for restoration
+(roadmap step 4); CTD doesn't produce furigana sub-regions, so the furigana
+strip only applies where a detector supplies them; no download progress bar
+or cancel button.
