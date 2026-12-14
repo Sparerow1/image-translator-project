@@ -86,11 +86,13 @@ class SettingsDialog(QDialog):
         self._sfx = QCheckBox("Translate SFX by default")
         self._sfx.setChecked(config.translate_sfx)
         layout.addWidget(self._sfx)
-        self._downloads = QCheckBox("Download models on first use (e.g. CTD, 95 MB)")
+        self._downloads = QCheckBox(
+            "Download models on first use (CTD 95 MB, LaMa 206 MB)")
         self._downloads.setToolTip(
             "Model weights download once from their original source and are "
             "checksum-verified. Sources and licenses: THIRD_PARTY_MODELS.md. "
-            "When off, the app uses its built-in OpenCV detector instead.")
+            "When off, the app uses its built-in OpenCV detector and inpainter "
+            "instead.")
         self._downloads.setChecked(config.allow_model_downloads)
         layout.addWidget(self._downloads)
 

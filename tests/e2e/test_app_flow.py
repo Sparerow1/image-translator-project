@@ -222,3 +222,15 @@ def test_clearing_a_translation_in_review_keeps_original_text(qtbot, window,
     kept, erased = first.region.bbox, second.region.bbox
     assert exported.getpixel((int(kept.x) + 3, int(kept.y) + 3)) == (120, 120, 120)
     assert exported.getpixel((int(erased.x) + 3, int(erased.y) + 3)) != (120, 120, 120)
+
+
+def test_settings_offers_big_lama_as_default_restorer(qtbot, fake_keyring):
+    from image_translator.registry.builtin import build_default_registry
+    from image_translator.ui.settings_dialog import SettingsDialog
+
+    dialog = SettingsDialog(AppConfig(), build_default_registry(), CPUBackend())
+    qtbot.addWidget(dialog)
+    options = [dialog._restorer.itemText(i) for i in range(dialog._restorer.count())]
+    assert options == ["lama_manga", "opencv_inpaint"]
+    assert dialog._restorer.currentText() == "lama_manga"
+    assert "LaMa" in dialog._downloads.text()
