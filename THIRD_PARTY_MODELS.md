@@ -30,6 +30,22 @@ with our own code (see `docs/DECISIONS.md` D3).
 | License | The code repositories are GPL-3.0. No separate license is published for the weights. We do not redistribute them. |
 | Training data | Includes Manga109-s, Digital Comic Museum and synthetic pages |
 
+## big-LaMa, anime-manga version (text removal, default)
+
+| | |
+|---|---|
+| Used for | Redrawing the artwork where text was erased (inpainting) |
+| File | `anime-manga-big-lama.pt` (TorchScript, run with PyTorch `torch.jit.load`) |
+| Source | <https://github.com/Sanster/models/releases/download/AnimeMangaInpainting/anime-manga-big-lama.pt> |
+| Size | 205,717,870 bytes |
+| SHA-256 | `479d3afdcb7ed2fd944ed4ebcc39ca45b33491f0f2e43eb1000bd623cfb41823` |
+| Original model | [dreMaz/AnimeMangaInpainting](https://huggingface.co/dreMaz/AnimeMangaInpainting) (big-LaMa fine-tuned on manga/anime images); TorchScript conversion by [IOPaint](https://github.com/Sanster/IOPaint) |
+| License | **MIT** (Hugging Face model card). Base LaMa ([advimman/lama](https://github.com/advimman/lama)) and IOPaint are Apache-2.0. |
+| Training data | Unstated "manga and anime style data" |
+
+Note: IOPaint is archived on GitHub. If the file above ever disappears, the
+original Hugging Face checkpoint can be converted instead.
+
 ## MangaOCR (OCR, default)
 
 Installed through the `manga-ocr` Python package (`[ocr-manga]` extra), which
@@ -43,6 +59,3 @@ CTD and MangaOCR were trained partly on **Manga109**. Manga109's terms
 restrict commercial use. The app's MIT license covers this app's code only.
 It does not grant rights to the models or their training data. If you plan
 any commercial use, check each model's terms first.
-
-*Planned: an anime-manga big-LaMa inpainting model (MIT) will be listed here
-when it is wired in (roadmap step 5).*
