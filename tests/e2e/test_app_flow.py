@@ -196,3 +196,29 @@ def test_saved_settings_reach_the_pipeline_service(window, monkeypatch, tmp_path
     assert window._service.config.allow_model_downloads is False
     assert window._service.config.providers.provider == "claude"
     assert (tmp_path / "config.json").exists()
+
+
+def test_clearing_a_translation_in_review_keeps_original_text(qtbot, window,
+                                                              make_image, tmp_path):
+    """A region with no translation is not erased (no empty bubble in the export)."""
+    from PIL import Image
+
+    window._config.review_before_render = True
+    out_dir = tmp_path / "out"
+    window.set_output_dir(out_dir)
+    source = make_image(color=(120, 120, 120))   # FakeRestorer erases to white
+    window.open_image(source)
+    window.start_translation(target_lang="en")
+    qtbot.waitUntil(lambda: window.continue_btn.isEnabled(), timeout=15_000)
+
+    first, second = window._state.pages[0].translated
+    window._on_review_applied(first.region_id, first.ocr.text, "")   # user clears it
+    window._on_continue()
+    qtbot.waitUntil(lambda: window.last_job_finished, timeout=15_000)
+    assert window.last_error is None
+
+    (output,) = out_dir.glob("*_translated*")
+    exported = Image.open(output).convert("RGB")
+    kept, erased = first.region.bbox, second.region.bbox
+    assert exported.getpixel((int(kept.x) + 3, int(kept.y) + 3)) == (120, 120, 120)
+    assert exported.getpixel((int(erased.x) + 3, int(erased.y) + 3)) != (120, 120, 120)
