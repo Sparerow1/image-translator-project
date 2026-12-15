@@ -10,6 +10,48 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
+## D6 — Translate one page per call; one optional review pass
+
+- **Date:** 2026-12-14
+- **Status:** Decided (user approved roadmap step 6 and its three defaults).
+
+### Context
+
+`PLAN.md` ("Translation pipeline", Rounds 16–17) makes the page the unit of
+work but checks every bubble with three sequential QA passes (context,
+grammar, naturalness) and a per-bubble retry. The code ran that chain plus a
+glossary call for each bubble on its own: 5–9 LLM calls per bubble, 50–90 for
+a 10-bubble page. That was slow on local models, costly on cloud APIs, and
+each bubble was translated without seeing the bubbles around it, which hurts
+Japanese (omitted subjects, tone).
+
+### Decision
+
+- **One JSON call per page** translates every dialogue bubble together, in
+  reading order, and returns glossary candidates in the same reply.
+- **One optional page review call** replaces the three QA passes. Flagged
+  bubbles are retried once with feedback and re-reviewed; still failing →
+  flagged for review. Default `auto`: **on for cloud providers** (Claude,
+  OpenAI), **off for local models**; Settings can force `on`/`off`.
+- **Broken JSON:** retry the missed bubbles in smaller batches, splitting in
+  half when nothing usable came back; a single bubble that still fails gets a
+  plain-text translate pass.
+- The old per-bubble mode is **not a user setting**; the plain-text pass is
+  the only per-bubble path left.
+
+### Consequences
+
+- 1–2 calls per page (4 when the review flags something).
+- `PLAN.md`'s three sequential QA subagents, "all providers run the full
+  subagent chain" and the ~4–5× cost note no longer match; recorded as drift
+  in `docs/PROGRESS.md`.
+- With review off (the local default) there is no QA pass; only low
+  self-confidence or empty output flags a bubble.
+- Glossary candidates use the translator's own confidence (no separate
+  extraction call).
+
+---
+
 ## D5 — big-LaMa (anime-manga) is the only model restorer
 
 - **Date:** 2026-12-14
