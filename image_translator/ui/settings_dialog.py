@@ -8,6 +8,7 @@ keyring and never shown in plaintext after entry (``pyside6-ui`` Settings).
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..compute.backend import ComputeBackend
@@ -36,7 +38,19 @@ class SettingsDialog(QDialog):
     """Edits the persisted :class:`AppConfig` and stores API keys via keyring."""
 
     def __init__(self, config: AppConfig, registry: ModelRegistry,
-                 compute: ComputeBackend, parent=None) -> None:
+                 compute: ComputeBackend, parent=None, *,
+                 open_glossary: Callable[[QWidget], object] | None = None) -> None:
+        """Build the dialog.
+
+        Args:
+            config: Settings to edit (a copy is returned by
+                :meth:`updated_config`).
+            registry: Source of the per-stage model dropdowns.
+            compute: Current compute backend (filters the models).
+            parent: Parent widget.
+            open_glossary: Opens the Series Glossary window, given this dialog
+                as parent. The button is left out when None.
+        """
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self._config = config
@@ -70,6 +84,12 @@ class SettingsDialog(QDialog):
             "retry the bubbles it flags (one or two extra calls per page). "
             "auto = on for Claude/OpenAI, off for local models.")
         form.addRow("Translation review pass", self._page_review)
+        self._glossary_btn = QPushButton("Series Glossary…")
+        self._glossary_btn.setToolTip(
+            "Review suggested names and terms, and edit each series' glossary.")
+        if open_glossary is not None:
+            self._glossary_btn.clicked.connect(lambda: open_glossary(self))
+            form.addRow("Glossary", self._glossary_btn)
 
         # --- API keys (keyring; reference only) ---
         self._claude_key = QLineEdit()

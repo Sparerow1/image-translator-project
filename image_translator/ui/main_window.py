@@ -32,10 +32,14 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import AppConfig
+from ..errors import ProviderUnavailableError
 from ..models.enums import SOURCE_LANG, RegionKind, TargetLang
 from ..models.job import JobResult, TranslationJob
+from ..models.translation import GlossaryEntry
 from ..pipeline.orchestrator import JobState, PipelineOrchestrator
+from ..rag.workspace import SeriesWorkspace
 from ..services.pipeline_service import PipelineService
+from .glossary_dialog import GlossaryBanner, GlossaryDialog
 from .image_canvas import ImageCanvas
 from .job_queue import JobQueue
 from .review_panel import ReviewPanel
@@ -45,6 +49,9 @@ from .worker import PipelineWorker
 logger = logging.getLogger(__name__)
 
 OrchestratorFactory = Callable[[TranslationJob], PipelineOrchestrator]
+
+# Errors a glossary workspace call can raise (see glossary_dialog).
+_WORKSPACE_ERRORS = (ProviderUnavailableError, RuntimeError, OSError, ValueError)
 
 
 class MainWindow(QMainWindow):
@@ -71,6 +78,9 @@ class MainWindow(QMainWindow):
 
         self._thread: QThread | None = None
         self._worker: PipelineWorker | None = None
+        # The running/last job and its glossary workspace (None without RAG).
+        self._job: TranslationJob | None = None
+        self._job_workspace: SeriesWorkspace | None = None
 
         self._build_ui()
 
@@ -79,6 +89,11 @@ class MainWindow(QMainWindow):
         central = QWidget()
         outer = QVBoxLayout(central)
         outer.addLayout(self._build_controls())
+        self.glossary_banner = GlossaryBanner()
+        self.glossary_banner.approve_all_requested.connect(self.approve_job_glossary)
+        self.glossary_banner.review_requested.connect(
+            lambda: self.open_glossary(self._job.series_slug if self._job else None))
+        outer.addWidget(self.glossary_banner)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.job_queue = JobQueue()
@@ -163,12 +178,15 @@ class MainWindow(QMainWindow):
             self.set_target_lang(target_lang)
         self.last_job_finished = False
         self.last_error = None
+        self.glossary_banner.set_count(0)
         job = self._build_job()
         try:
             orchestrator = self._make_orchestrator(job)
         except Exception as exc:  # provider/registry wiring failure
             self._on_failed(str(exc))
             return
+        self._job = job
+        self._job_workspace = orchestrator.workspace
         self._state = orchestrator.create_state(job, self._config.models)
         self._start_worker(orchestrator, self._state, review=job.review_enabled)
 
@@ -232,6 +250,7 @@ class MainWindow(QMainWindow):
             self.review_panel.set_regions(state.pages[0].translated)
             self.canvas.set_regions(state.pages[0].regions)
         self.statusBar().showMessage("Review the translations, then Continue.")
+        self._update_glossary_banner()
 
     def _on_continue(self) -> None:
         self.continue_btn.setEnabled(False)
@@ -247,6 +266,7 @@ class MainWindow(QMainWindow):
             f"Done — {result.total_regions} regions, "
             f"{result.flagged_regions} flagged, "
             f"{len(result.output_paths)} exported.")
+        self._update_glossary_banner()
 
     def _on_failed(self, message: str) -> None:
         self.last_error = message
@@ -292,9 +312,79 @@ class MainWindow(QMainWindow):
         if files:
             self.open_images([Path(f) for f in files])
 
+    # --- glossary ---------------------------------------------------------
+    def job_pending_glossary(self) -> list[GlossaryEntry]:
+        """Pending glossary entries first proposed by the current/last job."""
+        if self._job is None or self._job_workspace is None:
+            return []
+        prefix = f"job:{self._job.job_id} "
+        try:
+            pending = self._job_workspace.pending(self._job.target_lang)
+        except _WORKSPACE_ERRORS:
+            logger.debug("Glossary queue unavailable", exc_info=True)
+            return []
+        return [e for e in pending if e.first_seen.startswith(prefix)]
+
+    def approve_job_glossary(self) -> int:
+        """Approve this job's pending entries that clash with nothing.
+
+        Clashing entries stay queued for the glossary window. Returns how many
+        were approved.
+        """
+        if self._job is None or self._job_workspace is None:
+            return 0
+        target = self._job.target_lang
+        approved = 0
+        try:
+            for entry in self.job_pending_glossary():
+                if self._job_workspace.conflicting_entry(entry, target) is None:
+                    self._job_workspace.approve(entry, target)
+                    approved += 1
+        except _WORKSPACE_ERRORS as exc:
+            self._update_glossary_banner()
+            self.statusBar().showMessage(f"Glossary unavailable: {exc}")
+            return approved
+        self._update_glossary_banner()
+        left = len(self.job_pending_glossary())
+        suffix = f"; {left} clash with existing entries — use Review…" if left else ""
+        self.statusBar().showMessage(f"Approved {approved} glossary entries{suffix}.")
+        return approved
+
+    def open_glossary(self, series: str | None = None, parent=None) -> GlossaryDialog:
+        """Open the Series Glossary window (modal) on ``series``.
+
+        Defaults to the series typed in the main window. Returns the dialog
+        after it closes (tests patch ``exec``).
+        """
+        current = series or self.series_edit.text().strip() or "default"
+        try:
+            names = self._service.list_series()
+        except OSError:
+            names = []
+        target = (self._job.target_lang if self._job and self._job.series_slug == current
+                  else TargetLang(self.target_combo.currentText()))
+        dialog = GlossaryDialog(open_workspace=self._workspace_for, series=names,
+                                current_series=current, target_lang=target,
+                                parent=parent or self)
+        dialog.changed.connect(self._update_glossary_banner)
+        dialog.exec()
+        return dialog
+
+    def _workspace_for(self, series: str) -> SeriesWorkspace:
+        """The job's workspace for its own series, else the service's."""
+        if (self._job is not None and self._job_workspace is not None
+                and self._job.series_slug == series):
+            return self._job_workspace
+        return self._service.create_workspace(series)
+
+    def _update_glossary_banner(self) -> None:
+        self.glossary_banner.set_count(len(self.job_pending_glossary()))
+
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self._config, self._service.registry,
-                                self._service.compute, self)
+                                self._service.compute, self,
+                                open_glossary=lambda parent: self.open_glossary(
+                                    parent=parent))
         if dialog.exec():
             self._config = dialog.updated_config()
             self._config.save()
