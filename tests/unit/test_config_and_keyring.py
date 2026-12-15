@@ -59,6 +59,22 @@ def test_config_roundtrip(tmp_path):
     assert loaded.translate_sfx is True
 
 
+def test_page_review_defaults_to_auto_and_roundtrips(tmp_path):
+    assert AppConfig().providers.page_review == "auto"
+    cfg = AppConfig()
+    cfg.providers.page_review = "on"
+    path = tmp_path / "config.json"
+    cfg.save(path)
+    assert AppConfig.load(path).providers.page_review == "on"
+
+
+def test_unknown_page_review_value_falls_back_to_auto(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"providers": {"page_review": "sometimes"}}),
+                    encoding="utf-8")
+    assert AppConfig.load(path).providers.page_review == "auto"
+
+
 def test_config_load_missing_returns_defaults(tmp_path):
     loaded = AppConfig.load(tmp_path / "absent.json")
     assert loaded == AppConfig()

@@ -55,12 +55,26 @@ def build_translation_provider(config: AppConfig, target_lang: TargetLang
 
 def build_translation_orchestrator(config: AppConfig, target_lang: TargetLang
                                    ) -> TranslationOrchestrator:
-    """Build a :class:`TranslationOrchestrator` for the configured provider."""
+    """Build a :class:`TranslationOrchestrator` for the configured provider.
+
+    Cloud providers (Claude, OpenAI) use the cloud temperature, and with
+    ``page_review="auto"`` they also get the page review pass; local
+    providers skip it to save time.
+    """
     provider = build_translation_provider(config, target_lang)
     is_cloud = config.providers.provider in {"claude", "openai"}
     temperature = (config.providers.temperature_cloud if is_cloud
                    else config.providers.temperature_local)
-    return TranslationOrchestrator(provider, temperature=temperature)
+    return TranslationOrchestrator(provider, temperature=temperature,
+                                   page_review=page_review_enabled(config))
+
+
+def page_review_enabled(config: AppConfig) -> bool:
+    """Resolve ``providers.page_review``: auto means on for cloud providers."""
+    setting = config.providers.page_review
+    if setting == "auto":
+        return config.providers.provider in {"claude", "openai"}
+    return setting == "on"
 
 
 class PipelineService:

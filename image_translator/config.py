@@ -11,9 +11,10 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from typing import Literal
 
 from platformdirs import user_cache_dir, user_config_dir
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .errors import ConfigError
 from .models.enums import TargetLang
@@ -100,6 +101,15 @@ class ProviderSettings(BaseModel):
     openai_model: str = "gpt-4o"  # gpt-4o default; gpt-4o-mini optional
     temperature_local: float = 0.1
     temperature_cloud: float = 0.2
+    # Page review pass after page translation: "auto" = on for cloud
+    # providers (Claude/OpenAI), off for local ones; or "on" / "off".
+    page_review: Literal["auto", "on", "off"] = "auto"
+
+    @field_validator("page_review", mode="before")
+    @classmethod
+    def _unknown_page_review_is_auto(cls, value: object) -> object:
+        """A hand-edited, unknown value falls back to "auto" instead of failing."""
+        return value if value in {"auto", "on", "off"} else "auto"
 
 
 class AppConfig(BaseModel):

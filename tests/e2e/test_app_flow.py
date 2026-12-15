@@ -187,6 +187,7 @@ def test_saved_settings_reach_the_pipeline_service(window, monkeypatch, tmp_path
     def _accept_with_downloads_off(self):
         self._downloads.setChecked(False)
         self._provider.setCurrentText("claude")
+        self._page_review.setCurrentText("off")
         return 1
 
     monkeypatch.setattr(settings_dialog.SettingsDialog, "exec",
@@ -195,6 +196,7 @@ def test_saved_settings_reach_the_pipeline_service(window, monkeypatch, tmp_path
 
     assert window._service.config.allow_model_downloads is False
     assert window._service.config.providers.provider == "claude"
+    assert window._service.config.providers.page_review == "off"
     assert (tmp_path / "config.json").exists()
 
 
@@ -234,3 +236,65 @@ def test_settings_offers_big_lama_as_default_restorer(qtbot, fake_keyring):
     assert options == ["lama_manga", "opencv_inpaint"]
     assert dialog._restorer.currentText() == "lama_manga"
     assert "LaMa" in dialog._downloads.text()
+
+
+def test_page_review_flag_shows_in_review_panel_and_export_completes(
+        qtbot, fake_registry, make_image, tmp_path):
+    """Page-level translation with the review pass, driven through the UI."""
+    import json
+
+    from image_translator.translation.page import PAGE_REVIEW_TASK
+    from image_translator.ui.main_window import MainWindow
+
+    def responder(system, user, json_mode):
+        if user.startswith(PAGE_REVIEW_TASK):
+            return json.dumps({"pass": False, "confidence": 0.4, "issues": [
+                {"region_id": 1, "type": "naturalness", "detail": "stiff"}]})
+        bubbles = json.loads(user.strip().splitlines()[-1])["regions"]
+        return json.dumps({"regions": [
+            {"id": b["id"], "translation": f"EN {b['text']}", "confidence": 0.9}
+            for b in bubbles]}, ensure_ascii=False)
+
+    provider = FakeTranslationProvider(responder=responder)
+    registry, _ = fake_registry
+    config = AppConfig(models=ModelSelection(detector="fake", ocr="fake", restorer="fake"),
+                       review_before_render=True)
+    service = PipelineService(config, registry=registry, compute=CPUBackend())
+
+    def factory(job):
+        return PipelineOrchestrator(
+            registry=registry, compute=CPUBackend(),
+            translation=TranslationOrchestrator(provider, page_review=True),
+            workspace=None)
+
+    window = MainWindow(config=config, service=service, orchestrator_factory=factory)
+    qtbot.addWidget(window)
+    window.set_output_dir(tmp_path)
+    window.open_image(make_image())
+    window.start_translation(target_lang="en")
+
+    qtbot.waitUntil(lambda: window.continue_btn.isEnabled(), timeout=15_000)
+    labels = [window.review_panel._list.item(i).text()
+              for i in range(window.review_panel._list.count())]
+    assert labels == ["#0: EN こんにちは", "⚠ #1: EN 世界"]
+    assert len(provider.calls) == 4  # translate, review, retry, re-review
+
+    window._on_continue()
+    qtbot.waitUntil(lambda: window.last_job_finished, timeout=15_000)
+    assert window.last_error is None
+    assert list(tmp_path.glob("*_translated.png"))
+
+
+def test_settings_page_review_choice_reflects_and_updates_config(qtbot, fake_keyring):
+    from image_translator.registry.builtin import build_default_registry
+    from image_translator.ui.settings_dialog import SettingsDialog
+
+    config = AppConfig()
+    config.providers.page_review = "off"
+    dialog = SettingsDialog(config, build_default_registry(), CPUBackend())
+    qtbot.addWidget(dialog)
+    assert dialog._page_review.currentText() == "off"
+    assert "Claude/OpenAI" in dialog._page_review.toolTip()
+
+    dialog._page_review.setCurrentText("on")
+    assert dialog.updated_config().providers.page_review == "on"

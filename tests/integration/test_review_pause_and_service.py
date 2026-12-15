@@ -13,7 +13,11 @@ from image_translator.models.regions import TranslationResult
 from image_translator.providers.translation.claude import ClaudeProvider
 from image_translator.providers.translation.ollama import OllamaProvider
 from image_translator.providers.translation.sakura import SakuraProvider
-from image_translator.services.pipeline_service import build_translation_provider
+from image_translator.services.pipeline_service import (
+    build_translation_orchestrator,
+    build_translation_provider,
+    page_review_enabled,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -72,3 +76,21 @@ def test_service_builds_ctd_with_current_download_setting():
     service.config = AppConfig(allow_model_downloads=True)  # Settings saved
     ctd = service.registry.create(Stage.DETECTION, "ctd", service.compute)
     assert ctd.allow_download is True
+
+
+@pytest.mark.parametrize(("provider", "setting", "expected"), [
+    ("auto", "auto", False),     # local default: no review pass
+    ("ollama", "auto", False),
+    ("claude", "auto", True),    # cloud: review pass on
+    ("openai", "auto", True),
+    ("ollama", "on", True),
+    ("claude", "off", False),
+])
+def test_page_review_setting_reaches_the_translation_orchestrator(provider, setting,
+                                                                  expected):
+    config = AppConfig()
+    config.providers.provider = provider
+    config.providers.page_review = setting
+    assert page_review_enabled(config) is expected
+    orchestrator = build_translation_orchestrator(config, TargetLang.EN)
+    assert orchestrator.page_review is expected

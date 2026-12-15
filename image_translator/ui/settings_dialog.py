@@ -63,6 +63,13 @@ class SettingsDialog(QDialog):
             ["auto", "sakura", "ollama", "transformers", "claude", "openai"],
             config.providers.provider)
         form.addRow("Translation provider", self._provider)
+        self._page_review = self._combo(["auto", "on", "off"],
+                                        config.providers.page_review)
+        self._page_review.setToolTip(
+            "After translating a page, ask the model to review it once and "
+            "retry the bubbles it flags (one or two extra calls per page). "
+            "auto = on for Claude/OpenAI, off for local models.")
+        form.addRow("Translation review pass", self._page_review)
 
         # --- API keys (keyring; reference only) ---
         self._claude_key = QLineEdit()
@@ -155,6 +162,7 @@ class SettingsDialog(QDialog):
         cfg.models.ocr = self._ocr.currentText()
         cfg.models.restorer = self._restorer.currentText()
         cfg.providers.provider = self._provider.currentText()
+        cfg.providers.page_review = self._page_review.currentText()
         cfg.compute_prefer_gpu = self._gpu.isChecked()
         cfg.review_before_render = self._review.isChecked()
         cfg.translate_sfx = self._sfx.isChecked()
