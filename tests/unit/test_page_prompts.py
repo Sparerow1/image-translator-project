@@ -128,3 +128,17 @@ def test_parse_json_object_handles_prose_and_non_objects():
     assert parse_json_object('Here: {"a": 1} done') == {"a": 1}
     assert parse_json_object("[1, 2]") is None
     assert parse_json_object("{broken") is None
+
+
+def test_parse_translation_ignores_non_string_text_and_non_integer_ids():
+    raw = json.dumps({"regions": [
+        {"id": 0, "translation": {"a": 1}},   # not a string -> missing
+        {"id": 1.9, "translation": "float id"},
+        {"id": True, "translation": "bool id"},
+        {"id": " 2 ", "translation": "ok", "note": ["x"]}]})
+    drafts, _ = parse_page_translation(raw, [0, 1, 2])
+    assert drafts == {2: DraftLine("ok", DEFAULT_LINE_CONFIDENCE, "")}
+
+
+def test_glossary_entries_ignore_non_string_fields():
+    assert parse_glossary_entries([{"source_text": ["田中"], "target_text": "Tanaka"}]) == []

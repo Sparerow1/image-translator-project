@@ -136,16 +136,15 @@ def parse_page_translation(raw: str, expected_ids: Iterable[int]
     for item in data["regions"]:
         if not isinstance(item, dict):
             continue
-        try:
-            region_id = int(item["id"])
-        except (KeyError, TypeError, ValueError):
+        region_id = _region_id(item.get("id"))
+        text = _text(item.get("translation"))
+        if region_id is None:
             continue
-        text = str(item.get("translation") or "").strip()
         if region_id not in wanted or region_id in drafts or not text:
             continue
         drafts[region_id] = DraftLine(
             text=text, confidence=_confidence(item.get("confidence")),
-            note=str(item.get("note") or "").strip())
+            note=_text(item.get("note")))
     glossary = data.get("glossary")
     raw_glossary = [g for g in glossary if isinstance(g, dict)] \
         if isinstance(glossary, list) else []
@@ -163,8 +162,8 @@ def parse_glossary_entries(raw_items: Iterable[dict], *, first_seen: str = ""
     entries: list[GlossaryEntry] = []
     seen: set[tuple[str, str]] = set()
     for item in raw_items:
-        source = str(item.get("source_text") or "").strip()
-        target = str(item.get("target_text") or "").strip()
+        source = _text(item.get("source_text"))
+        target = _text(item.get("target_text"))
         if not source or not target or (source, target) in seen:
             continue
         try:
@@ -258,6 +257,22 @@ def parse_json_object(raw: str) -> dict | None:
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None
+
+
+def _region_id(value: object) -> int | None:
+    """An id as an int: ints and digit strings only (not 1.9, not True)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        return int(value)
+    return None
+
+
+def _text(value: object) -> str:
+    """A stripped string field; anything that is not a string counts as blank."""
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _item_payload(item: PageItem) -> dict:
