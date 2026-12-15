@@ -344,3 +344,62 @@ def test_sfx_still_takes_one_plain_pass():
     out = TranslationOrchestrator(provider).translate_sfx("ドン", target_lang=TargetLang.EN)
     assert _kinds(provider) == ["plain"]
     assert out.text == "[en] ドン"
+
+
+# --- regressions from step 6 QA ----------------------------------------------
+@pytest.mark.parametrize("reply", [
+    '{"pass": false, "issues": "none"}',
+    '{"pass": false, "issues": 5}',
+    '{"pass": false, "issues": {"a": 1}}',
+    '{"pass": false, "issues": ["x", null]}',
+])
+def test_odd_review_json_does_not_crash_the_page(reply):
+    def responder(system, user, json_mode):
+        if user.startswith(PAGE_REVIEW_TASK):
+            return reply
+        return _echo_translation(user)
+
+    out = _translate(TranslationOrchestrator(FakeTranslationProvider(responder=responder)),
+                     review=True)
+    assert [out.regions[i].text for i in range(3)] == [
+        "[en] こんにちは", "[en] 行くよ", "[en] 田中さん"]
+
+
+def test_review_call_error_keeps_the_drafts():
+    def responder(system, user, json_mode):
+        if user.startswith(PAGE_REVIEW_TASK):
+            raise TranslationError("429 rate limited")
+        return _echo_translation(user, confidence=0.9)
+
+    out = _translate(TranslationOrchestrator(FakeTranslationProvider(responder=responder)),
+                     review=True)
+    assert out.regions[1].text == "[en] 行くよ"
+    assert all(r.confidence == UNPARSEABLE_REVIEW_CONFIDENCE for r in out.regions.values())
+    assert not any(r.needs_review for r in out.regions.values())
+
+
+def test_retry_call_error_keeps_drafts_and_the_flag():
+    def responder(system, user, json_mode):
+        if user.startswith(PAGE_REVIEW_TASK):
+            return _verdict([{"region_id": 1, "type": "grammar", "detail": "tense"}])
+        if "A reviewer found problems" in user:
+            raise TranslationError("timeout")
+        return _echo_translation(user)
+
+    out = _translate(TranslationOrchestrator(FakeTranslationProvider(responder=responder)),
+                     review=True)
+    assert out.regions[1].text == "[en] 行くよ"
+    assert out.regions[1].needs_review is True
+    assert out.regions[1].review_reasons == ("grammar: tense",)
+    assert out.regions[0].needs_review is False
+
+
+def test_out_of_range_review_confidence_is_clamped():
+    def responder(system, user, json_mode):
+        if user.startswith(PAGE_REVIEW_TASK):
+            return _verdict(confidence=-3)
+        return _echo_translation(user)
+
+    out = _translate(TranslationOrchestrator(FakeTranslationProvider(responder=responder)),
+                     review=True)
+    assert all(r.confidence == 0.0 for r in out.regions.values())

@@ -22,6 +22,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
+from ..errors import TranslationError
 from ..models.enums import SourceLang, TargetLang
 from ..models.translation import GlossaryEntry, GlossaryHit, PageContext, QAIssue
 from ..providers.translation.base import TranslationProvider
@@ -121,7 +122,9 @@ class TranslationOrchestrator:
             and the page's glossary candidates.
 
         Raises:
-            TranslationError: If the provider call itself fails.
+            TranslationError: If a translate call fails. A failed review or
+                retry call does not raise: the drafts are kept, unverified,
+                at low confidence.
         """
         review = self.page_review if review is None else review
         result = PageTranslation()
@@ -139,15 +142,27 @@ class TranslationOrchestrator:
         failing: dict[int, list[QAIssue]] = {}
         review_confidence: dict[int, float] = {}
         if review:
-            outcome = self._review(live, drafts, target_lang, glossary_hits)
+            try:
+                outcome = self._review(live, drafts, target_lang, glossary_hits)
+            except TranslationError as exc:
+                # The drafts are good; only the check failed (timeout, rate
+                # limit). Keep them as an unverified, low-confidence pass.
+                logger.warning("Page review failed; keeping unreviewed drafts: %s", exc)
+                outcome = _ReviewOutcome(issues={},
+                                         confidence=UNPARSEABLE_REVIEW_CONFIDENCE)
             review_confidence = dict.fromkeys(drafts, outcome.confidence)
             failing = outcome.issues
             for _ in range(MAX_TRANSLATE_RETRIES):
                 if not failing:
                     break
-                failing, retried_confidence = self._retry(
-                    live, drafts, failing, source_lang, target_lang,
-                    glossary_hits, raw_glossary)
+                try:
+                    failing, retried_confidence = self._retry(
+                        live, drafts, failing, source_lang, target_lang,
+                        glossary_hits, raw_glossary)
+                except TranslationError as exc:
+                    # Keep the reviewed drafts; the flagged bubbles stay flagged.
+                    logger.warning("Retry after review failed: %s", exc)
+                    break
                 review_confidence.update(retried_confidence)
 
         for item in live:

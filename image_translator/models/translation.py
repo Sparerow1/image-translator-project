@@ -96,7 +96,10 @@ class QAResult:
         to "needs review" rather than crashing (``PLAN.md`` risk register).
         """
         issues: list[QAIssue] = []
-        for raw in data.get("issues", []) or []:
+        raw_issues = data.get("issues")
+        for raw in raw_issues if isinstance(raw_issues, list) else []:
+            if not isinstance(raw, dict):
+                continue
             try:
                 issues.append(
                     QAIssue(
@@ -113,4 +116,7 @@ class QAResult:
             confidence = float(data.get("confidence", 1.0 if passed else 0.0))
         except (ValueError, TypeError):
             confidence = 0.0
+        if confidence != confidence:  # NaN
+            confidence = 0.0
+        confidence = min(max(confidence, 0.0), 1.0)
         return cls(passed=passed, confidence=confidence, issues=tuple(issues))
