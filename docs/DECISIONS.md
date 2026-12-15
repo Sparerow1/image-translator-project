@@ -10,6 +10,41 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
+## D7 — Glossary review UI: a window, a banner, replace on approve
+
+- **Date:** 2026-12-15
+- **Status:** Decided (user approved roadmap step 7 and its four defaults).
+
+### Context
+
+Since step 6 every page proposes glossary entries, and mid-confidence ones
+(0.50–0.84) and clashes went to a JSON queue nobody could see. `PLAN.md`
+("Glossary review UI") asks for a Settings → Series Glossary surface and an
+"N pending glossary entries from this job" banner.
+
+### Decision
+
+- The glossary is managed in a **Series Glossary window** opened from a
+  button in Settings **and** from the review banner (not a Settings tab).
+- **Approving an entry that clashes with an existing one replaces the old
+  translation** (keeping its id and aliases). Adding or editing an entry
+  into a source text that already has a translation asks first.
+- The banner also appears **when the job finishes**, so jobs without
+  "Review before render" still surface new suggestions. It offers
+  *Approve all new* (skips clashes) and *Review…*.
+- **Out of scope:** alias/nickname linking and per-series honorific rules
+  (`PLAN.md` "Alias linking", "Honorific / register policy").
+
+### Consequences
+
+- `PLAN.md`'s conflict policy ("never auto-overwrite") still holds for
+  automatic writes; a user's approval now overwrites. Recorded as drift.
+- The banner has no per-entry approve/reject; that lives in the window.
+- The same suggestion is queued once, and the workspace serializes writes
+  from the pipeline thread and the GUI.
+
+---
+
 ## D6 — Translate one page per call; one optional review pass
 
 - **Date:** 2026-12-14
