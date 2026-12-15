@@ -140,5 +140,15 @@ def test_parse_translation_ignores_non_string_text_and_non_integer_ids():
     assert drafts == {2: DraftLine("ok", DEFAULT_LINE_CONFIDENCE, "")}
 
 
+def test_parse_translation_skips_malformed_string_ids():
+    raw = json.dumps({"regions": [
+        {"id": "--5", "translation": "a"},
+        {"id": "²", "translation": "b"},
+        {"id": "abc", "translation": "c"},
+        {"id": "3", "translation": "ok"}]}, ensure_ascii=False)
+    drafts, _ = parse_page_translation(raw, [3])
+    assert list(drafts) == [3]
+
+
 def test_glossary_entries_ignore_non_string_fields():
     assert parse_glossary_entries([{"source_text": ["田中"], "target_text": "Tanaka"}]) == []
