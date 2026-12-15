@@ -9,6 +9,8 @@ config/registry-driven, never ``if lang == 'ja'`` scattered in the pipeline
 from __future__ import annotations
 
 import logging
+from pathlib import Path
+from typing import Any
 
 from ..compute.backend import ComputeBackend, detect_backend
 from ..config import AppConfig
@@ -21,7 +23,7 @@ from ..providers.translation.ollama import OllamaProvider
 from ..providers.translation.openai_provider import OpenAIProvider
 from ..providers.translation.sakura import SakuraProvider
 from ..providers.translation.transformers_provider import TransformersProvider
-from ..rag.workspace import SeriesWorkspace
+from ..rag.workspace import SeriesWorkspace, list_series
 from ..registry.builtin import build_default_registry
 from ..registry.registry import ModelRegistry
 from ..translation.orchestrator import TranslationOrchestrator
@@ -82,16 +84,47 @@ class PipelineService:
 
     def __init__(self, config: AppConfig | None = None, *,
                  registry: ModelRegistry | None = None,
-                 compute: ComputeBackend | None = None) -> None:
+                 compute: ComputeBackend | None = None,
+                 workspace_root: Path | None = None,
+                 embedding_function: Any = None) -> None:
+        """Create the service.
+
+        Args:
+            config: App settings; loaded from disk when None.
+            registry: Model registry; the built-in one when None.
+            compute: Compute backend; auto-detected when None.
+            workspace_root: Folder holding the series workspaces; the user
+                cache folder when None (tests pass a temp folder).
+            embedding_function: Embedding for new workspaces; e5 or the
+                offline fallback when None.
+        """
         self.config = config or AppConfig.load()
+        self._workspace_root = workspace_root
+        self._embedding_function = embedding_function
+        self._workspaces: dict[str, SeriesWorkspace] = {}
         self.registry = registry or build_default_registry(
             allow_downloads=lambda: self.config.allow_model_downloads)
         self.compute = compute or detect_backend(
             prefer_gpu=self.config.compute_prefer_gpu)
 
     def create_workspace(self, series_slug: str) -> SeriesWorkspace:
-        """Open (or create) the RAG workspace for a series."""
-        return SeriesWorkspace(series_slug)
+        """Open (or create) the RAG workspace for a series.
+
+        Workspaces are cached per series, so a job and the glossary window
+        share one ChromaDB client (and one embedding model) per series.
+
+        Raises:
+            ProviderUnavailableError: If ChromaDB is not installed.
+        """
+        if series_slug not in self._workspaces:
+            self._workspaces[series_slug] = SeriesWorkspace(
+                series_slug, root=self._workspace_root,
+                embedding_function=self._embedding_function)
+        return self._workspaces[series_slug]
+
+    def list_series(self) -> list[str]:
+        """Series that have a glossary workspace on disk, sorted by name."""
+        return list_series(self._workspace_root)
 
     def create_orchestrator(self, job: TranslationJob, *,
                             translation: TranslationOrchestrator | None = None,

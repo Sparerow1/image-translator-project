@@ -94,3 +94,18 @@ def test_page_review_setting_reaches_the_translation_orchestrator(provider, sett
     assert page_review_enabled(config) is expected
     orchestrator = build_translation_orchestrator(config, TargetLang.EN)
     assert orchestrator.page_review is expected
+
+
+def test_service_caches_workspaces_and_lists_series(tmp_path):
+    from image_translator.rag.workspace import DeterministicEmbeddingFunction
+    from image_translator.services.pipeline_service import PipelineService
+
+    service = PipelineService(AppConfig(), registry=object(), compute=object(),
+                              workspace_root=tmp_path,
+                              embedding_function=DeterministicEmbeddingFunction())
+    assert service.list_series() == []
+    first = service.create_workspace("bocchi")
+    assert service.create_workspace("bocchi") is first  # one client per series
+    service.create_workspace("frieren")
+    assert service.list_series() == ["bocchi", "frieren"]
+    assert first._root == tmp_path / "bocchi"
