@@ -9,24 +9,26 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-14.*
+*Last updated 2026-12-14 (after step 6).*
 
-- **Where we are:** roadmap steps 0–5 are done. The full upstream model
+- **Where we are:** roadmap steps 0–6 are done. The full upstream model
   chain is wired:
   - CTD finds the text (step 3).
   - Its pixel mask picks exactly the ink to erase (step 4).
-  - The anime-manga **big-LaMa** redraws the art underneath (step 5,
-    2026-12-14), at ~1 s/page on a GPU and ~7–14 s/page on CPU.
+  - The anime-manga **big-LaMa** redraws the art underneath (step 5).
+  - Translation sends **one call per page** (JSON), with an optional page
+    review pass: on for Claude/OpenAI, off for local models (step 6,
+    2026-12-14, D6). That's 1–2 calls per page instead of 5–9 per bubble.
 
   OpenCV stays as the fallback for both detection and text removal.
-- **Next step:** roadmap step 6, page-level translation (one LLM call per
-  page with JSON output). It changes `PLAN.md`'s translation design, so
-  **it needs the user's OK first**. Step 7 (glossary UI) and step 9
-  (packaging) don't.
-- **Small wins if step 6 is on hold:** speed up CPU-only text removal
-  (`cv2.inpaint` for plain white bubbles, LaMa only on textured art); cache
-  the LaMa model across jobs; download progress bar/cancel. See "Remaining
-  work" for the full follow-up lists.
+- **Next step:** roadmap step 7 (glossary UI) or step 9 (packaging); neither
+  needs a sign-off. Worth doing soon: run step 6 against a **live** model
+  (Ollama/Sakura and Claude) on `samples/ja/` to check JSON reliability and
+  translation quality; it has only been tested with fake providers.
+- **Small wins:** speed up CPU-only text removal (`cv2.inpaint` for plain
+  white bubbles, LaMa only on textured art); cache the LaMa model across
+  jobs; download progress bar/cancel. See "Remaining work" for the full
+  follow-up lists.
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
 ## Status summary
@@ -39,13 +41,13 @@ decided lives in `docs/DECISIONS.md`.
 - **App** (`image_translator/` at the repo root): **implemented and tested**.
   The full pipeline (detect → crop → ocr → translate → [review] → restore →
   typeset → export) runs end-to-end. Verified on `samples/ja/` with real
-  MangaOCR (CUDA) and, earlier, with a live Claude key. Detection uses the
-  real **CTD** model (since 2026-12-13); restoration models (LaMa) are
-  scaffolded but not wired, so restoration uses OpenCV inpainting. If CTD is
+  MangaOCR (CUDA) and, earlier, with a live Claude key (before step 6).
+  Detection uses the real **CTD** model (since 2026-12-13). If CTD is
   unavailable the pipeline falls back to the OpenCV detector. Restoration
   erases only CTD's pixel text mask inside translated regions and redraws it
-  with big-LaMa (both since 2026-12-14). **200 tests pass** (unit +
-  integration + e2e), `ruff` clean.
+  with big-LaMa (both since 2026-12-14). Translation is page-level (one
+  JSON call per page + optional review, since 2026-12-14). **248 tests
+  pass** (unit + integration + e2e), `ruff` clean.
 - **Archived, then deleted:** training code, datasets, checkpoints,
   training tests/docs, Korean samples/fixtures, the KO grammar skill, and the
   old training virtualenv were moved to `../image-translator-archive/`,
@@ -62,7 +64,7 @@ decided lives in `docs/DECISIONS.md`.
 |-------|-------------|--------|
 | 1 — Skeleton | PySide6 shell, fixed JA source + target picker, registry-driven Settings, keyring | **Done** |
 | 2 — Detect + crop + OCR | Cropper + furigana strip; MangaOCR wired; CTD wired (`cv2.dnn`, first-run download); OpenCV weightless detector as fallback | **Done** (2026-12-13) |
-| 3 — Translate | TranslationOrchestrator (translate + context/grammar/naturalness QA + 1 retry + flag), bundled skills, ChromaDB RAG with confidence gates, providers (Sakura/Ollama/transformers/Claude/OpenAI) | **Done** (live calls need a configured provider/key) |
+| 3 — Translate | TranslationOrchestrator (one JSON call per page + optional page review + 1 retry + flag; D6), bundled skills, ChromaDB RAG with confidence gates, providers (Sakura/Ollama/transformers/Claude/OpenAI) | **Done** (live calls need a configured provider/key) |
 | 4 — Review UI | ReviewPanel (editable OCR/translation, per-region SFX toggle, confidence/flag surfacing), canvas overlays, resumable review pause | **Done** |
 | 5 — Restoration + typeset | Resumable restore→typeset→export; pixel-mask erase; big-LaMa (anime-manga) restorer with OpenCV inpaint fallback; logic typeset (style analysis, H/V layout, render) | **Done** (2026-12-14) |
 | 6 — Polish | Compute backends (CPU/CUDA/ROCm + quiet probe), graceful model fallback, config persistence + legacy-config migration, export | **Mostly done** — PyInstaller packaging not set up |
@@ -81,12 +83,29 @@ build-and-test → independent QA → docs.
 | 3 | Wire CTD via `cv2.dnn` + own post-processing; first-run weight download; `THIRD_PARTY_MODELS.md` | **Done** (2026-12-13) |
 | 4 | Feed CTD's pixel text mask into restoration (instead of filled boxes) | **Done** (2026-12-14) |
 | 5 | Wire anime-manga big-LaMa restorer (OpenCV inpaint stays as fallback) | **Done** (2026-12-14) |
-| 6 | Page-level translation (one call per page, JSON out; optional single QA pass) | **Next** — changes `PLAN.md` translation design, needs user OK |
-| 7 | Glossary UI: Settings → Series Glossary panel + "N pending entries" banner | To do |
+| 6 | Page-level translation (one call per page, JSON out; optional single QA pass) | **Done** (2026-12-14, D6) |
+| 7 | Glossary UI: Settings → Series Glossary panel + "N pending entries" banner | **Next** (or step 9) |
 | 8 | Optional: Nano Banana cloud restorer / SFX redraw provider | Optional |
 | 9 | PyInstaller packaging + GitHub release | To do |
 
 ## Remaining work / open questions
+
+- **Page-translation follow-ups** (from step 6 QA, optional):
+  - Not yet run against a live model. Check JSON reliability on
+    Ollama/Sakura (how often the batch split/plain fallback kicks in) and
+    whether page context improves quality, on `samples/ja/`.
+  - The review's confidence is page-wide: on a failing page, bubbles that
+    passed also get the low confidence (not flagged). Ask for per-bubble
+    confidence if this matters.
+  - A `pass: false` review whose issues have no valid `region_id` flags
+    nothing (the page passes silently).
+  - If the retry succeeds but the re-review call fails, the new text keeps
+    the old issue reasons (still flagged; errs on the safe side).
+  - With review off (local default) there is no QA retry at all; only low
+    self-confidence (< 0.5) or empty output flags a bubble.
+  - Glossary candidates now carry the translator's self-reported confidence
+    (formerly a separate extraction call), so auto-writes (≥ 0.85) depend on
+    how calibrated the model is.
 
 - **LaMa follow-ups** (from step 5 QA, optional):
   - CPU speed: ~7–14 s/page. Using `cv2.inpaint` for crops whose
@@ -184,6 +203,15 @@ build-and-test → independent QA → docs.
   `claude-sonnet-4-6` in `image_translator/config.py`; PLAN.md only says
   "Sonnet default".
 
+- **Translation (2026-12-14, D6):** PLAN.md's "Workflow (per page)" steps
+  3–5 (three sequential QA subagents: context → grammar → naturalness),
+  "QA order: Sequential" and "Provider notes: all providers run the full
+  subagent chain … ~4–5× token cost" are replaced by **one optional combined
+  page review** (`providers.page_review`: `auto` = on for Claude/OpenAI, off
+  for local; new setting not in PLAN.md's Settings table). Glossary
+  candidates come from the translate reply, not a separate pass. Claude's
+  `max_tokens` is 4096 (was 1024).
+
 ### Environment note (this dev box)
 
 - PySide6 needs system GL libraries (`libEGL.so.1`, etc.) not installed
@@ -198,6 +226,33 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-14 — Page-level translation (roadmap step 6)
+
+- **User decisions (D6):** one JSON call per page; one optional page review
+  (default `auto`: on for cloud, off for local); broken JSON → smaller
+  batches, then a plain-text pass per bubble; the old per-bubble mode is not
+  a setting.
+- `translation/page.py` (new): page translate/review prompts and tolerant
+  parsers. `TranslationOrchestrator.translate_page` replaces
+  `translate_region` and `propose_glossary` (removed, with the per-bubble QA
+  chain). `PipelineOrchestrator._translate_page` sends dialogue as one page,
+  keeps SFX separate, and writes the page's glossary candidates. New
+  `ProviderSettings.page_review` + Settings → *Translation review pass*;
+  `page_review_enabled()` in the service.
+- **Tests:** 248 pass (was 200), `ruff` clean, app launches. New
+  `tests/unit/test_page_prompts.py`, `tests/integration/test_page_translation.py`;
+  `tests/unit/test_translation_qa.py` rewritten; service, config and e2e
+  tests extended.
+- **QA:** first independent pass PASS with two medium findings: odd review
+  JSON (`"issues": "none"`) crashed the job (pre-existing in
+  `QAResult.from_json`, now reachable), and a failed review/retry call threw
+  away the page's good drafts. Fixed both, plus clamping review confidence,
+  string-only text fields and Claude `max_tokens` 1024 → 4096. The second
+  pass FAILED on a new crash from that fix (`"id": "--5"`); fixed. Third pass
+  PASS. Remaining minor items are under "Page-translation follow-ups".
+- Not run against a live model yet (no provider was configured in this
+  session).
 
 ### 2026-12-14 — big-LaMa restorer (roadmap step 5)
 
