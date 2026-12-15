@@ -9,9 +9,9 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-14 (after step 6).*
+*Last updated 2026-12-15 (after step 7).*
 
-- **Where we are:** roadmap steps 0–6 are done. The full upstream model
+- **Where we are:** roadmap steps 0–7 are done. The full upstream model
   chain is wired:
   - CTD finds the text (step 3).
   - Its pixel mask picks exactly the ink to erase (step 4).
@@ -19,10 +19,12 @@ decided lives in `docs/DECISIONS.md`.
   - Translation sends **one call per page** (JSON), with an optional page
     review pass: on for Claude/OpenAI, off for local models (step 6,
     2026-12-14, D6). That's 1–2 calls per page instead of 5–9 per bubble.
+  - Glossary suggestions can be reviewed: a banner after each job and a
+    Series Glossary window in Settings (step 7, 2026-12-15, D7).
 
   OpenCV stays as the fallback for both detection and text removal.
-- **Next step:** roadmap step 7 (glossary UI) or step 9 (packaging); neither
-  needs a sign-off. Worth doing soon: run step 6 against a **live** model
+- **Next step:** roadmap step 9 (PyInstaller packaging + GitHub release); no
+  sign-off needed. Worth doing first: run step 6 against a **live** model
   (Ollama/Sakura and Claude) on `samples/ja/` to check JSON reliability and
   translation quality; it has only been tested with fake providers.
 - **Small wins:** speed up CPU-only text removal (`cv2.inpaint` for plain
@@ -46,8 +48,9 @@ decided lives in `docs/DECISIONS.md`.
   unavailable the pipeline falls back to the OpenCV detector. Restoration
   erases only CTD's pixel text mask inside translated regions and redraws it
   with big-LaMa (both since 2026-12-14). Translation is page-level (one
-  JSON call per page + optional review, since 2026-12-14). **248 tests
-  pass** (unit + integration + e2e), `ruff` clean.
+  JSON call per page + optional review, since 2026-12-14). The glossary
+  has a review window and banner (since 2026-12-15). **280 tests pass**
+  (unit + integration + e2e), `ruff` clean.
 - **Archived, then deleted:** training code, datasets, checkpoints,
   training tests/docs, Korean samples/fixtures, the KO grammar skill, and the
   old training virtualenv were moved to `../image-translator-archive/`,
@@ -65,7 +68,7 @@ decided lives in `docs/DECISIONS.md`.
 | 1 — Skeleton | PySide6 shell, fixed JA source + target picker, registry-driven Settings, keyring | **Done** |
 | 2 — Detect + crop + OCR | Cropper + furigana strip; MangaOCR wired; CTD wired (`cv2.dnn`, first-run download); OpenCV weightless detector as fallback | **Done** (2026-12-13) |
 | 3 — Translate | TranslationOrchestrator (one JSON call per page + optional page review + 1 retry + flag; D6), bundled skills, ChromaDB RAG with confidence gates, providers (Sakura/Ollama/transformers/Claude/OpenAI) | **Done** (live calls need a configured provider/key) |
-| 4 — Review UI | ReviewPanel (editable OCR/translation, per-region SFX toggle, confidence/flag surfacing), canvas overlays, resumable review pause | **Done** |
+| 4 — Review UI | ReviewPanel (editable OCR/translation, per-region SFX toggle, confidence/flag surfacing), canvas overlays, resumable review pause, glossary banner + Series Glossary window (D7) | **Done** |
 | 5 — Restoration + typeset | Resumable restore→typeset→export; pixel-mask erase; big-LaMa (anime-manga) restorer with OpenCV inpaint fallback; logic typeset (style analysis, H/V layout, render) | **Done** (2026-12-14) |
 | 6 — Polish | Compute backends (CPU/CUDA/ROCm + quiet probe), graceful model fallback, config persistence + legacy-config migration, export | **Mostly done** — PyInstaller packaging not set up |
 | B — Fine-tuning | — | **Dropped** (2026-12-09); archived outside the repo |
@@ -84,11 +87,26 @@ build-and-test → independent QA → docs.
 | 4 | Feed CTD's pixel text mask into restoration (instead of filled boxes) | **Done** (2026-12-14) |
 | 5 | Wire anime-manga big-LaMa restorer (OpenCV inpaint stays as fallback) | **Done** (2026-12-14) |
 | 6 | Page-level translation (one call per page, JSON out; optional single QA pass) | **Done** (2026-12-14, D6) |
-| 7 | Glossary UI: Settings → Series Glossary panel + "N pending entries" banner | **Next** (or step 9) |
+| 7 | Glossary UI: Settings → Series Glossary panel + "N pending entries" banner | **Done** (2026-12-15, D7) |
 | 8 | Optional: Nano Banana cloud restorer / SFX redraw provider | Optional |
-| 9 | PyInstaller packaging + GitHub release | To do |
+| 9 | PyInstaller packaging + GitHub release | **Next** |
 
 ## Remaining work / open questions
+
+- **Glossary follow-ups** (from step 7 QA, optional):
+  - The banner counts entries *first* queued by this job. A suggestion an
+    earlier job already queued doesn't count, even if this job proposed it
+    again.
+  - Opening a series for the first time builds its workspace on the GUI
+    thread; with e5 embeddings that can freeze the window for a few seconds
+    (and may download the model regardless of `allow_model_downloads`).
+  - Opening the window, or switching series, creates that series' folder
+    (it then shows in the series list).
+  - Merging duplicates on approve keeps only the first entry's aliases.
+  - Rejected suggestions aren't remembered, so they can be queued again by
+    later pages.
+  - Alias/nickname linking and per-series honorific rules (`PLAN.md`) are
+    not built (out of scope by D7).
 
 - **Page-translation follow-ups** (from step 6 QA, optional):
   - Not yet run against a live model. Check JSON reliability on
@@ -149,10 +167,6 @@ build-and-test → independent QA → docs.
   Ollama (Qwen 2.5 default) for EN. Previously Sakura (JA→ZH only) was chosen
   for EN jobs too.
 - **PyInstaller packaging / GitHub release** (Phase 6) not yet set up.
-- **Glossary review surfaces**: backend (`SeriesWorkspace.pending/approve`)
-  and the per-region review editor exist; the *Settings → Series Glossary*
-  panel and the "N pending entries" banner (`PLAN.md` "Glossary review UI")
-  are not built.
 - **Embeddings**: `multilingual-e5-small` when `sentence-transformers` is
   installed; otherwise a deterministic offline hash embedding (weaker).
 
@@ -212,6 +226,13 @@ build-and-test → independent QA → docs.
   candidates come from the translate reply, not a separate pass. Claude's
   `max_tokens` is 4096 (was 1024).
 
+- **Glossary review UI (2026-12-15, D7):** *Settings → Series Glossary* is
+  a separate window opened from a Settings button (and from the banner), not
+  a Settings tab. The banner offers *Approve all new* / *Review…*, not
+  per-entry approve/reject, and *Review…* shows the whole series queue.
+  Approving a clash replaces the canonical entry; PLAN.md's "never
+  auto-overwrite" still holds for automatic writes only.
+
 ### Environment note (this dev box)
 
 - PySide6 needs system GL libraries (`libEGL.so.1`, etc.) not installed
@@ -226,6 +247,32 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-15 — Glossary review UI (roadmap step 7)
+
+- **User decisions (D7):** window opened from Settings and the banner;
+  approving a clash replaces; banner also after a job without review; alias
+  linking and honorific rules out of scope.
+- `rag/workspace.py`: `entries`, `entries_with_source`, `save_entry`,
+  `delete_entry`, `reject`, `conflicting_entry`, `list_series`,
+  `WORKSPACE_ERRORS`; `approve` replaces a clash (keeps id + aliases);
+  exact lookups use a metadata query; an `RLock` serializes access.
+  **Bugs fixed:** the same suggestion was queued on every page it appeared
+  on; approving a clash added a second entry for the same source.
+- `PipelineService`: one cached workspace per series, `list_series()`,
+  `workspace_root`/`embedding_function` for tests.
+- New `ui/glossary_dialog.py` (`GlossaryDialog`, `GlossaryEntryDialog`,
+  `GlossaryBanner`); `MainWindow` banner + `open_glossary`; Settings
+  *Series Glossary…* button.
+- **Tests:** 280 pass (was 248), `ruff` clean, app launches. New
+  `tests/e2e/test_glossary_ui.py`; workspace, service and page-translation
+  tests extended.
+- **QA:** first pass PASS with four issues: unsynchronized queue writes
+  between the job thread and the GUI, an edit could create a duplicate
+  source, *Add…* replaced silently, banner undercount. Fixed the first three
+  (workspace lock, `save_entry` + confirmation prompts, uncaught ChromaError
+  added) with regression tests that fail on the old code; the fourth is a
+  follow-up. Second pass PASS (lock reviewed: no deadlock path).
 
 ### 2026-12-14 — Page-level translation (roadmap step 6)
 
