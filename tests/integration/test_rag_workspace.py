@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from image_translator.models.enums import TargetLang
@@ -68,3 +70,90 @@ def test_approve_moves_pending_to_canonical(workspace):
     workspace.approve(pending, TargetLang.EN)
     assert workspace.lookup_exact("佐藤", TargetLang.EN).target_text == "Sato"
     assert workspace.pending(TargetLang.EN) == []
+
+
+# --- glossary management (roadmap step 7) -------------------------------------
+def test_same_pending_pair_is_queued_once(workspace):
+    # Regression: the same name was queued again on every page it appeared on.
+    first = replace(_entry("佐藤", "Sato", 0.6), first_seen="job:a page:0")
+    workspace.propose(first, TargetLang.EN)
+    workspace.propose(replace(_entry("佐藤", "Sato", 0.7), first_seen="job:a page:4"),
+                      TargetLang.EN)
+    workspace.propose(_entry("佐藤", "Satou", 0.6), TargetLang.EN)  # different pair
+    pending = workspace.pending(TargetLang.EN)
+    assert [(e.source_text, e.target_text) for e in pending] == [
+        ("佐藤", "Sato"), ("佐藤", "Satou")]
+    assert pending[0].first_seen == "job:a page:0"
+
+
+def test_approving_a_conflict_replaces_the_canonical_entry(workspace):
+    # Regression: approving a clash added a second entry with the same source.
+    workspace.propose(replace(_entry("田中", "Tanaka", 0.95), aliases=("タナカ",)),
+                      TargetLang.EN)
+    original = workspace.lookup_exact("田中", TargetLang.EN)
+    assert workspace.propose(_entry("田中", "Tanaka-san", 0.9), TargetLang.EN) is \
+        WriteOutcome.CONFLICT_QUEUED
+    pending = workspace.pending(TargetLang.EN)[0]
+    assert workspace.conflicting_entry(pending, TargetLang.EN) == original
+
+    written = workspace.approve(pending, TargetLang.EN)
+
+    entries = workspace.entries(TargetLang.EN)
+    assert [(e.source_text, e.target_text) for e in entries] == [("田中", "Tanaka-san")]
+    assert written.canonical_id == original.canonical_id  # entity link kept
+    assert entries[0].aliases == ("タナカ",)
+    assert workspace.pending(TargetLang.EN) == []
+    assert workspace.conflicting_entry(pending, TargetLang.EN) is None
+
+
+def test_approve_accepts_an_edited_copy(workspace):
+    workspace.propose(_entry("佐藤", "Sato", 0.6), TargetLang.EN)
+    pending = workspace.pending(TargetLang.EN)[0]
+    workspace.approve(replace(pending, target_text="Satō", entry_type=EntryType.NICKNAME),
+                      TargetLang.EN)
+    entry = workspace.lookup_exact("佐藤", TargetLang.EN)
+    assert (entry.target_text, entry.entry_type) == ("Satō", EntryType.NICKNAME)
+    assert workspace.pending(TargetLang.EN) == []
+
+
+def test_reject_drops_only_that_pending_entry(workspace):
+    workspace.propose(_entry("佐藤", "Sato", 0.6), TargetLang.EN)
+    workspace.propose(_entry("鈴木", "Suzuki", 0.6), TargetLang.EN)
+    sato, suzuki = workspace.pending(TargetLang.EN)
+    workspace.reject(sato, TargetLang.EN)
+    assert workspace.pending(TargetLang.EN) == [suzuki]
+    assert workspace.lookup_exact("佐藤", TargetLang.EN) is None
+
+
+def test_entries_lists_edits_and_deletes_canonical_entries(workspace):
+    assert workspace.entries(TargetLang.EN) == []
+    workspace.add_entry(_entry("鈴木", "Suzuki", 1.0), TargetLang.EN)
+    workspace.add_entry(_entry("田中", "Tanaka", 1.0), TargetLang.EN)
+    workspace.add_entry(_entry("田中", "x", 1.0), TargetLang.ZH)  # other language
+    tanaka = workspace.lookup_exact("田中", TargetLang.EN)
+
+    workspace.add_entry(replace(tanaka, target_text="Tanaka-kun"), TargetLang.EN)
+    assert [(e.source_text, e.target_text) for e in workspace.entries(TargetLang.EN)] == [
+        ("田中", "Tanaka-kun"), ("鈴木", "Suzuki")]
+
+    workspace.delete_entry(tanaka.canonical_id, TargetLang.EN)
+    workspace.delete_entry("no-such-id", TargetLang.EN)
+    assert [e.source_text for e in workspace.entries(TargetLang.EN)] == ["鈴木"]
+    assert len(workspace.entries(TargetLang.ZH)) == 1
+
+
+def test_lookup_exact_finds_source_matches_in_a_large_glossary(workspace):
+    for i in range(40):
+        workspace.add_entry(_entry(f"名前{i}", f"Name{i}", 1.0), TargetLang.EN)
+    assert workspace.lookup_exact("名前17", TargetLang.EN).target_text == "Name17"
+
+
+def test_list_series_returns_workspace_folders(tmp_path):
+    from image_translator.rag.workspace import list_series
+
+    assert list_series(tmp_path / "absent") == []
+    for slug in ("one-piece", "bocchi"):
+        SeriesWorkspace(slug, embedding_function=DeterministicEmbeddingFunction(),
+                        root=tmp_path)
+    (tmp_path / "stray.txt").write_text("x")
+    assert list_series(tmp_path) == ["bocchi", "one-piece"]

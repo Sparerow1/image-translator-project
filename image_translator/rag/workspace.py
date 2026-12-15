@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -140,7 +140,15 @@ class SeriesWorkspace:
 
     def lookup_exact(self, source_text: str, target_lang: TargetLang
                      ) -> GlossaryEntry | None:
-        """Return an entry whose ``source_text`` (or alias) matches exactly."""
+        """Return an entry whose ``source_text`` (or alias) matches exactly.
+
+        Matches on ``source_text`` are found by a metadata query, so they are
+        found however large the glossary is; aliases are checked among the
+        nearest similarity hits.
+        """
+        matches = self._entries_with_source(source_text, target_lang)
+        if matches:
+            return matches[0]
         for hit in self.lookup(source_text, target_lang, n_results=5):
             entry = hit.entry
             if source_text == entry.source_text or source_text in entry.aliases:
@@ -166,7 +174,11 @@ class SeriesWorkspace:
         return WriteOutcome.DISCARDED
 
     def add_entry(self, entry: GlossaryEntry, target_lang: TargetLang) -> None:
-        """Write an entry directly (auto-write or review approval)."""
+        """Write an entry directly (auto-write, manual add or edit).
+
+        Upserts by ``canonical_id``, so writing an edited copy of an entry
+        replaces it.
+        """
         collection = self._collection(target_lang)
         collection.upsert(
             ids=[entry.canonical_id],
@@ -174,16 +186,51 @@ class SeriesWorkspace:
             metadatas=[_meta_from_entry(entry)],
         )
 
+    def entries(self, target_lang: TargetLang) -> list[GlossaryEntry]:
+        """Return every canonical entry for ``target_lang``, sorted by source."""
+        result = self._collection(target_lang).get(include=["metadatas"])
+        entries = [_entry_from_meta(meta, canonical_id)
+                   for canonical_id, meta in zip(result["ids"], result["metadatas"],
+                                                 strict=False)]
+        return sorted(entries, key=lambda e: (e.source_text, e.target_text))
+
+    def delete_entry(self, canonical_id: str, target_lang: TargetLang) -> None:
+        """Remove a canonical entry; unknown ids are ignored."""
+        self._collection(target_lang).delete(ids=[canonical_id])
+
+    def _entries_with_source(self, source_text: str, target_lang: TargetLang
+                             ) -> list[GlossaryEntry]:
+        collection = self._collection(target_lang)
+        if collection.count() == 0:
+            return []
+        result = collection.get(where={"source_text": source_text},
+                                include=["metadatas"])
+        return [_entry_from_meta(meta, canonical_id)
+                for canonical_id, meta in zip(result["ids"], result["metadatas"],
+                                              strict=False)]
+
     # --- pending review queue (JSON sidecar) ------------------------------
     def _pending_path(self, target_lang: TargetLang) -> Path:
         self._root.mkdir(parents=True, exist_ok=True)
         return self._root / f"pending_{target_lang.value}.json"
 
     def _queue(self, entry: GlossaryEntry, target_lang: TargetLang) -> None:
-        path = self._pending_path(target_lang)
+        """Add ``entry`` to the review queue unless the same pair is queued.
+
+        The same name is proposed on every page it appears on; queueing it
+        once keeps the queue readable. The first proposal (and its
+        ``first_seen``) is kept.
+        """
         pending = self.pending(target_lang)
+        key = (entry.source_text, entry.target_text)
+        if any((e.source_text, e.target_text) == key for e in pending):
+            return
         pending.append(entry)
-        path.write_text(
+        self._write_pending(pending, target_lang)
+
+    def _write_pending(self, pending: list[GlossaryEntry],
+                       target_lang: TargetLang) -> None:
+        self._pending_path(target_lang).write_text(
             json.dumps([_serialize_entry(e) for e in pending], ensure_ascii=False,
                        indent=2),
             encoding="utf-8",
@@ -197,16 +244,62 @@ class SeriesWorkspace:
         raw = json.loads(path.read_text(encoding="utf-8"))
         return [_deserialize_entry(item) for item in raw]
 
-    def approve(self, entry: GlossaryEntry, target_lang: TargetLang) -> None:
-        """Approve a pending entry: write it and drop it from the queue."""
-        self.add_entry(entry, target_lang)
+    def conflicting_entry(self, entry: GlossaryEntry, target_lang: TargetLang
+                          ) -> GlossaryEntry | None:
+        """The canonical entry a pending ``entry`` clashes with, if any.
+
+        A clash is a canonical entry with the same ``source_text`` but a
+        different ``target_text``.
+        """
+        for existing in self._entries_with_source(entry.source_text, target_lang):
+            if existing.target_text != entry.target_text:
+                return existing
+        return None
+
+    def approve(self, entry: GlossaryEntry, target_lang: TargetLang) -> GlossaryEntry:
+        """Approve a pending entry: write it and drop it from the queue.
+
+        ``entry`` may be an edited copy of the queued one (same
+        ``canonical_id``). If a canonical entry already has the same source
+        text, the approved translation **replaces** it: the old entry's
+        ``canonical_id`` and aliases are kept so links to it survive, and any
+        other entries with that source text are removed.
+
+        Returns:
+            The entry as written.
+        """
+        existing = self._entries_with_source(entry.source_text, target_lang)
+        written = entry
+        if existing:
+            keep = existing[0]
+            written = replace(entry, canonical_id=keep.canonical_id,
+                              aliases=keep.aliases or entry.aliases)
+            for extra in existing[1:]:
+                self.delete_entry(extra.canonical_id, target_lang)
+        self.add_entry(written, target_lang)
+        self._remove_pending(entry.canonical_id, target_lang)
+        return written
+
+    def reject(self, entry: GlossaryEntry, target_lang: TargetLang) -> None:
+        """Drop a pending entry without writing it."""
+        self._remove_pending(entry.canonical_id, target_lang)
+
+    def _remove_pending(self, canonical_id: str, target_lang: TargetLang) -> None:
         remaining = [e for e in self.pending(target_lang)
-                     if e.canonical_id != entry.canonical_id]
-        self._pending_path(target_lang).write_text(
-            json.dumps([_serialize_entry(e) for e in remaining], ensure_ascii=False,
-                       indent=2),
-            encoding="utf-8",
-        )
+                     if e.canonical_id != canonical_id]
+        self._write_pending(remaining, target_lang)
+
+
+def list_series(root: Path | None = None) -> list[str]:
+    """Return the series that have a workspace on disk, sorted by name.
+
+    Args:
+        root: Workspaces folder; defaults to :func:`workspaces_dir`.
+    """
+    base = root or workspaces_dir()
+    if not base.is_dir():
+        return []
+    return sorted(child.name for child in base.iterdir() if child.is_dir())
 
 
 def _meta_from_entry(entry: GlossaryEntry) -> dict[str, Any]:
