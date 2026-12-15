@@ -8,8 +8,9 @@
 
 Workspace access goes through an injected ``open_workspace`` callable, so the
 widgets stay free of service wiring and tests can pass a temp workspace.
-Glossary reads/writes are local (ChromaDB on disk) and quick, so they run on
-the GUI thread.
+Glossary reads/writes are local (ChromaDB on disk) and run on the GUI thread;
+the workspace serializes them with the pipeline thread. Opening a series for
+the first time can take a few seconds (it loads the embedding model).
 """
 
 from __future__ import annotations
@@ -39,18 +40,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..errors import ProviderUnavailableError
 from ..models.enums import TargetLang
 from ..models.translation import EntryType, GlossaryEntry
-from ..rag.workspace import SeriesWorkspace
+from ..rag.workspace import WORKSPACE_ERRORS, SeriesWorkspace
 
 logger = logging.getLogger(__name__)
 
 WorkspaceOpener = Callable[[str], SeriesWorkspace]
 
-# Errors a workspace call can raise: ChromaDB missing, a broken store, or an
-# unreadable pending-queue file.
-_WORKSPACE_ERRORS = (ProviderUnavailableError, RuntimeError, OSError, ValueError)
 
 
 class GlossaryEntryDialog(QDialog):
@@ -246,7 +243,7 @@ class GlossaryDialog(QDialog):
                 self._entries = workspace.entries(self.target_lang)
                 conflicts = {e.canonical_id: workspace.conflicting_entry(e, self.target_lang)
                              for e in self._pending}
-        except _WORKSPACE_ERRORS as exc:
+        except WORKSPACE_ERRORS as exc:
             self._show_error(exc)
         else:
             self.status_label.setText(
@@ -328,7 +325,8 @@ class GlossaryDialog(QDialog):
                                      title="Add glossary entry", parent=self)
         if editor.exec():
             new = editor.entry()
-            self._write(lambda ws: ws.approve(new, self.target_lang))
+            if self._confirm_replacing(new):
+                self._write(lambda ws: ws.approve(new, self.target_lang))
 
     def _on_edit_entry(self) -> None:
         entry = self._selected(self.entries_table, self._entries)
@@ -337,7 +335,31 @@ class GlossaryDialog(QDialog):
         editor = GlossaryEntryDialog(entry, parent=self)
         if editor.exec():
             edited = editor.entry()
-            self._write(lambda ws: ws.add_entry(edited, self.target_lang))
+            if self._confirm_replacing(edited):
+                self._write(lambda ws: ws.save_entry(edited, self.target_lang))
+
+    def _confirm_replacing(self, entry: GlossaryEntry) -> bool:
+        """Ask before ``entry`` replaces another entry with the same source.
+
+        Returns True when nothing would be replaced or the user agreed.
+        """
+        try:
+            workspace = self._workspace()
+            others = [] if workspace is None else [
+                e for e in workspace.entries_with_source(entry.source_text,
+                                                         self.target_lang)
+                if e.canonical_id != entry.canonical_id]
+        except WORKSPACE_ERRORS as exc:
+            self._show_error(exc)
+            return False
+        if not others:
+            return True
+        current = ", ".join(e.target_text for e in others)
+        answer = QMessageBox.question(
+            self, "Replace glossary entry",
+            f"“{entry.source_text}” is already translated as “{current}”. "
+            f"Replace it with “{entry.target_text}”?")
+        return answer == QMessageBox.StandardButton.Yes
 
     def _on_delete(self) -> None:
         entry = self._selected(self.entries_table, self._entries)
@@ -360,7 +382,7 @@ class GlossaryDialog(QDialog):
             if workspace is None:
                 return
             action(workspace)
-        except _WORKSPACE_ERRORS as exc:
+        except WORKSPACE_ERRORS as exc:
             self._show_error(exc)
             return
         self.refresh()

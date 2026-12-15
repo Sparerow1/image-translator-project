@@ -32,12 +32,11 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import AppConfig
-from ..errors import ProviderUnavailableError
 from ..models.enums import SOURCE_LANG, RegionKind, TargetLang
 from ..models.job import JobResult, TranslationJob
 from ..models.translation import GlossaryEntry
 from ..pipeline.orchestrator import JobState, PipelineOrchestrator
-from ..rag.workspace import SeriesWorkspace
+from ..rag.workspace import WORKSPACE_ERRORS, SeriesWorkspace
 from ..services.pipeline_service import PipelineService
 from .glossary_dialog import GlossaryBanner, GlossaryDialog
 from .image_canvas import ImageCanvas
@@ -49,9 +48,6 @@ from .worker import PipelineWorker
 logger = logging.getLogger(__name__)
 
 OrchestratorFactory = Callable[[TranslationJob], PipelineOrchestrator]
-
-# Errors a glossary workspace call can raise (see glossary_dialog).
-_WORKSPACE_ERRORS = (ProviderUnavailableError, RuntimeError, OSError, ValueError)
 
 
 class MainWindow(QMainWindow):
@@ -320,7 +316,7 @@ class MainWindow(QMainWindow):
         prefix = f"job:{self._job.job_id} "
         try:
             pending = self._job_workspace.pending(self._job.target_lang)
-        except _WORKSPACE_ERRORS:
+        except WORKSPACE_ERRORS:
             logger.debug("Glossary queue unavailable", exc_info=True)
             return []
         return [e for e in pending if e.first_seen.startswith(prefix)]
@@ -340,7 +336,7 @@ class MainWindow(QMainWindow):
                 if self._job_workspace.conflicting_entry(entry, target) is None:
                     self._job_workspace.approve(entry, target)
                     approved += 1
-        except _WORKSPACE_ERRORS as exc:
+        except WORKSPACE_ERRORS as exc:
             self._update_glossary_banner()
             self.statusBar().showMessage(f"Glossary unavailable: {exc}")
             return approved

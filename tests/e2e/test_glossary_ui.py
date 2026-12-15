@@ -369,3 +369,52 @@ def test_edited_entry_keeps_its_id(qtbot):
     editor.type_combo.setCurrentText("nickname")
     edited = editor.entry()
     assert edited == replace(entry, entry_type=EntryType.NICKNAME, confidence=1.0)
+
+
+@pytest.mark.parametrize(("answer", "expected"), [
+    (QMessageBox.StandardButton.No, [("佐藤", "Sato"), ("鈴木", "Suzuki")]),
+    (QMessageBox.StandardButton.Yes, [("佐藤", "Suzuki")]),
+])
+def test_editing_into_an_existing_source_asks_first(qtbot, workspaces, monkeypatch,
+                                                    answer, expected):
+    ws = workspaces("demo")
+    ws.add_entry(_entry("佐藤", "Sato", 1.0), EN)
+    ws.add_entry(_entry("鈴木", "Suzuki", 1.0), EN)
+    dialog = _dialog(qtbot, workspaces)
+    dialog.entries_table.selectRow(1)  # 鈴木
+    _accept_editor_with(monkeypatch, source="佐藤")
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: asked.append(a[2]) or answer))
+
+    dialog.edit_btn.click()
+
+    assert asked and "Sato" in asked[0]
+    assert [(e.source_text, e.target_text) for e in dialog.glossary_entries()] == expected
+
+
+@pytest.mark.parametrize(("answer", "expected"), [
+    (QMessageBox.StandardButton.No, "Tanaka"),
+    (QMessageBox.StandardButton.Yes, "Tanaka-kun"),
+])
+def test_adding_an_existing_source_asks_before_replacing(qtbot, workspaces, monkeypatch,
+                                                         answer, expected):
+    workspaces("demo").add_entry(_entry("田中", "Tanaka", 1.0), EN)
+    dialog = _dialog(qtbot, workspaces)
+    _accept_editor_with(monkeypatch, source="田中", target="Tanaka-kun")
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: answer))
+
+    dialog.add_btn.click()
+
+    assert [(e.source_text, e.target_text) for e in dialog.glossary_entries()] == [
+        ("田中", expected)]
+
+
+def test_editing_without_a_clash_does_not_ask(qtbot, workspaces, monkeypatch):
+    workspaces("demo").add_entry(_entry("田中", "Tanaka", 1.0), EN)
+    dialog = _dialog(qtbot, workspaces)
+    _accept_editor_with(monkeypatch, target="Tanaka-kun")
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: pytest.fail("asked needlessly")))
+    dialog.edit_btn.click()
+    assert [e.target_text for e in dialog.glossary_entries()] == ["Tanaka-kun"]
