@@ -14,9 +14,11 @@ memory and offline; in production it persists under
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
+import threading
 from dataclasses import asdict, replace
 from enum import Enum
 from pathlib import Path
@@ -31,6 +33,21 @@ logger = logging.getLogger(__name__)
 
 AUTO_WRITE_THRESHOLD = 0.85
 REVIEW_THRESHOLD = 0.50
+
+
+def _workspace_errors() -> tuple[type[Exception], ...]:
+    errors: tuple[type[Exception], ...] = (
+        ProviderUnavailableError, RuntimeError, OSError, ValueError)
+    try:
+        from chromadb.errors import ChromaError
+    except ImportError:
+        return errors
+    return (*errors, ChromaError)
+
+
+# Errors a workspace call can raise: ChromaDB missing or failing, or an
+# unreadable pending-queue file. UI code catches these at slot boundaries.
+WORKSPACE_ERRORS = _workspace_errors()
 
 
 class WriteOutcome(str, Enum):
@@ -83,6 +100,16 @@ def _build_embedding_function():  # noqa: ANN202
         return DeterministicEmbeddingFunction()
 
 
+def _locked(method):  # noqa: ANN001, ANN202 - small internal decorator
+    """Run a :class:`SeriesWorkspace` method under the workspace lock."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class SeriesWorkspace:
     """Glossary store + review queue for one series."""
 
@@ -93,6 +120,9 @@ class SeriesWorkspace:
         self._ef = embedding_function or _build_embedding_function()
         self._client = client or self._build_client()
         self._collections: dict[str, Any] = {}
+        # The pipeline thread (propose) and the GUI (approve/reject/edit) can
+        # share one workspace; serialize its read-modify-write operations.
+        self._lock = threading.RLock()
 
     def _build_client(self):  # noqa: ANN202
         try:
@@ -114,6 +144,7 @@ class SeriesWorkspace:
         return self._collections[name]
 
     # --- lookup -----------------------------------------------------------
+    @_locked
     def lookup(self, source_text: str, target_lang: TargetLang, *,
                n_results: int = 3, min_score: float = 0.0) -> list[GlossaryHit]:
         """Return canonical glossary hits for ``source_text``.
@@ -138,6 +169,7 @@ class SeriesWorkspace:
                                     score=score))
         return hits
 
+    @_locked
     def lookup_exact(self, source_text: str, target_lang: TargetLang
                      ) -> GlossaryEntry | None:
         """Return an entry whose ``source_text`` (or alias) matches exactly.
@@ -156,6 +188,7 @@ class SeriesWorkspace:
         return None
 
     # --- writes -----------------------------------------------------------
+    @_locked
     def propose(self, entry: GlossaryEntry, target_lang: TargetLang
                 ) -> WriteOutcome:
         """Apply the confidence/conflict gate to a proposed glossary entry."""
@@ -173,6 +206,7 @@ class SeriesWorkspace:
             return WriteOutcome.QUEUED
         return WriteOutcome.DISCARDED
 
+    @_locked
     def add_entry(self, entry: GlossaryEntry, target_lang: TargetLang) -> None:
         """Write an entry directly (auto-write, manual add or edit).
 
@@ -186,6 +220,7 @@ class SeriesWorkspace:
             metadatas=[_meta_from_entry(entry)],
         )
 
+    @_locked
     def entries(self, target_lang: TargetLang) -> list[GlossaryEntry]:
         """Return every canonical entry for ``target_lang``, sorted by source."""
         result = self._collection(target_lang).get(include=["metadatas"])
@@ -194,9 +229,29 @@ class SeriesWorkspace:
                                                  strict=False)]
         return sorted(entries, key=lambda e: (e.source_text, e.target_text))
 
+    @_locked
     def delete_entry(self, canonical_id: str, target_lang: TargetLang) -> None:
         """Remove a canonical entry; unknown ids are ignored."""
         self._collection(target_lang).delete(ids=[canonical_id])
+
+    @_locked
+    def entries_with_source(self, source_text: str, target_lang: TargetLang
+                            ) -> list[GlossaryEntry]:
+        """Canonical entries whose ``source_text`` is exactly ``source_text``."""
+        return self._entries_with_source(source_text, target_lang)
+
+    @_locked
+    def save_entry(self, entry: GlossaryEntry, target_lang: TargetLang) -> None:
+        """Write an edited entry and drop any *other* entry with its source text.
+
+        Used when the user edits an approved entry: if the new source text
+        is already used by another entry, the edit replaces it, so one source
+        never has two translations. The UI asks before calling this.
+        """
+        for other in self._entries_with_source(entry.source_text, target_lang):
+            if other.canonical_id != entry.canonical_id:
+                self.delete_entry(other.canonical_id, target_lang)
+        self.add_entry(entry, target_lang)
 
     def _entries_with_source(self, source_text: str, target_lang: TargetLang
                              ) -> list[GlossaryEntry]:
@@ -236,6 +291,7 @@ class SeriesWorkspace:
             encoding="utf-8",
         )
 
+    @_locked
     def pending(self, target_lang: TargetLang) -> list[GlossaryEntry]:
         """Return entries queued for glossary review."""
         path = self._pending_path(target_lang)
@@ -244,6 +300,7 @@ class SeriesWorkspace:
         raw = json.loads(path.read_text(encoding="utf-8"))
         return [_deserialize_entry(item) for item in raw]
 
+    @_locked
     def conflicting_entry(self, entry: GlossaryEntry, target_lang: TargetLang
                           ) -> GlossaryEntry | None:
         """The canonical entry a pending ``entry`` clashes with, if any.
@@ -256,6 +313,7 @@ class SeriesWorkspace:
                 return existing
         return None
 
+    @_locked
     def approve(self, entry: GlossaryEntry, target_lang: TargetLang) -> GlossaryEntry:
         """Approve a pending entry: write it and drop it from the queue.
 
@@ -280,6 +338,7 @@ class SeriesWorkspace:
         self._remove_pending(entry.canonical_id, target_lang)
         return written
 
+    @_locked
     def reject(self, entry: GlossaryEntry, target_lang: TargetLang) -> None:
         """Drop a pending entry without writing it."""
         self._remove_pending(entry.canonical_id, target_lang)

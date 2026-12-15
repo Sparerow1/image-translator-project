@@ -157,3 +157,52 @@ def test_list_series_returns_workspace_folders(tmp_path):
                         root=tmp_path)
     (tmp_path / "stray.txt").write_text("x")
     assert list_series(tmp_path) == ["bocchi", "one-piece"]
+
+
+def test_approving_a_conflict_leaves_one_entry_for_the_source(workspace):
+    # Regression (old API only): approve used to add a second canonical entry.
+    workspace.propose(_entry("田中", "Tanaka", 0.95), TargetLang.EN)
+    workspace.propose(_entry("田中", "Tanaka-san", 0.9), TargetLang.EN)
+    workspace.approve(workspace.pending(TargetLang.EN)[0], TargetLang.EN)
+    hits = [h.entry for h in workspace.lookup("田中", TargetLang.EN, n_results=5)
+            if h.entry.source_text == "田中"]
+    assert [e.target_text for e in hits] == ["Tanaka-san"]
+
+
+def test_save_entry_replaces_another_entry_with_the_same_source(workspace):
+    workspace.add_entry(_entry("佐藤", "Sato", 1.0), TargetLang.EN)
+    workspace.add_entry(_entry("鈴木", "Suzuki", 1.0), TargetLang.EN)
+    suzuki = workspace.lookup_exact("鈴木", TargetLang.EN)
+
+    workspace.save_entry(replace(suzuki, source_text="佐藤"), TargetLang.EN)
+
+    assert [(e.source_text, e.target_text) for e in workspace.entries(TargetLang.EN)] == [
+        ("佐藤", "Suzuki")]
+    assert workspace.entries_with_source("佐藤", TargetLang.EN)[0].canonical_id == \
+        suzuki.canonical_id
+
+
+def test_concurrent_queue_writes_lose_nothing(workspace):
+    # The pipeline thread queues suggestions while the GUI approves/rejects.
+    import threading
+
+    for i in range(10):
+        workspace.propose(_entry(f"既存{i}", f"Old{i}", 0.6), TargetLang.EN)
+    to_reject = workspace.pending(TargetLang.EN)
+
+    def propose_many():
+        for i in range(25):
+            workspace.propose(_entry(f"新{i}", f"New{i}", 0.6), TargetLang.EN)
+
+    def reject_all():
+        for entry in to_reject:
+            workspace.reject(entry, TargetLang.EN)
+
+    threads = [threading.Thread(target=propose_many), threading.Thread(target=reject_all)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sorted(e.target_text for e in workspace.pending(TargetLang.EN)) == sorted(
+        f"New{i}" for i in range(25))
