@@ -1,33 +1,53 @@
-"""Multi-agent translation orchestrator (``PLAN.md`` Rounds 16–17).
+"""Page-level translation orchestrator (roadmap step 6).
 
-For each dialogue region: primary translate pass, then sequential QA subagents
-(context -> grammar -> naturalness) using the *same* provider with different
-skill prompts, one auto-retry on any QA failure, then flag for review if still
-failing. SFX regions take a single lightweight naturalness pass.
+For each page: **one JSON call** translates every dialogue bubble together, in
+reading order, and proposes glossary entries. An optional **page review** call
+then checks all bubbles at once (context, grammar, naturalness); flagged
+bubbles are retried once with the reviewer's feedback and reviewed again, and
+any still failing are flagged for the Review UI. SFX regions take a single
+lightweight naturalness pass.
 
-The orchestrator is thread-agnostic and provider-agnostic — Sakura, Qwen,
-Claude, and OpenAI all run this same chain.
+When a model's JSON is unusable, the bubbles it missed are retried in smaller
+batches, and a single bubble that still fails falls back to a plain-text
+translate pass. The orchestrator is thread-agnostic and provider-agnostic —
+Sakura, Qwen, Claude and OpenAI all run this same flow.
+
+This replaces ``PLAN.md``'s per-bubble chain of three sequential QA passes
+(see ``docs/PROGRESS.md`` "PLAN.md drift").
 """
 
 from __future__ import annotations
 
-import json
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
 
-from ..errors import TranslationError
 from ..models.enums import SourceLang, TargetLang
-from ..models.translation import PageContext, QAResult, QAType
+from ..models.translation import GlossaryEntry, GlossaryHit, PageContext, QAIssue
 from ..providers.translation.base import TranslationProvider
+from .page import (
+    DraftLine,
+    PageItem,
+    build_page_review_prompt,
+    build_page_translate_prompt,
+    format_issues,
+    group_issues,
+    parse_glossary_entries,
+    parse_page_review,
+    parse_page_translation,
+)
 from .skills import SkillLibrary, default_skill_library
-
-if TYPE_CHECKING:
-    from ..models.translation import GlossaryEntry
 
 logger = logging.getLogger(__name__)
 
+# Flagged bubbles get this many re-translations before being flagged for review.
 MAX_TRANSLATE_RETRIES = 1
+# Confidence given to a bubble translated by the plain-text fallback.
+FALLBACK_CONFIDENCE = 0.5
+# Without a review pass, a bubble the model itself rates below this is flagged.
+LOW_CONFIDENCE = 0.5
+# Confidence cap when the reviewer's reply is not JSON (verdict unknown).
+UNPARSEABLE_REVIEW_CONFIDENCE = 0.4
 
 
 @dataclass(slots=True)
@@ -38,158 +58,255 @@ class OrchestratedTranslation:
     confidence: float
     needs_review: bool = False
     review_reasons: tuple[str, ...] = ()
-    qa_results: list[QAResult] = field(default_factory=list)
     glossary_terms_used: tuple[str, ...] = ()
 
 
+@dataclass(slots=True)
+class PageTranslation:
+    """Outcome of :meth:`TranslationOrchestrator.translate_page`.
+
+    Attributes:
+        regions: One result per input region id.
+        glossary: Glossary candidates the model proposed for this page.
+    """
+
+    regions: dict[int, OrchestratedTranslation] = field(default_factory=dict)
+    glossary: list[GlossaryEntry] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class _ReviewOutcome:
+    issues: dict[int, list[QAIssue]]
+    confidence: float
+
+
 class TranslationOrchestrator:
-    """Drives translate + 3-pass QA + retry over a single provider."""
+    """Drives page translation + optional page review over one provider.
+
+    Args:
+        provider: The LLM backend used for every call.
+        skills: Skill prompts; defaults to the bundled library.
+        temperature: Sampling temperature for translate calls (review is 0).
+        page_review: Whether :meth:`translate_page` runs the review pass by
+            default. The pipeline service turns it on for cloud providers.
+    """
 
     def __init__(self, provider: TranslationProvider, *,
                  skills: SkillLibrary | None = None,
-                 temperature: float = 0.1) -> None:
+                 temperature: float = 0.1,
+                 page_review: bool = False) -> None:
         self.provider = provider
         self.skills = skills or default_skill_library()
         self.temperature = temperature
+        self.page_review = page_review
 
     # --- public API -------------------------------------------------------
-    def translate_region(self, ocr_text: str, *, region_id: int,
-                         source_lang: SourceLang, target_lang: TargetLang,
-                         page_context: PageContext) -> OrchestratedTranslation:
-        """Translate one dialogue region through the full QA chain."""
-        if not ocr_text.strip():
-            return OrchestratedTranslation(text="", confidence=1.0)
+    def translate_page(self, items: Sequence[PageItem], *,
+                       source_lang: SourceLang, target_lang: TargetLang,
+                       glossary_hits: Sequence[GlossaryHit] = (),
+                       review: bool | None = None,
+                       first_seen: str = "") -> PageTranslation:
+        """Translate all dialogue bubbles of one page together.
 
-        glossary_terms = tuple(h.entry.target_text for h in page_context.glossary_hits)
-        feedback: str | None = None
-        last: OrchestratedTranslation | None = None
+        Args:
+            items: The page's dialogue bubbles, in reading order.
+            source_lang: Source language (Japanese).
+            target_lang: Target language (EN or ZH).
+            glossary_hits: Canonical translations the model must use.
+            review: Run the page review pass; None uses :attr:`page_review`.
+            first_seen: ``first_seen`` metadata for proposed glossary entries.
 
-        for attempt in range(MAX_TRANSLATE_RETRIES + 1):
-            draft = self._translate_pass(ocr_text, source_lang, target_lang,
-                                         page_context, feedback)
-            qa_results = self._run_qa_chain(ocr_text, draft, region_id, target_lang,
-                                            page_context)
-            failures = [qa for qa in qa_results if not qa.passed]
-            confidence = _aggregate_confidence(qa_results)
-            last = OrchestratedTranslation(
-                text=draft, confidence=confidence, qa_results=qa_results,
-                glossary_terms_used=glossary_terms,
-            )
-            if not failures:
-                return last
-            feedback = _format_feedback(failures)
-            logger.debug("QA failed for region %s (attempt %s): %s",
-                         region_id, attempt, feedback)
+        Returns:
+            A result for every item (blank items get an empty translation)
+            and the page's glossary candidates.
 
-        assert last is not None
-        reasons = tuple(f"{qa.issues[0].type.value}: {qa.issues[0].detail}"
-                        for qa in last.qa_results
-                        if not qa.passed and qa.issues)
-        last.needs_review = True
-        last.review_reasons = reasons or ("qa_failed",)
-        return last
-
-    def propose_glossary(self, ocr_text: str, translation: str, *,
-                         source_lang: SourceLang, target_lang: TargetLang,
-                         first_seen: str = "") -> list[GlossaryEntry]:
-        """Ask the provider to extract glossary candidates (names/terms).
-
-        Returns proposed entries with confidence; the caller applies the
-        confidence/conflict gate via :class:`SeriesWorkspace`. Tolerant of
-        empty/non-JSON output (returns ``[]``) so a weak model never blocks.
+        Raises:
+            TranslationError: If the provider call itself fails.
         """
-        from ..models.translation import EntryType, GlossaryEntry
+        review = self.page_review if review is None else review
+        result = PageTranslation()
+        live = [item for item in items if item.text.strip()]
+        for item in items:
+            if not item.text.strip():
+                result.regions[item.region_id] = OrchestratedTranslation(
+                    text="", confidence=1.0)
+        if not live:
+            return result
 
-        if not ocr_text.strip() or not translation.strip():
-            return []
-        system = (
-            "You extract glossary entries from a translated comic line. "
-            "Identify proper nouns: character names, nicknames, place/setting "
-            "names, and recurring jargon. Respond with one JSON object: "
-            '{"entries": [{"source_text": "...", "target_text": "...", '
-            '"entry_type": "character|nickname|setting|jargon", '
-            '"confidence": 0.0}]}. Return an empty list if none.'
-        )
-        user = (f"Source ({source_lang.value}): {ocr_text}\n"
-                f"Translation ({target_lang.value}): {translation}")
-        try:
-            raw = self.provider.complete(system, user, temperature=0.0,
-                                         json_mode=True)
-        except TranslationError:
-            return []
-        data = _parse_json(raw)
-        if not data:
-            return []
-        entries: list[GlossaryEntry] = []
-        for item in data.get("entries", []) or []:
-            try:
-                entries.append(GlossaryEntry(
-                    source_text=str(item["source_text"]),
-                    target_text=str(item["target_text"]),
-                    entry_type=EntryType(str(item.get("entry_type", "character"))),
-                    confidence=float(item.get("confidence", 0.0)),
-                    first_seen=first_seen,
-                ))
-            except (KeyError, ValueError, TypeError):
-                continue
-        return entries
+        raw_glossary: list[dict] = []
+        drafts = self._translate_items(live, source_lang, target_lang,
+                                       glossary_hits, raw_glossary)
+        failing: dict[int, list[QAIssue]] = {}
+        review_confidence: dict[int, float] = {}
+        if review:
+            outcome = self._review(live, drafts, target_lang, glossary_hits)
+            review_confidence = dict.fromkeys(drafts, outcome.confidence)
+            failing = outcome.issues
+            for _ in range(MAX_TRANSLATE_RETRIES):
+                if not failing:
+                    break
+                failing, retried_confidence = self._retry(
+                    live, drafts, failing, source_lang, target_lang,
+                    glossary_hits, raw_glossary)
+                review_confidence.update(retried_confidence)
+
+        for item in live:
+            result.regions[item.region_id] = self._finish(
+                item, drafts[item.region_id], failing.get(item.region_id),
+                review_confidence.get(item.region_id), review, glossary_hits)
+        result.glossary = parse_glossary_entries(raw_glossary, first_seen=first_seen)
+        return result
 
     def translate_sfx(self, ocr_text: str, *, target_lang: TargetLang
                       ) -> OrchestratedTranslation:
-        """Single lightweight pass for SFX (naturalness only, no QA chain)."""
+        """Single lightweight pass for SFX (naturalness only, no review)."""
         if not ocr_text.strip():
             return OrchestratedTranslation(text="", confidence=1.0)
         system = self.skills.sfx_system_prompt(target_lang)
         user = (f"Translate this sound effect into {target_lang.value}. "
                 f"Return only the translated SFX, no notes.\n\n{ocr_text}")
-        try:
-            text = self.provider.complete(system, user, temperature=self.temperature)
-        except TranslationError:
-            raise
+        text = self.provider.complete(system, user, temperature=self.temperature)
         return OrchestratedTranslation(text=text.strip(), confidence=0.8)
 
-    # --- passes -----------------------------------------------------------
-    def _translate_pass(self, ocr_text: str, source_lang: SourceLang,
-                        target_lang: TargetLang, ctx: PageContext,
-                        feedback: str | None) -> str:
+    # --- translate --------------------------------------------------------
+    def _translate_items(self, items: Sequence[PageItem], source_lang: SourceLang,
+                         target_lang: TargetLang,
+                         glossary_hits: Sequence[GlossaryHit],
+                         raw_glossary: list[dict], *,
+                         context_texts: Sequence[str] = (),
+                         feedback: Mapping[int, str] | None = None
+                         ) -> dict[int, DraftLine]:
+        """Translate ``items`` in one JSON call, retrying what it misses.
+
+        Ids missing from the reply are retried as a smaller batch; if nothing
+        usable came back the batch is split in half; a single bubble that
+        still fails uses the plain-text fallback. Glossary items found along
+        the way are appended to ``raw_glossary``.
+        """
         system = self.skills.translate_system_prompt(source_lang, target_lang)
-        user = _build_translate_prompt(ocr_text, source_lang, target_lang, ctx,
+        user = build_page_translate_prompt(
+            items, source_lang=source_lang, target_lang=target_lang,
+            glossary_hits=glossary_hits, context_texts=context_texts,
+            feedback=feedback)
+        raw = self.provider.complete(system, user, temperature=self.temperature,
+                                     json_mode=True)
+        parsed = parse_page_translation(raw, (item.region_id for item in items))
+        drafts, found_glossary = parsed if parsed is not None else ({}, [])
+        raw_glossary.extend(found_glossary)
+        missing = [item for item in items if item.region_id not in drafts]
+        if not missing:
+            return drafts
+        logger.debug("Page translation missed %d of %d bubbles",
+                     len(missing), len(items))
+
+        if len(items) == 1:
+            item = items[0]
+            drafts[item.region_id] = self._fallback_line(
+                item, source_lang, target_lang, glossary_hits, context_texts,
+                (feedback or {}).get(item.region_id))
+            return drafts
+        others = tuple(item.text for item in items if item.region_id in drafts)
+        batches = ([missing] if len(missing) < len(items)
+                   else [missing[:len(missing) // 2], missing[len(missing) // 2:]])
+        for batch in batches:
+            batch_context = tuple(context_texts) + others + tuple(
+                item.text for item in missing if item not in batch)
+            drafts.update(self._translate_items(
+                batch, source_lang, target_lang, glossary_hits, raw_glossary,
+                context_texts=batch_context, feedback=feedback))
+        return drafts
+
+    def _fallback_line(self, item: PageItem, source_lang: SourceLang,
+                       target_lang: TargetLang,
+                       glossary_hits: Sequence[GlossaryHit],
+                       context_texts: Sequence[str], feedback: str | None
+                       ) -> DraftLine:
+        """Translate one bubble as plain text, for models that fail at JSON."""
+        ctx = PageContext(page_index=0, source_lang=source_lang.value,
+                          target_lang=target_lang.value,
+                          sibling_texts=tuple(context_texts),
+                          glossary_hits=tuple(glossary_hits),
+                          char_limit=item.char_limit)
+        system = self.skills.translate_system_prompt(source_lang, target_lang)
+        user = _build_translate_prompt(item.text, source_lang, target_lang, ctx,
                                        feedback)
         text = self.provider.complete(system, user, temperature=self.temperature)
-        return text.strip()
+        return DraftLine(text=text.strip(), confidence=FALLBACK_CONFIDENCE,
+                         note="plain-text fallback")
 
-    def _run_qa_chain(self, ocr_text: str, draft: str, region_id: int,
-                      target_lang: TargetLang, ctx: PageContext) -> list[QAResult]:
-        passes = (
-            (QAType.CONTEXT, self.skills.context_clues()),
-            (QAType.GRAMMAR, self.skills.target_grammar(target_lang)),
-            (QAType.NATURALNESS, self.skills.naturalness(target_lang)),
-        )
-        results: list[QAResult] = []
-        for qa_type, aspect_skill in passes:
-            results.append(self._qa_pass(qa_type, aspect_skill, ocr_text, draft,
-                                         region_id, target_lang, ctx))
-        return results
-
-    def _qa_pass(self, qa_type: QAType, aspect_skill: str, ocr_text: str,
-                 draft: str, region_id: int, target_lang: TargetLang,
-                 ctx: PageContext) -> QAResult:
-        system = f"{self.skills.qa_checklist()}\n\n{aspect_skill}"
-        user = _build_qa_prompt(qa_type, ocr_text, draft, region_id, target_lang, ctx)
+    # --- review -----------------------------------------------------------
+    def _review(self, items: Sequence[PageItem], drafts: Mapping[int, DraftLine],
+                target_lang: TargetLang, glossary_hits: Sequence[GlossaryHit]
+                ) -> _ReviewOutcome:
+        """Run one review call over ``items``; returns issues by region."""
+        system = "\n\n".join([
+            self.skills.qa_checklist(),
+            self.skills.context_clues(),
+            self.skills.target_grammar(target_lang),
+            self.skills.naturalness(target_lang),
+        ])
+        user = build_page_review_prompt(items, drafts, target_lang=target_lang,
+                                        glossary_hits=glossary_hits)
         raw = self.provider.complete(system, user, temperature=0.0, json_mode=True)
-        data = _parse_json(raw)
-        if data is None:
-            # Weak local LLM produced non-JSON: degrade to a soft pass with low
-            # confidence rather than blocking (PLAN.md risk register).
-            logger.debug("QA pass %s returned non-JSON; treating as low-confidence",
-                         qa_type.value)
-            return QAResult(passed=True, confidence=0.4)
-        return QAResult.from_json(data, default_region_id=region_id)
+        verdict = parse_page_review(raw)
+        if verdict is None:
+            # Weak local LLM produced non-JSON: treat as a low-confidence pass
+            # rather than blocking (PLAN.md risk register).
+            logger.debug("Page review returned non-JSON; treating as low-confidence")
+            return _ReviewOutcome(issues={}, confidence=UNPARSEABLE_REVIEW_CONFIDENCE)
+        return _ReviewOutcome(
+            issues=group_issues(verdict, (item.region_id for item in items)),
+            confidence=verdict.confidence)
+
+    def _retry(self, live: Sequence[PageItem], drafts: dict[int, DraftLine],
+               failing: Mapping[int, list[QAIssue]], source_lang: SourceLang,
+               target_lang: TargetLang, glossary_hits: Sequence[GlossaryHit],
+               raw_glossary: list[dict]
+               ) -> tuple[dict[int, list[QAIssue]], dict[int, float]]:
+        """Re-translate the flagged bubbles with feedback, then review them.
+
+        Updates ``drafts`` in place. Returns the issues still open and the new
+        review confidence for the retried bubbles.
+        """
+        flagged = [item for item in live if item.region_id in failing]
+        feedback = {
+            item.region_id: (f'previous translation "{drafts[item.region_id].text}". '
+                             + format_issues(failing[item.region_id]))
+            for item in flagged}
+        context = tuple(item.text for item in live if item.region_id not in failing)
+        drafts.update(self._translate_items(
+            flagged, source_lang, target_lang, glossary_hits, raw_glossary,
+            context_texts=context, feedback=feedback))
+        outcome = self._review(flagged, drafts, target_lang, glossary_hits)
+        return outcome.issues, dict.fromkeys(failing, outcome.confidence)
+
+    # --- result -----------------------------------------------------------
+    @staticmethod
+    def _finish(item: PageItem, draft: DraftLine, issues: list[QAIssue] | None,
+                review_confidence: float | None, reviewed: bool,
+                glossary_hits: Sequence[GlossaryHit]) -> OrchestratedTranslation:
+        """Combine a bubble's draft and review verdict into its result."""
+        confidence = draft.confidence
+        if review_confidence is not None:
+            confidence = min(confidence, review_confidence)
+        reasons: tuple[str, ...] = ()
+        if not draft.text:
+            reasons = ("empty_translation",)
+        elif issues:
+            reasons = tuple(f"{issue.type.value}: {issue.detail}" for issue in issues)
+        elif not reviewed and draft.confidence < LOW_CONFIDENCE:
+            reasons = (f"low_confidence: {draft.note or 'model was unsure'}",)
+        terms = tuple(h.entry.target_text for h in glossary_hits
+                      if h.entry.target_text and h.entry.target_text in draft.text)
+        return OrchestratedTranslation(
+            text=draft.text, confidence=confidence, needs_review=bool(reasons),
+            review_reasons=reasons, glossary_terms_used=terms)
 
 
 def _build_translate_prompt(ocr_text: str, source_lang: SourceLang,
                             target_lang: TargetLang, ctx: PageContext,
                             feedback: str | None) -> str:
+    """User prompt for the plain-text, one-bubble fallback pass."""
     lines = [
         f"Source language: {source_lang.value}",
         f"Target language: {target_lang.value}",
@@ -204,53 +321,7 @@ def _build_translate_prompt(ocr_text: str, source_lang: SourceLang,
     if ctx.char_limit:
         lines.append(f"Soft length hint: keep under ~{ctx.char_limit} characters.")
     if feedback:
-        lines.append(f"Revise to fix these QA issues:\n{feedback}")
+        lines.append(f"Revise to fix these issues:\n{feedback}")
     lines.append(f"Text to translate:\n{ocr_text}")
     lines.append("Return only the translated line, with no quotes or notes.")
     return "\n\n".join(lines)
-
-
-def _build_qa_prompt(qa_type: QAType, ocr_text: str, draft: str, region_id: int,
-                     target_lang: TargetLang, ctx: PageContext) -> str:
-    lines = [
-        f"Region id: {region_id}",
-        f"Target language: {target_lang.value}",
-        f"Source text: {ocr_text}",
-        f"Translation: {draft}",
-        f"Check ONLY the '{qa_type.value}' aspect. Return the JSON verdict.",
-    ]
-    if ctx.glossary_hits:
-        gloss = "\n".join(f"- {h.entry.source_text} -> {h.entry.target_text}"
-                          for h in ctx.glossary_hits)
-        lines.insert(3, f"Glossary:\n{gloss}")
-    return "\n".join(lines)
-
-
-def _aggregate_confidence(qa_results: list[QAResult]) -> float:
-    if not qa_results:
-        return 1.0
-    return min(qa.confidence for qa in qa_results)
-
-
-def _format_feedback(failures: list[QAResult]) -> str:
-    parts: list[str] = []
-    for qa in failures:
-        for issue in qa.issues:
-            fix = f" Suggested: {issue.suggested_fix}" if issue.suggested_fix else ""
-            parts.append(f"[{issue.type.value}] {issue.detail}.{fix}")
-    return "\n".join(parts) if parts else "QA reported a failure."
-
-
-def _parse_json(raw: str) -> dict | None:
-    raw = raw.strip()
-    if raw.startswith("```"):
-        raw = raw.strip("`")
-        raw = raw[raw.find("{"):]
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end == -1 or end < start:
-        return None
-    try:
-        return json.loads(raw[start:end + 1])
-    except json.JSONDecodeError:
-        return None

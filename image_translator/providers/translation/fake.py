@@ -9,10 +9,17 @@ from collections.abc import Callable
 class FakeTranslationProvider:
     """A scriptable LLM stub.
 
-    By default it echoes ``[target] <user>`` for translate passes and returns a
-    passing QA JSON object for ``json_mode`` passes, so the full orchestrator
-    (translate -> 3 QA passes -> RAG) runs without a network. Tests can inject a
-    ``responder`` to simulate QA failures and retries.
+    By default it answers each kind of call so the full page flow runs without
+    a network:
+
+    - page translate (``json_mode``, prompt starts with the translate task
+      line): every bubble comes back as ``[target] <text>`` with confidence
+      0.95 and no glossary;
+    - page review (``json_mode``, review task line): a passing verdict;
+    - other ``json_mode`` calls: a passing QA verdict;
+    - plain calls (SFX, fallback): ``[target] <last line of the prompt>``.
+
+    Tests can inject a ``responder`` to script failures and retries.
     """
 
     name = "fake"
@@ -32,5 +39,17 @@ class FakeTranslationProvider:
         if self._responder is not None:
             return self._responder(system, user, json_mode)
         if json_mode:
-            return json.dumps({"pass": True, "issues": [], "confidence": 0.95})
+            return self._json_reply(user)
         return f"[{self._target_tag}] {user.strip().splitlines()[-1] if user.strip() else ''}"
+
+    def _json_reply(self, user: str) -> str:
+        from ...translation.page import PAGE_TRANSLATE_TASK
+
+        if user.startswith(PAGE_TRANSLATE_TASK):
+            bubbles = json.loads(user.strip().splitlines()[-1])["regions"]
+            return json.dumps({
+                "regions": [{"id": b["id"], "translation": f"[{self._target_tag}] {b['text']}",
+                             "confidence": 0.95, "note": ""} for b in bubbles],
+                "glossary": [],
+            }, ensure_ascii=False)
+        return json.dumps({"pass": True, "issues": [], "confidence": 0.95})

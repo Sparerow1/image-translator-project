@@ -27,11 +27,12 @@ from ..errors import (
 from ..models.enums import RegionKind, Stage
 from ..models.job import JobResult, TranslationJob
 from ..models.regions import OCRResult, Page, TextRegion, TranslatedRegion, TranslationResult
-from ..models.translation import GlossaryHit, PageContext
+from ..models.translation import GlossaryEntry, GlossaryHit
 from ..rag.workspace import SeriesWorkspace
 from ..registry.builtin import FALLBACK_DETECTOR, FALLBACK_RESTORER
 from ..registry.registry import ModelRegistry
-from ..translation.orchestrator import TranslationOrchestrator
+from ..translation.orchestrator import OrchestratedTranslation, TranslationOrchestrator
+from ..translation.page import PageItem
 from ..typeset.engine import TypesetEngine, estimate_char_limit
 from .cropper import CropConfig, build_ocr_crops, build_restoration_mask
 from .export import export_image, output_path_for
@@ -161,44 +162,82 @@ class PipelineOrchestrator:
     def _translate_page(self, job: TranslationJob, page: Page,
                         ocr_by_region: dict[int, OCRResult], total: int
                         ) -> Iterator[StageResult]:
-        sibling_texts = tuple(o.text for o in ocr_by_region.values() if o.text.strip())
+        """Translate all of a page's regions, then update the glossary.
+
+        Dialogue goes to the translator as one page (one JSON call, plus the
+        optional review pass); SFX regions keep their own short pass or stay
+        untranslated. Results come back in the page's region order.
+        """
+        target = job.target_lang
+        ocr_for = {region.id: ocr_by_region.get(region.id, OCRResult(text=""))
+                   for region in page.regions}
+        dialogue = [region for region in page.regions
+                    if region.kind is not RegionKind.SFX]
+        hits_by_region = {region.id: self._glossary_hits(ocr_for[region.id].text, target)
+                          for region in dialogue}
+        page_out = self._translate_dialogue(job, page, dialogue, ocr_for,
+                                            hits_by_region)
         for region in page.regions:
-            ocr_result = ocr_by_region.get(region.id, OCRResult(text=""))
-            translated = self._translate_region(job, page, region, ocr_result,
-                                                 sibling_texts)
+            ocr_result = ocr_for[region.id]
+            if region.kind is RegionKind.SFX:
+                translated = self._translate_sfx(job, region, ocr_result)
+            else:
+                translated = self._to_translated(region, ocr_result, target,
+                                                 page_out.get(region.id))
             page.translated.append(translated)
             yield StageResult("translate", self._percent("translate", page.index, total),
                               page.index, "Translated region", region=translated)
-        self._update_glossary(job, page)
 
-    def _translate_region(self, job: TranslationJob, page: Page, region: TextRegion,
-                          ocr_result: OCRResult, sibling_texts: tuple[str, ...]
-                          ) -> TranslatedRegion:
+    def _translate_dialogue(self, job: TranslationJob, page: Page,
+                            dialogue: list[TextRegion],
+                            ocr_for: dict[int, OCRResult],
+                            hits_by_region: dict[int, tuple[GlossaryHit, ...]]
+                            ) -> dict[int, OrchestratedTranslation | TranslationError]:
+        """Run the page translator; on a provider error, map every region to it."""
+        if not dialogue:
+            return {}
+        items = [PageItem(region_id=region.id, text=ocr_for[region.id].text,
+                          char_limit=estimate_char_limit(region.bbox, region.orientation))
+                 for region in dialogue]
+        try:
+            out = self.translation.translate_page(
+                items, source_lang=job.source_lang, target_lang=job.target_lang,
+                glossary_hits=_merge_hits(hits_by_region.values()),
+                first_seen=f"job:{job.job_id} page:{page.index}")
+        except TranslationError as exc:
+            logger.warning("Translation failed for page %s: %s", page.index, exc)
+            return dict.fromkeys((region.id for region in dialogue), exc)
+        self._update_glossary(job, out.glossary)
+        return dict(out.regions)
+
+    def _translate_sfx(self, job: TranslationJob, region: TextRegion,
+                       ocr_result: OCRResult) -> TranslatedRegion:
+        """SFX: blank unless SFX translation is on, else one short pass."""
         target = job.target_lang
-        if region.kind is RegionKind.SFX and not job.translate_sfx:
+        if not job.translate_sfx:
             return TranslatedRegion(
                 region=region, ocr=ocr_result,
                 translation=TranslationResult(text=""), target_lang=target.value)
-        glossary_hits = self._glossary_hits(ocr_result.text, target)
-        char_limit = estimate_char_limit(region.bbox, region.orientation)
         try:
-            if region.kind is RegionKind.SFX:
-                out = self.translation.translate_sfx(ocr_result.text, target_lang=target)
-            else:
-                ctx = PageContext(
-                    page_index=page.index, source_lang=job.source_lang.value,
-                    target_lang=target.value,
-                    sibling_texts=tuple(t for t in sibling_texts if t != ocr_result.text),
-                    glossary_hits=glossary_hits, char_limit=char_limit)
-                out = self.translation.translate_region(
-                    ocr_result.text, region_id=region.id, source_lang=job.source_lang,
-                    target_lang=target, page_context=ctx)
+            out: OrchestratedTranslation | TranslationError = (
+                self.translation.translate_sfx(ocr_result.text, target_lang=target))
         except TranslationError as exc:
             logger.warning("Translation failed for region %s: %s", region.id, exc)
+            out = exc
+        return self._to_translated(region, ocr_result, target, out)
+
+    @staticmethod
+    def _to_translated(region: TextRegion, ocr_result: OCRResult, target,
+                       out: OrchestratedTranslation | TranslationError | None
+                       ) -> TranslatedRegion:
+        """Wrap a translator result (or error) as a :class:`TranslatedRegion`."""
+        if out is None or isinstance(out, TranslationError):
+            reason = (f"translation_error: {out}" if out is not None
+                      else "translation_missing")
             return TranslatedRegion(
                 region=region, ocr=ocr_result,
                 translation=TranslationResult(text=""), target_lang=target.value,
-                needs_review=True, review_reasons=(f"translation_error: {exc}",))
+                needs_review=True, review_reasons=(reason,))
         return TranslatedRegion(
             region=region, ocr=ocr_result,
             translation=TranslationResult(text=out.text, confidence=out.confidence,
@@ -215,25 +254,16 @@ class PipelineOrchestrator:
             logger.debug("Glossary lookup unavailable", exc_info=True)
             return ()
 
-    def _update_glossary(self, job: TranslationJob, page: Page) -> None:
-        """Incremental per-page RAG write (confidence-gated)."""
+    def _update_glossary(self, job: TranslationJob,
+                         entries: list[GlossaryEntry]) -> None:
+        """Incremental per-page RAG write (confidence-gated by the workspace)."""
         if self.workspace is None:
             return
-        first_seen = f"job:{job.job_id} page:{page.index}"
-        for tr in page.translated:
-            if tr.region.kind is RegionKind.SFX or not tr.translation.text:
-                continue
+        for entry in entries:
             try:
-                proposals = self.translation.propose_glossary(
-                    tr.ocr.text, tr.translation.text, source_lang=job.source_lang,
-                    target_lang=job.target_lang, first_seen=first_seen)
-            except TranslationError:
-                continue
-            for entry in proposals:
-                try:
-                    self.workspace.propose(entry, job.target_lang)
-                except (ProviderUnavailableError, RuntimeError):
-                    logger.debug("Glossary write skipped", exc_info=True)
+                self.workspace.propose(entry, job.target_lang)
+            except (ProviderUnavailableError, RuntimeError):
+                logger.debug("Glossary write skipped", exc_info=True)
 
     def _crop_config_for(self, ocr) -> CropConfig:
         """Disable crop rotation for OCR engines that read vertical natively.
@@ -362,3 +392,14 @@ class PipelineOrchestrator:
                   ) -> StageResult:
         return StageResult(stage, self._percent(stage, page_index, total),
                            page_index, message)
+
+
+def _merge_hits(groups) -> tuple[GlossaryHit, ...]:
+    """Union per-region glossary hits, one per entry, keeping the best score."""
+    best: dict[tuple[str, str], GlossaryHit] = {}
+    for hits in groups:
+        for hit in hits:
+            key = (hit.entry.source_text, hit.entry.target_text)
+            if key not in best or hit.score > best[key].score:
+                best[key] = hit
+    return tuple(best.values())
