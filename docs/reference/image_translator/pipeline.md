@@ -23,10 +23,17 @@ Thread-agnostic plain callables; the UI runs them on a QThread.
 - `run(job, models)` — full pipeline (generator of `StageResult`).
 - `run_pre_review(state)` — detect→crop→ocr→translate; fills
   `state.pages[*].translated`. `_crop_config_for(ocr)` disables vertical-crop
-  rotation for OCR engines that read vertical natively (MangaOCR). Per page
-  builds `PageContext` (siblings, glossary hits, char limit), translates each
-  region, then incrementally updates the glossary (`propose_glossary` →
-  `workspace.propose`). Before the first page it yields the detector's
+  rotation for OCR engines that read vertical natively (MangaOCR). Per page,
+  `_translate_page` sends all dialogue regions to
+  `TranslationOrchestrator.translate_page` as `PageItem`s (OCR text +
+  `estimate_char_limit` hint) with the per-region glossary hits merged by
+  `_merge_hits` (one hit per entry, best score). SFX regions stay out of the
+  page call: blank unless `job.translate_sfx`, else one `translate_sfx` pass
+  (`_translate_sfx`). A `TranslationError` from the page call flags every
+  dialogue region (`translation_error: …`, empty text) via `_to_translated`.
+  The page's glossary candidates go to `workspace.propose` right away
+  (`_update_glossary(job, entries)`), so later pages see them. Regions keep
+  page order, one `translate` `StageResult` each. Before the first page it yields the detector's
   `download_notice()` (if the provider has one and it returns text) as a
   `StageResult` message, via `_download_notice(provider)`.
   `resume_post_review` does the same for the restorer (LaMa) as a

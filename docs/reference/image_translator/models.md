@@ -36,9 +36,12 @@ pipeline stages. No torch, no PySide6.
 
 - `GlossaryEntry`/`GlossaryHit`/`EntryType` — glossary schema (`PLAN.md`).
 - `PageContext` — translate-time context (siblings, glossary hits, char
-  limit).
-- `QAType`, `QAIssue`, `QAResult` — QA JSON schema; `QAResult.from_json()`
-  parses tolerantly (weak-LLM safe).
+  limit); used by the one-bubble plain-text fallback.
+- `QAType`, `QAIssue`, `QAResult` — QA JSON schema (the page review's reply);
+  `QAResult.from_json(data, *, default_region_id=0)` parses tolerantly
+  (weak-LLM safe): an `issues` value that is not a list, and items that are
+  not objects or have a bad type, are dropped; confidence is clamped to
+  [0, 1] (NaN → 0).
 
 ## `job.py`
 

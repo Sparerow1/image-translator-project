@@ -142,9 +142,13 @@ First-run weight download with SHA-256 verification (D3 rule 2; sources in
 
 - `base.TranslationProvider` — `is_available()`,
   `complete(system, user, *, temperature, json_mode) -> str`.
-- `FakeTranslationProvider(responder=...)` — scriptable; default echoes
-  `[tag] text` and returns passing QA JSON.
+- `FakeTranslationProvider(responder=...)` — scriptable; records `calls`.
+  Default replies: page translate prompts → every bubble as `[tag] <text>`
+  (confidence 0.95, no glossary); page review and other JSON prompts → a
+  passing verdict; plain prompts → `[tag] <last prompt line>`.
 - `OpenAIProvider` / `ClaudeProvider` — cloud; keys via `keyring_store`;
+  `ClaudeProvider(max_tokens=4096)` by default (raised from 1024 so a whole
+  page of JSON is not cut off);
   `complete()` builds messages and parses content (Claude joins text blocks;
   json_mode nudges Claude, sets `response_format` for OpenAI).
 - `SakuraProvider` (OpenAI-compatible local endpoint), `OllamaProvider`

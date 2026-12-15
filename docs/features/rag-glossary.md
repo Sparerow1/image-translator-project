@@ -20,9 +20,11 @@ new candidates are written back under confidence gates.
   - `pending()` / `approve()` — JSON-sidecar review queue.
   - Embeddings: `multilingual-e5-small` when `sentence-transformers` is
     present, else a deterministic offline hash embedding fallback.
-- Glossary candidates are proposed by
-  `TranslationOrchestrator.propose_glossary()` per page; the pipeline calls
-  `propose()` incrementally so later pages in a job see earlier entries.
+- Glossary candidates come from the page translation reply itself (its
+  `glossary` list, with the model's own confidence; since step 6 there is no
+  separate glossary call). `PipelineOrchestrator._update_glossary` calls
+  `propose()` after each page, so later pages in a job see earlier entries.
+  Each page prompt carries the merged glossary hits of all its bubbles.
 
 See `docs/reference/image_translator/rag.md`.
 

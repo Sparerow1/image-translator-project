@@ -6,8 +6,11 @@
   translation provider: `auto` → Sakura for ZH (JA→ZH-only model), Ollama
   (Qwen 2.5 by default) for EN; or a named provider (`sakura`, `ollama`,
   `transformers`, `claude`, `openai`). Unknown names raise `ValueError`.
-- `build_translation_orchestrator(config, target_lang)` — provider +
-  temperature (local vs cloud).
+- `build_translation_orchestrator(config, target_lang)` — provider,
+  temperature (local vs cloud) and `page_review=page_review_enabled(config)`.
+- `page_review_enabled(config) -> bool` — resolves
+  `providers.page_review`: `auto` → on only for `claude`/`openai`; `on`/`off`
+  force it.
 - `PipelineService(config, *, registry=None, compute=None)` — shares a
   registry + compute backend. The default registry reads
   `self.config.allow_model_downloads` each time it creates CTD, and
@@ -31,8 +34,10 @@
 - `review_panel.ReviewPanel` — per-region editor; staged edits committed on
   Apply; `applied`/`sfx_toggled`/`region_picked` signals.
 - `settings_dialog.SettingsDialog(config, registry, compute)` — model and
-  provider dropdowns, API keys, toggles (GPU, review, SFX, **"Download models
-  on first use"**, tooltip pointing to `THIRD_PARTY_MODELS.md`);
+  provider dropdowns, a **"Translation review pass"** choice (`auto`/`on`/
+  `off` → `providers.page_review`), API keys, toggles (GPU, review, SFX,
+  **"Download models on first use"**, tooltip pointing to
+  `THIRD_PARTY_MODELS.md`);
   `updated_config()` returns the edited copy.
 - `job_queue.JobQueue`,
   `worker.PipelineWorker` (QThread; `run`/`resume`/`cancel`, signals
@@ -42,7 +47,9 @@
 
 - `config.py` — paths (`config_dir`, `cache_dir`, `models_cache_dir`,
   `workspaces_dir`), `AppConfig`/`ModelSelection`/`ProviderSettings`
-  (save/load JSON via `platformdirs`). `AppConfig.allow_model_downloads`
+  (save/load JSON via `platformdirs`). `ProviderSettings.page_review`
+  (`auto`|`on`|`off`, default `auto`; unknown saved values load as `auto`)
+  controls the page review pass. `AppConfig.allow_model_downloads`
   (default `True`; older configs load as `True`) controls first-run weight
   downloads. `ModelSelection` has `detector`
   (`ctd`), `ocr` (`manga_ocr`), `restorer` (`lama_manga`); its

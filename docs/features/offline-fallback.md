@@ -48,9 +48,10 @@ fresh machine with no GPU and no model weights.
   `torch.cuda.is_available()` with warnings suppressed and exceptions caught,
   so an old/unusable GPU driver falls back to CPU without the noisy torch
   UserWarning.
-- **Per-region translation failures** are caught in `_translate_region` and
-  flagged `needs_review` (empty translation), so a missing LLM server/key does
-  not crash the job.
+- **Translation failures** are caught per page in `_translate_dialogue`
+  (and per SFX region in `_translate_sfx`) and flagged `needs_review` (empty
+  translation, original text kept), so a missing LLM server/key does not
+  crash the job. A failed *review* call keeps the page's drafts.
 
 See `docs/reference/image_translator/providers.md`,
 `docs/reference/image_translator/compute.md`,

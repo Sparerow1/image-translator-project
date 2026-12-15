@@ -14,7 +14,11 @@ The PySide6 desktop shell (`PLAN.md` "Architecture", "Review UI"):
   per-region SFX, sees confidence/flag indicators, then clicks **Continue**.
 - Export the typeset pages.
 - Settings dialog: per-stage model dropdowns (from the registry), translation
-  provider, API keys (stored via keyring), GPU/review/SFX toggles.
+  provider, **Translation review pass** (`auto` = on for Claude/OpenAI, off
+  for local models; or `on`/`off`), API keys (stored via keyring),
+  GPU/review/SFX toggles.
+- Bubbles the page review still flags after its one retry show ⚠ in the
+  review editor, with the reviewer's reason in the status line.
 
 ## How it's implemented
 
@@ -51,7 +55,9 @@ See `docs/reference/image_translator/ui.md`.
 
 - `tests/e2e/test_app_flow.py` (pytest-qt, offscreen): content-type locks
   source language; full import→translate→export with a written file and
-  region count > 0; review-pause→continue.
+  region count > 0; review-pause→continue; a page-review flag shown as ⚠
+  in the review list before export; the Settings review-pass choice and its
+  save into the service config.
 - Run with `QT_QPA_PLATFORM=offscreen` (and system GL libs on
   `LD_LIBRARY_PATH` where not installed — see `docs/PROGRESS.md`).
 

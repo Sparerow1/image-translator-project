@@ -17,7 +17,7 @@ It runs on **upstream pre-trained models**; no custom training is involved.
 Backend layers (`models`, `compute`, `registry`, `providers`, `pipeline`,
 `translation`, `rag`, `typeset`, `services`) are Qt-free; the `ui` layer drives
 them off the GUI thread. The pipeline is
-**detect → crop → ocr → translate (multi-agent + RAG) → [review] → restore →
+**detect → crop → ocr → translate (one call per page + optional review, RAG) → [review] → restore →
 typeset → export**.
 
 ### Install
@@ -46,6 +46,11 @@ Pick a target language (EN/ZH; the source is always Japanese) and a series
 name, import 1–10 PNG/JPG pages, and translate. Enable *Review before render*
 in Settings to edit OCR/translation and per-region SFX before typesetting. API
 keys are stored in the OS keyring.
+
+**Translation** sends each page to the model in one call, so it sees the
+whole scene. *Translation review pass* in Settings adds one check per page
+that retries the bubbles it flags (`auto`: on for Claude/OpenAI, off for
+local models, to keep them fast).
 
 **Model downloads:** the CTD text detector (~95 MB) and the big-LaMa
 inpainting model (~206 MB) download on the first job, from their original
