@@ -77,3 +77,8 @@ def test_claude_json_mode_appends_nudge():
     provider._client = fake
     provider.complete("SYS", "USER", json_mode=True)
     assert "JSON" in fake.captured["system"]
+
+
+def test_claude_default_token_limit_fits_a_page_of_json():
+    # A whole page of JSON (bubbles + notes + glossary) was cut off at 1024.
+    assert ClaudeProvider().max_tokens >= 4096

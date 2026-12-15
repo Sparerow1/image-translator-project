@@ -23,7 +23,7 @@ class ClaudeProvider:
 
     def __init__(self, *, model: str = "claude-sonnet-4-6", api_key: str | None = None,
                  timeout: float = 60.0, max_retries: int = 2,
-                 max_tokens: int = 1024) -> None:
+                 max_tokens: int = 4096) -> None:
         self.model = model
         self.timeout = timeout
         self.max_retries = max_retries
