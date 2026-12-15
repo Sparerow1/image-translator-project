@@ -168,3 +168,28 @@ def test_glossary_from_one_page_is_used_on_the_next(make_image, tmp_path):
     entry = workspace.lookup_exact("田中", TargetLang.EN)
     assert entry is not None and entry.first_seen == "job:pt page:0"
     assert state.pages[1].translated[0].translation.glossary_terms_used == ("Tanaka",)
+
+
+def test_mid_confidence_suggestion_on_every_page_is_queued_once(make_image, tmp_path):
+    workspace = SeriesWorkspace("demo", embedding_function=DeterministicEmbeddingFunction(),
+                                root=tmp_path / "ws")
+
+    def responder(system, user, json_mode):
+        bubbles = json.loads(user.strip().splitlines()[-1])["regions"]
+        return json.dumps({
+            "regions": [{"id": b["id"], "translation": "Sato!"} for b in bubbles],
+            "glossary": [{"source_text": "佐藤", "target_text": "Sato",
+                          "entry_type": "character", "confidence": 0.6}]},
+            ensure_ascii=False)
+
+    pipeline = _pipeline(FakeTranslationProvider(responder=responder),
+                         texts={0: "佐藤"}, workspace=workspace)
+    images = [make_image(f"p{i}.png") for i in range(3)]
+    state = pipeline.create_state(_job(images, tmp_path / "out"), MODELS)
+    list(pipeline.run_pre_review(state))
+    list(pipeline.resume_post_review(state))
+
+    pending = workspace.pending(TargetLang.EN)
+    assert [(e.source_text, e.target_text) for e in pending] == [("佐藤", "Sato")]
+    assert pending[0].first_seen == "job:pt page:0"
+    assert state.result.pending_glossary == 1
