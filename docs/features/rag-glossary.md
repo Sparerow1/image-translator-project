@@ -35,16 +35,49 @@ See `docs/reference/image_translator/rag.md`.
   "Series" field).
 - Thresholds: `AUTO_WRITE_THRESHOLD = 0.85`, `REVIEW_THRESHOLD = 0.50`.
 
+## Reviewing the glossary (roadmap step 7)
+
+- **Series Glossary window** (Settings → *Series Glossary…*, or *Review…* on
+  the banner): pick a series and EN/ZH.
+  - *Pending* tab: source, suggested translation, type, confidence, the page
+    it was first seen on, and ⚠ with the current translation when it clashes.
+    **Approve**, **Edit & approve…**, **Reject**, **Approve all new**
+    (skips clashes).
+  - *Glossary* tab: every approved entry; **Add…**, **Edit…**, **Delete**
+    (confirmed). Adding or editing into a source text that already has a
+    translation asks before replacing it.
+  - Approving a clash **replaces** the old translation (user decision, D7).
+- **Banner** under the main controls: "N new glossary entries from this job
+  need review", shown at the review pause and when the job finishes (also
+  with review off), with **Approve all new** (this job's non-clashing
+  entries) and **Review…**. Hidden when a new job starts or nothing is left.
+- The same suggestion on many pages is queued **once**.
+
+Implemented in `image_translator/ui/glossary_dialog.py` (`GlossaryDialog`,
+`GlossaryEntryDialog`, `GlossaryBanner`) and `ui/main_window.py`
+(`job_pending_glossary`, `approve_job_glossary`, `open_glossary`). See
+`docs/reference/image_translator/rag.md` and
+`docs/reference/image_translator/services-ui-and-core.md`.
+
 ## Testing
 
 - `tests/integration/test_rag_workspace.py` — auto-write+lookup,
   mid-confidence queue, low-confidence discard, conflict never overwrites,
-  per-target-language separation, approve moves pending→canonical. Runs on a
-  real ChromaDB `PersistentClient` (unique tmp path per test) with the
-  deterministic embedding.
+  per-target-language separation, approve moves pending→canonical; queue
+  dedupe, approve-replaces-clash (old and new API), edited approvals, reject,
+  list/edit/delete, `save_entry`, exact lookup in a large glossary,
+  `list_series`, concurrent queue writes. Runs on a real ChromaDB
+  `PersistentClient` (unique tmp path per test) with the deterministic
+  embedding.
+- `tests/integration/test_page_translation.py` — a suggestion repeated on
+  every page is queued once.
+- `tests/e2e/test_glossary_ui.py` — the window (clash marking, approve,
+  reject, approve all new, edit & approve, add/edit/delete, replace prompts,
+  series/language switching, unavailable workspace), the banner after the
+  review pause and after a job without review, and the Settings button.
 
 ## Status
 
-Backend complete & tested. A dedicated *Settings → Series Glossary*
-management panel and the review-UI "N pending entries" banner are not yet
-built (see `docs/PROGRESS.md`).
+Complete & tested (2026-12-15). Follow-ups (banner count across jobs,
+first-open delay, aliases, remembering rejections) are in
+`docs/PROGRESS.md`.

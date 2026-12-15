@@ -19,6 +19,9 @@ The PySide6 desktop shell (`PLAN.md` "Architecture", "Review UI"):
   GPU/review/SFX toggles.
 - Bubbles the page review still flags after its one retry show ⚠ in the
   review editor, with the reviewer's reason in the status line.
+- **Glossary banner** and **Series Glossary window** (Settings → *Series
+  Glossary…*): review suggested names/terms — see
+  `docs/features/rag-glossary.md`.
 
 ## How it's implemented
 
@@ -57,12 +60,13 @@ See `docs/reference/image_translator/ui.md`.
   source language; full import→translate→export with a written file and
   region count > 0; review-pause→continue; a page-review flag shown as ⚠
   in the review list before export; the Settings review-pass choice and its
-  save into the service config.
+  save into the service config. `tests/e2e/test_glossary_ui.py`: glossary
+  window, banner and Settings button.
 - Run with `QT_QPA_PLATFORM=offscreen` (and system GL libs on
   `LD_LIBRARY_PATH` where not installed — see `docs/PROGRESS.md`).
 
 ## Status
 
-Phase 1 shell + Phase 4 review editor: **complete & tested**. PyInstaller
-packaging and a dedicated glossary-management panel remain
-(see `docs/PROGRESS.md`).
+Phase 1 shell + Phase 4 review editor + glossary review UI (step 7):
+**complete & tested**. PyInstaller packaging remains (see
+`docs/PROGRESS.md`).

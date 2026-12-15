@@ -52,6 +52,10 @@ whole scene. *Translation review pass* in Settings adds one check per page
 that retries the bubbles it flags (`auto`: on for Claude/OpenAI, off for
 local models, to keep them fast).
 
+**Glossary:** each series keeps a glossary of names and terms that every page
+must use. After a job, a banner shows new suggestions to approve; Settings →
+*Series Glossary…* lets you review, edit, add or delete entries.
+
 **Model downloads:** the CTD text detector (~95 MB) and the big-LaMa
 inpainting model (~206 MB) download on the first job, from their original
 sources, and are checksum-verified; nothing is bundled.
