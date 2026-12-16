@@ -24,9 +24,10 @@ decided lives in `docs/DECISIONS.md`.
 
   OpenCV stays as the fallback for both detection and text removal.
 - **Next step:** roadmap step 9 (PyInstaller packaging + GitHub release); no
-  sign-off needed. Worth doing first: run step 6 against a **live** model
-  (Ollama/Sakura and Claude) on `samples/ja/` to check JSON reliability and
-  translation quality; it has only been tested with fake providers.
+  sign-off needed. Step 6 was checked against **live Claude** on 2026-12-15:
+  JSON is reliable (see "Live-model check" below). Fix the low-confidence
+  flag gap first (small). Ollama/Sakura is still untested live (not installed
+  on the dev box).
 - **Small wins:** speed up CPU-only text removal (`cv2.inpaint` for plain
   white bubbles, LaMa only on textured art); cache the LaMa model across
   jobs; download progress bar/cancel. See "Remaining work" for the full
@@ -92,6 +93,27 @@ build-and-test → independent QA → docs.
 | 9 | PyInstaller packaging + GitHub release | **Next** |
 
 ## Remaining work / open questions
+
+- **From the live-model check (2026-12-15, Claude Sonnet 4.6):**
+  - **Low-confidence bubbles aren't flagged when review is on.** Claude marks
+    unreadable OCR at confidence 0.05–0.10 and returns a placeholder
+    (`[Garbled/OCR error — untranslatable]`, `……`), the reviewer passes it,
+    and the placeholder is typeset unflagged. `_finish` in
+    `translation/orchestrator.py` only checks low confidence when review is
+    off (D6 "Consequences"). Proposed fix: flag low self-confidence whether or
+    not review ran. Needs the user's OK because it changes D6.
+  - **Review ping-pong:** the retry adopts the reviewer's `suggested_fix`
+    word for word, and the re-review then flags that same text. The bubble
+    ends up flagged anyway. Harmless, but it's an extra call and an
+    unnecessary flag.
+  - **Typesetting:** multi-line name captions (translations with `\n`)
+    overflow their boxes and the lines overlap; a tall vertical narration
+    line split into 3 CTD boxes renders partly untranslated and partly as an
+    unreadable thin strip (sample 102).
+  - **Quality notes:** drunk-speak `ぽしゃけ` (= お酒) mistranslated as
+    "salmon"/"鱼" and missed by the review; `遊くん` → `小遥` in ZH (should be
+    遊). OCR noise like `主然` (for 全然) is handled sensibly.
+  - Ollama/Sakura (local path, review off) still not checked live.
 
 - **Glossary follow-ups** (from step 7 QA, optional):
   - The banner counts entries *first* queued by this job. A suggestion an
@@ -247,6 +269,26 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-15 — Live-model check of page translation (step 6)
+
+- Ran the real pipeline (CTD → MangaOCR CUDA → Claude `claude-sonnet-4-6`
+  page translation + review → big-LaMa → typeset) on `samples/ja/` 101–103
+  → EN and 102–103 → ZH, using a scratch harness that recorded every
+  provider call. No code changed.
+- **JSON reliability:** 14/14 calls parsed (Claude wraps replies in
+  ```` ```json ```` fences; the parser handles it). No batch splits, no
+  plain-text fallbacks. The review → retry → re-review loop ran for real on
+  page 103 in both languages.
+- **Cost/latency:** 2 calls per page, 4 when the review flags something.
+  Translate calls took 7–28 s and reviews 1–16 s, about 50 s per page.
+  89 regions in total, 6 flagged; 9 EN and 3 ZH glossary candidates
+  (sensible names and romanization).
+- **Quality:** good, natural EN/ZH, and page context helps (e.g.
+  `YouTubeで!` → "YouTube?!"). Problems found are listed in "Remaining work"
+  (low-confidence flag gap, review ping-pong, typesetting overflow, a few
+  mistranslations).
+- Ollama/Sakura not tested: neither is installed or reachable from WSL.
 
 ### 2026-12-15 — Glossary review UI (roadmap step 7)
 
