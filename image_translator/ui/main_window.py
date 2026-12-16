@@ -258,10 +258,10 @@ class MainWindow(QMainWindow):
         self.last_job_finished = True
         self._set_busy(False)
         self._progress.setValue(100)
-        self.statusBar().showMessage(
-            f"Done — {result.total_regions} regions, "
-            f"{result.flagged_regions} flagged, "
-            f"{len(result.output_paths)} exported.")
+        summary = (f"Done — {result.total_regions} regions, "
+                   f"{result.flagged_regions} flagged, "
+                   f"{len(result.output_paths)} exported.")
+        self.statusBar().showMessage(" ".join([summary, *result.notices]))
         self._update_glossary_banner()
 
     def _on_failed(self, message: str) -> None:

@@ -60,6 +60,36 @@ def test_full_translation_flow(qtbot, window, make_image, tmp_path):
     assert output.exists()
 
 
+def test_chinese_job_without_cjk_font_tells_the_user(qtbot, window, make_image,
+                                                     tmp_path):
+    # The autouse ``font_dirs`` fixture leaves no CJK font installed.
+    window.set_output_dir(tmp_path)
+    window.open_image(make_image())
+    window.start_translation(target_lang="zh")
+
+    qtbot.waitUntil(lambda: window.last_job_finished, timeout=15_000)
+
+    assert window.last_error is None
+    message = window.statusBar().currentMessage()
+    assert message.startswith("Done")
+    assert "font" in message
+
+
+def test_chinese_job_with_cjk_font_finishes_without_font_notice(
+        qtbot, window, make_image, tmp_path, font_dirs, make_font):
+    installed, _ = font_dirs
+    make_font(installed / "msyh.ttc")
+    window.set_output_dir(tmp_path)
+    window.open_image(make_image())
+    window.start_translation(target_lang="zh")
+
+    qtbot.waitUntil(lambda: window.last_job_finished, timeout=15_000)
+
+    assert window.last_error is None
+    assert "font" not in window.statusBar().currentMessage()
+    assert list(tmp_path.glob("*_translated.png"))
+
+
 def test_settings_dialog_opens_without_keyring_backend(qtbot, monkeypatch):
     """Regression: opening Settings crashed when no OS keyring backend exists."""
     from image_translator import keyring_store

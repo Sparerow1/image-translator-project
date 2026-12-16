@@ -45,3 +45,6 @@ class JobResult:
     total_regions: int = 0
     flagged_regions: int = 0
     pending_glossary: int = 0
+    # Problems the user should see after the run (e.g. no font for the
+    # target language).
+    notices: list[str] = field(default_factory=list)

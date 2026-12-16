@@ -145,6 +145,14 @@ class PipelineOrchestrator:
                                   page.index, note)
 
             yield self._progress("typeset", page.index, total, "Typesetting")
+            if page is state.pages[0]:
+                font_notice = self.typeset.missing_font_notice(
+                    state.job.target_lang.value)
+                if font_notice:
+                    result.notices.append(font_notice)
+                    yield StageResult("typeset",
+                                      self._percent("typeset", page.index, total),
+                                      page.index, font_notice)
             typeset = self.typeset.render_page(restored, image, page.translated)
 
             yield self._progress("export", page.index, total, "Exporting")
