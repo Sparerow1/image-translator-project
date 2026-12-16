@@ -10,6 +10,48 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
+## D8 — Fonts: use an installed font per target language; halo only when needed
+
+**Status:** Decided (2026-12-15, while fixing the user's "Chinese shows as
+boxes / English too thick" report)
+
+### Context
+
+The typeset stage drew with Pillow's built-in font unless a font sat in
+`resources/fonts/`. That folder is empty because fonts aren't committed:
+they're large and have their own licenses, and D3 keeps the repo free of
+third-party assets. The built-in font has no CJK glyphs and no macron
+letters. Separately, the style analyzer added a black outline to black text
+in plain bubbles.
+
+### Decision
+
+- **Don't bundle fonts.** Use an **installed font** that covers the target
+  language, checked glyph by glyph:
+  - Chinese: Microsoft YaHei (every Windows), Noto Sans CJK SC, WenQuanYi
+    and others.
+  - English: Segoe UI, Arial, Noto Sans, DejaVu Sans and others, which
+    include macron letters.
+
+  `resources/fonts/` is an optional override.
+- If no font can draw the target language, **say so to the user** in the
+  job's "Done" message. Don't fail the job.
+- The outline is a **halo in a contrasting colour**, drawn only when the
+  restored background would make the text hard to read. It never thickens
+  the text.
+
+### Consequences
+
+- Linux users need a CJK font installed for Chinese (README says how).
+- Packaging (roadmap step 9) needn't ship fonts. A future bundled font
+  must have a license that allows redistribution (e.g. OFL Noto) and its
+  license file shipped with it.
+- PLAN.md's "bundled font library" + style "auto_match" isn't built: fonts
+  are picked by language coverage only. Recorded as drift in
+  `docs/PROGRESS.md`.
+
+---
+
 ## D7 — Glossary review UI: a window, a banner, replace on approve
 
 - **Date:** 2026-12-15

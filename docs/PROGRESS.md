@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-15 (after step 7).*
+*Last updated 2026-12-15 (after the typesetting font fixes).*
 
 - **Where we are:** roadmap steps 0–7 are done. The full upstream model
   chain is wired:
@@ -23,10 +23,13 @@ decided lives in `docs/DECISIONS.md`.
     Series Glossary window in Settings (step 7, 2026-12-15, D7).
 
   OpenCV stays as the fallback for both detection and text removal.
+  Typesetting fonts were fixed on 2026-12-15 (D8): Chinese rendered as
+  boxes and English looked bold. Both are fixed and verified live.
 - **Next step:** roadmap step 9 (PyInstaller packaging + GitHub release); no
   sign-off needed. Step 6 was checked against **live Claude** on 2026-12-15:
-  JSON is reliable (see "Live-model check" below). Fix the low-confidence
-  flag gap first (small). Ollama/Sakura is still untested live (not installed
+  JSON is reliable (see "Live-model check" below). Before packaging, fix
+  the typeset line-height overflow (text runs past a box's bottom edge) and
+  the low-confidence flag gap (small, needs a D6 change). Ollama/Sakura is still untested live (not installed
   on the dev box).
 - **Small wins:** speed up CPU-only text removal (`cv2.inpaint` for plain
   white bubbles, LaMa only on textured art); cache the LaMa model across
@@ -106,10 +109,23 @@ build-and-test → independent QA → docs.
     word for word, and the re-review then flags that same text. The bubble
     ends up flagged anyway. Harmless, but it's an extra call and an
     unnecessary flag.
-  - **Typesetting:** multi-line name captions (translations with `\n`)
-    overflow their boxes and the lines overlap; a tall vertical narration
-    line split into 3 CTD boxes renders partly untranslated and partly as an
-    unreadable thin strip (sample 102).
+  - **Typesetting:** ~~multi-line captions with `\n` overlap~~ (fixed
+    2026-12-15: `\n` starts a new layout line). Still open:
+    - **Line-height overflow.** The last line of a tightly fitted box can
+      run past its bottom edge. `_layout_horizontal` measures line height
+      with `font.getbbox("Ag")`, but `_draw_horizontal` steps by
+      `font_size + line_spacing`.
+    - **Split narration.** A tall vertical narration line split into 3 CTD
+      boxes renders partly untranslated and partly as an unreadable thin
+      strip (sample 102).
+  - **Fonts follow-ups (from the D8 QA, optional):**
+    - The font is chosen for language coverage only. PLAN's style "auto_match"
+      (weight, italic) isn't built.
+    - A font installed while the app runs is only found after a restart,
+      because lookups are cached.
+    - If no preferred CJK font exists, the fallback scan of every installed
+      font can take a few seconds once per run on a Linux box with many
+      fonts.
   - **Quality notes:** drunk-speak `ぽしゃけ` (= お酒) mistranslated as
     "salmon"/"鱼" and missed by the review; `遊くん` → `小遥` in ZH (should be
     遊). OCR noise like `主然` (for 全然) is handled sensibly.
@@ -255,6 +271,14 @@ build-and-test → independent QA → docs.
   Approving a clash replaces the canonical entry; PLAN.md's "never
   auto-overwrite" still holds for automatic writes only.
 
+- **Typesetting fonts (2026-12-15, D8):** PLAN.md's "score against bundled
+  font library" isn't how fonts are chosen. No fonts are bundled. The app
+  uses an installed font that covers the target language, with
+  `resources/fonts/` as an optional override, and doesn't match fonts by
+  style. "Render — with stroke/outline if detected" has also changed: the
+  halo is drawn only when the restored background would make the text hard
+  to read, and always in a contrasting colour.
+
 ### Environment note (this dev box)
 
 - PySide6 needs system GL libraries (`libEGL.so.1`, etc.) not installed
@@ -269,6 +293,41 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-15 — Typesetting fonts: Chinese boxes, thick English (D8)
+
+- **Bugs (user report):** Chinese translations rendered as boxes; English
+  looked too thick. Causes:
+  - No font lookup for Chinese: Pillow's built-in font is Latin only.
+  - `analyze_region` found an "outline" in almost every plain bubble and
+    drew it in black around black text.
+
+  The live check found two more causes of boxes in English: macron letters
+  (`Shin'ichirō`) and model-emitted `\u3000`/`\n`.
+- **Fix:**
+  - New `typeset/fonts.py`: a per-language font lookup (bundled → preferred
+    installed fonts, incl. Linux subfolders and WSL's
+    `/mnt/c/Windows/Fonts` → Chinese any-font scan). Glyph coverage is
+    checked by comparing each glyph against the missing-glyph box.
+  - `FontResolver(target_lang=…)`, `TypesetEngine.resolver_for`.
+  - The halo is now a contrasting colour, drawn only when the restored
+    background clashes (`background_clashes`), at a width that scales with
+    the font size.
+  - `normalize_text` handles Unicode spaces and line breaks.
+  - A missing-font notice goes into `JobResult.notices` and the window's
+    "Done" message.
+- **Tests:** `tests/unit/test_typeset_fonts.py` (32 tests). Fake fonts are
+  built with fontTools, a new `dev` dependency, and an autouse fixture hides
+  the machine's fonts. Also 2 integration and 2 e2e tests (Chinese job
+  with and without a CJK font). **316 passed**, `ruff` clean, app launches.
+  Live re-run of sample 102 (Claude): Chinese draws in YaHei, English in
+  Segoe UI at normal weight, macrons render.
+- **QA:** the first pass found English never finding a font on native
+  Linux (subfolders), fixed in `6077a95`. The second pass: **PASS** on
+  every item, with regression tests confirmed failing on the old code.
+- `.gitignore` now excludes user fonts in `resources/fonts/`.
+- Not changed: the line-height overflow and split vertical narration (see
+  "Remaining work").
 
 ### 2026-12-15 — Live-model check of page translation (step 6)
 
