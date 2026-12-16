@@ -36,12 +36,52 @@ def _luminance(rgb: tuple[int, int, int]) -> float:
     return 0.299 * r + 0.587 * g + 0.114 * b
 
 
-def analyze_region(crop: Image, orientation: Orientation) -> StyleProfile:
+# A background pixel "clashes" with the text when its luminance is this close
+# to the ink's; past CLASH_FRACTION of such pixels the text gets a halo.
+CLASH_LUMINANCE = 96
+CLASH_FRACTION = 0.08
+
+
+def contrast_color(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    """White for dark text, black for light text: the color of its halo."""
+    return (0, 0, 0) if _luminance(rgb) > 128 else (255, 255, 255)
+
+
+def background_clashes(background: Image, text_color: tuple[int, int, int]) -> bool:
+    """True if ``text_color`` would be hard to read on ``background``.
+
+    ``background`` is the restored (text-erased) area the translation is drawn
+    on. A plain bubble is almost all one tone far from the ink; art,
+    screentone or a dark panel has many pixels close to the ink's tone.
+    """
+    import numpy as np
+
+    arr = np.asarray(background.convert("RGB"), dtype=np.float32).reshape(-1, 3)
+    if not arr.size:
+        return False
+    lum = arr[:, 0] * 0.299 + arr[:, 1] * 0.587 + arr[:, 2] * 0.114
+    clash = np.abs(lum - _luminance(text_color)) < CLASH_LUMINANCE
+    return float(clash.mean()) > CLASH_FRACTION
+
+
+def analyze_region(crop: Image, orientation: Orientation,
+                   background: Image | None = None) -> StyleProfile:
     """Estimate text color and outline from a region crop.
 
     Heuristic: the minority of dark-vs-light pixels is assumed to be ink; the
-    majority is the bubble background. An outline is inferred when both very
-    dark and very light pixels coexist with ink.
+    majority is the bubble background.
+
+    Args:
+        crop: The region in the original page (with its text).
+        orientation: The region's orientation, copied into the profile.
+        background: The same region after restoration. When given, the text
+            gets an outline only if this background would make it hard to
+            read (:func:`background_clashes`). Without it, an outline is
+            inferred when very dark and very light pixels coexist with ink.
+
+    Returns:
+        The style profile. Its outline color always contrasts with the text
+        color, so an outline is a readable halo, never a thicker stroke.
     """
     import numpy as np
 
@@ -65,9 +105,12 @@ def analyze_region(crop: Image, orientation: Orientation) -> StyleProfile:
         text_color = (0, 0, 0)
 
     ink_frac = float(dark_mask.mean() if bg_is_light else light_mask.mean())
-    has_outline = bool(dark_mask.any() and light_mask.any() and 0.02 < ink_frac < 0.45)
-    outline_color = (255, 255, 255) if (has_outline and not bg_is_light) else (
-        (0, 0, 0) if has_outline else None)
+    if background is not None:
+        has_outline = background_clashes(background, text_color)  # type: ignore[arg-type]
+    else:
+        has_outline = bool(dark_mask.any() and light_mask.any()
+                           and 0.02 < ink_frac < 0.45)
+    outline_color = contrast_color(text_color) if has_outline else None  # type: ignore[arg-type]
     is_bold = ink_frac > 0.22
 
     return StyleProfile(

@@ -45,6 +45,7 @@ app-all = [
     "image-translator[app,rag,cloud,ocr-manga]",
 ]
 dev = [
+    "fonttools>=4.40",  # builds tiny test fonts (tests/conftest.py)
     "pytest>=8.0",
     "pytest-qt>=4.2",
     "ruff>=0.5",

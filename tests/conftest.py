@@ -31,6 +31,71 @@ from image_translator.translation.orchestrator import (  # noqa: E402
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 JA_SAMPLE_DIR = PROJECT_ROOT / "samples" / "ja"
 
+# Characters the generated CJK test font can draw (covers the ZH sample).
+TEST_CJK_CHARS = "中文们这说你好世界"
+
+
+@pytest.fixture(autouse=True)
+def font_dirs(tmp_path_factory, monkeypatch):
+    """Isolate font lookup from the machine's installed fonts.
+
+    Every test starts with empty "installed" and "bundled" font folders, so
+    typesetting is the same on every machine. Returns ``(installed,
+    bundled)``; a test drops fonts into them (see :func:`make_font`).
+    """
+    from image_translator.typeset import fonts
+
+    root = tmp_path_factory.mktemp("fonts")
+    installed, bundled = root / "installed", root / "bundled"
+    installed.mkdir()
+    bundled.mkdir()
+    monkeypatch.setattr(fonts, "system_font_dirs", lambda: [installed])
+    monkeypatch.setattr(fonts, "FONTS_DIR", bundled)
+    fonts.clear_font_cache()
+    yield installed, bundled
+    fonts.clear_font_cache()
+
+
+@pytest.fixture
+def make_font():
+    """Factory writing a tiny TrueType font that draws only ``chars``.
+
+    Each glyph is a filled bar of a different width, so every character
+    renders differently from the (empty) missing-glyph shape.
+    """
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    def _make(path: Path, chars: str = TEST_CJK_CHARS + "Ag",
+              family: str = "Test Sans") -> Path:
+        names = {char: f"uni{ord(char):04X}" for char in dict.fromkeys(chars)}
+        order = [".notdef", *names.values()]
+        glyphs = {}
+        for i, name in enumerate(order):
+            pen = TTGlyphPen(None)
+            if name != ".notdef":
+                width = 100 + 40 * i
+                pen.moveTo((50, 0))
+                pen.lineTo((50, 700))
+                pen.lineTo((50 + width, 700))
+                pen.lineTo((50 + width, 0))
+                pen.closePath()
+            glyphs[name] = pen.glyph()
+        builder = FontBuilder(1000, isTTF=True)
+        builder.setupGlyphOrder(order)
+        builder.setupCharacterMap({ord(c): n for c, n in names.items()})
+        builder.setupGlyf(glyphs)
+        builder.setupHorizontalMetrics({name: (1000, 0) for name in order})
+        builder.setupHorizontalHeader(ascent=800, descent=-200)
+        builder.setupNameTable({"familyName": family, "styleName": "Regular"})
+        builder.setupOS2()
+        builder.setupPost()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        builder.save(str(path))
+        return path
+
+    return _make
+
 
 @pytest.fixture
 def make_image(tmp_path):

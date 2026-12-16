@@ -3,8 +3,9 @@
 Horizontal: greedy word/character wrap + binary search on font size.
 Vertical (CJK): top-to-bottom columns laid out right-to-left.
 
-Font resolution prefers a bundled/configured TrueType font (so size scales);
-falls back to Pillow's scalable default when none is available.
+Font resolution is per target language (see :mod:`.fonts`): a bundled or
+installed font that covers the language, else Pillow's scalable default
+(Latin only).
 """
 
 from __future__ import annotations
@@ -15,13 +16,15 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from ..config import RESOURCES_DIR
 from ..models.enums import Orientation
 from ..models.geometry import BBox
+from .fonts import FONTS_DIR, REQUIRED_SAMPLES, FontChoice, find_font, font_covers, load_font
 
 logger = logging.getLogger(__name__)
 
-FONTS_DIR = RESOURCES_DIR / "fonts"
+__all__ = ["DEFAULT_SIZE_RANGE", "FONTS_DIR", "MIN_MARGIN_PX", "FontResolver",
+           "LayoutResult", "layout_text", "normalize_text"]
+
 DEFAULT_SIZE_RANGE = (8, 48)
 MIN_MARGIN_PX = 4
 
@@ -29,10 +32,23 @@ FontType = ImageFont.FreeTypeFont | ImageFont.ImageFont
 
 
 class FontResolver:
-    """Resolves a renderable font at a requested pixel size."""
+    """Resolves a renderable font at a requested pixel size.
 
-    def __init__(self, font_path: Path | None = None) -> None:
-        self._font_path = font_path or _find_bundled_font()
+    Args:
+        font_path: Use this font file; when None, look one up for
+            ``target_lang`` with :func:`.fonts.find_font`.
+        target_lang: Target language code ("en" or "zh") the font must cover.
+        index: Face index when ``font_path`` is a collection (``.ttc``).
+        search_dirs: Installed-font folders to search (None: system folders).
+    """
+
+    def __init__(self, font_path: Path | None = None, *, target_lang: str = "en",
+                 index: int = 0, search_dirs: tuple[Path, ...] | None = None) -> None:
+        self.target_lang = target_lang
+        if font_path is not None:
+            self.choice: FontChoice | None = FontChoice(Path(font_path), index)
+        else:
+            self.choice = find_font(target_lang, search_dirs=search_dirs)
         self._cache: dict[int, FontType] = {}
 
     def get(self, size: int) -> FontType:
@@ -42,23 +58,21 @@ class FontResolver:
             self._cache[size] = self._load(size)
         return self._cache[size]
 
+    def covers_target(self) -> bool:
+        """True if the resolved font can draw the target language legibly."""
+        sample = REQUIRED_SAMPLES.get(self.target_lang, REQUIRED_SAMPLES["en"])
+        return font_covers(self.get(24), sample)
+
     def _load(self, size: int) -> FontType:
-        if self._font_path is not None:
+        if self.choice is not None:
             try:
-                return ImageFont.truetype(str(self._font_path), size)
+                return load_font(self.choice, size)
             except OSError:
-                logger.debug("Failed to load font %s; using default", self._font_path)
+                logger.debug("Failed to load font %s; using default", self.choice.path)
         try:
             return ImageFont.load_default(size=size)  # Pillow >= 10.1 scales
         except TypeError:  # pragma: no cover - very old Pillow
             return ImageFont.load_default()
-
-
-def _find_bundled_font() -> Path | None:
-    if FONTS_DIR.exists():
-        for candidate in sorted(FONTS_DIR.glob("*.ttf")) + sorted(FONTS_DIR.glob("*.otf")):
-            return candidate
-    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,12 +85,40 @@ class LayoutResult:
     line_spacing: int
 
 
+# Unicode spaces a model may emit (no-break, en/em, ideographic) are laid out
+# as plain spaces; zero-width characters are dropped. Many fonts lack glyphs
+# for them and would draw boxes.
+_SPACE_MAP = {ord(c): " " for c in "\t\u00a0\u2000\u2001\u2002\u2003\u2004"
+              "\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"}
+_SPACE_MAP.update({ord(c): None for c in "\u200b\u200c\u200d\u2060\ufeff"})
+
+
+def normalize_text(text: str) -> str:
+    """Tidy translated text for layout.
+
+    Unicode spaces become plain spaces and zero-width characters are removed;
+    runs of spaces collapse to one. Line breaks (``\\n``) are kept as
+    explicit breaks; blank lines are dropped.
+    """
+    text = text.replace("\r\n", "\n").replace("\r", "\n").translate(_SPACE_MAP)
+    lines = (" ".join(line.split()) for line in text.split("\n"))
+    return "\n".join(line for line in lines if line)
+
+
 def _measure(font: FontType, text: str) -> tuple[int, int]:
     bbox = font.getbbox(text)
     return bbox[2] - bbox[0], bbox[3] - bbox[1]
 
 
 def _wrap_horizontal(text: str, font: FontType, max_width: int) -> list[str]:
+    """Wrap each ``\\n``-separated line of ``text`` to ``max_width``."""
+    lines: list[str] = []
+    for paragraph in text.split("\n"):
+        lines += _wrap_paragraph(paragraph, font, max_width)
+    return lines or [""]
+
+
+def _wrap_paragraph(text: str, font: FontType, max_width: int) -> list[str]:
     """Greedy wrap by words, falling back to character wrap for CJK/long tokens."""
     words = text.split(" ") if " " in text else list(text)
     sep = " " if " " in text else ""
@@ -101,8 +143,10 @@ def layout_text(text: str, bbox: BBox, orientation: Orientation,
     """Fit ``text`` into ``bbox`` by binary-searching the largest font size.
 
     Returns the largest size at which the wrapped text fits within the box
-    (minus margins), clamped to ``size_range``.
+    (minus margins), clamped to ``size_range``. The text is tidied first
+    (:func:`normalize_text`); a ``\\n`` in it starts a new line.
     """
+    text = normalize_text(text)
     if orientation is Orientation.VERTICAL:
         return _layout_vertical(text, bbox, resolver, size_range, min_margin)
     return _layout_horizontal(text, bbox, resolver, size_range, min_margin)
