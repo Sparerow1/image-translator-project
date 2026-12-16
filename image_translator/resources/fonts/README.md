@@ -1,9 +1,16 @@
-# Bundled fonts
+# Bundled fonts (optional)
 
-Drop high-coverage CJK + Latin TrueType/OpenType fonts here (e.g. Noto Sans
-CJK) for the typeset stage. `FontResolver` picks the first `*.ttf`/`*.otf` it
-finds; if none are present it falls back to Pillow's scalable default font
-(Latin-only glyph coverage).
+The app ships no fonts: they are large and have their own licenses. The
+typeset stage finds one per target language instead
+(`image_translator/typeset/fonts.py`):
 
-Fonts are **not** committed — they are large and may have their own licenses.
-Add them locally or bundle them at packaging time.
+1. A font in **this folder** (`*.ttf`, `*.otf`, `*.ttc`, `*.otc`) that covers
+   the language. Put one here to override the system choice.
+2. A common installed font. For Chinese: Microsoft YaHei, Noto Sans CJK SC,
+   WenQuanYi and others. For English: Segoe UI, Arial, Noto Sans, DejaVu
+   Sans and others.
+3. Otherwise, English uses Pillow's built-in font. That font has no macron
+   letters, so ō and ū show as boxes. Chinese can't be drawn at all, and the
+   app says so when the job finishes.
+
+Fonts here are not committed (see `.gitignore`/`docs/DECISIONS.md` D8).

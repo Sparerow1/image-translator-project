@@ -23,3 +23,7 @@ tests/fixtures/**/*.png
 tests/fixtures/**/*.jpg
 tests/fixtures/**/*.jpeg
 tests/fixtures/**/manifest.local.json
+
+# User-supplied fonts (never committed; see docs/DECISIONS.md D8)
+image_translator/resources/fonts/*
+!image_translator/resources/fonts/README.md
