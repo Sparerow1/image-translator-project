@@ -42,15 +42,28 @@ translated text back into each region, approximating the original lettering
     builder doesn't dilate, so the two never add up.
 - **Typesetting** — `image_translator/typeset/`:
   - `font_analyzer.analyze_region()` → `StyleProfile` (ink color, outline,
-    weight) from the source crop.
-  - `layout.layout_text()` fits text into the bbox: horizontal greedy wrap +
-    binary-search font size; vertical CJK columns right-to-left. `FontResolver`
-    prefers a bundled TTF/OTF under `resources/fonts/`, else Pillow's scalable
-    default.
-  - `engine.TypesetEngine.render_page()` composites the laid-out text onto the
-    restored page, with an outline when the original had one.
-  - `engine.estimate_char_limit()` feeds soft per-bubble length hints back to
-    the translator.
+    weight) from the source crop, with the restored crop as background. Text
+    gets a contrasting halo (white around dark text) only when the restored
+    background would make it hard to read; text in a plain bubble is drawn
+    without one.
+  - `fonts.find_font()` picks a font per target language. No fonts ship
+    with the app. The order is:
+    1. a font in `resources/fonts/`;
+    2. a preferred installed font: Microsoft YaHei, Noto Sans CJK SC,
+       WenQuanYi… for Chinese; Segoe UI, Arial, Noto Sans, DejaVu Sans…
+       for English (they include the macrons of names like Shin'ichirō);
+    3. Pillow's built-in font, which is Latin only.
+  - `layout.layout_text()` tidies the text first (Unicode spaces → spaces,
+    `\n` starts a new line), then fits it into the bbox:
+    - horizontal: greedy wrap + binary-search font size;
+    - vertical: CJK columns right to left.
+  - `engine.TypesetEngine.render_page()` composites the laid-out text onto
+    the restored page.
+  - If no font can draw the target language, the job tells the user: the
+    typeset stage emits a notice and `JobResult.notices` keeps it. The
+    window adds it to the "Done" message.
+  - `engine.estimate_char_limit()` feeds soft per-bubble length hints back
+    to the translator.
 
 See `docs/reference/image_translator/typeset.md` and
 `docs/reference/image_translator/providers.md`.
@@ -63,16 +76,36 @@ See `docs/reference/image_translator/typeset.md` and
   `OpenCVInpaintRestorer` `mask_dilate_px=6`.
 - Settings → "Download models on first use" also covers LaMa.
 - Typeset font size range `[8, 48]`, min margin 4px (`layout.py`).
-- Drop a CJK font into `image_translator/resources/fonts/` for full glyph
-  coverage.
+- Fonts: Chinese needs an installed CJK font. Windows always has one
+  (Microsoft YaHei). On Linux, install one, e.g. `fonts-noto-cjk` or
+  `fonts-wqy-microhei`. Alternatively, put a `.ttf`/`.otf`/`.ttc` in
+  `image_translator/resources/fonts/`. Restart the app after installing a
+  font: lookups are cached per run.
 
 ## Testing
 
 - `tests/unit/test_typeset_and_export.py` — layout within size range, smaller
   box → smaller font, vertical columns, char-limit estimate, style analysis
   (dark ink on light bg), PNG/JPG export, unsupported-format error.
+- `tests/unit/test_typeset_fonts.py` — covers:
+  - glyph coverage;
+  - font lookup order (bundled, preferred, Linux subfolders, fonts lacking
+    CJK or macron letters, non-font files);
+  - `FontResolver` and engine font choice per language, and the
+    missing-font notice;
+  - Chinese drawn as glyphs, not boxes;
+  - halo colour and the background-clash rule;
+  - English on a plain bubble drawn with no stroke;
+  - text normalization and `\n` line breaks.
+
+  Tests build a tiny TrueType font with fontTools (`make_font` fixture). An
+  autouse `font_dirs` fixture hides the machine's installed fonts.
 - `tests/integration/test_pipeline.py` — restore→typeset→export produces a
-  non-empty output file.
+  non-empty output file. A Chinese job without a CJK font warns the user
+  once and still exports; with one it warns nothing.
+- `tests/e2e/test_app_flow.py::test_chinese_job_*` — the missing-font notice
+  reaches the window's "Done" message, and there is no notice when a CJK
+  font exists.
 - `tests/unit/test_cropper.py` — pixel-mask erase: ink only, ink outside
   regions ignored, clipping, no-ink/noise → whole box, furigana per box,
   shape mismatch, off-page boxes.
@@ -98,6 +131,10 @@ weightless `OpenCVInpaintRestorer`: **complete & tested** (app restores +
 typesets offline). Text over textured art still looks smudgy with
 `cv2.inpaint`; big-LaMa (wired 2026-12-14) fixes that. Known issues: a dark
 title badge can come out as a dark bar; CPU-only machines take ~7–14 s/page.
+Typesetting fonts (2026-12-15): Chinese no longer renders as boxes, and
+English is no longer drawn bold. Known issue: the last line of a tightly
+fitted box can run past its bottom edge (the layout and drawing measure
+line height differently).
 When LaMa is unavailable the pipeline falls back to
 `OpenCVInpaintRestorer` automatically (see `docs/features/offline-fallback.md`,
 `docs/PROGRESS.md`).

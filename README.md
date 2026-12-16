@@ -70,6 +70,12 @@ provider (a local server or a cloud API key); without one, regions are flagged
 for review rather than failing the job. See
 **[docs/features/offline-fallback.md](docs/features/offline-fallback.md)**.
 
+**Fonts:** no fonts are bundled; translations use an installed font.
+Chinese needs a CJK font. Windows always has one (Microsoft YaHei). On
+Linux, install one, e.g. `sudo apt install fonts-noto-cjk`. If no font can
+display the target language, the app says so when the job finishes. To use
+a font of your choice, put it in `image_translator/resources/fonts/`.
+
 ### Test
 
 ```bash

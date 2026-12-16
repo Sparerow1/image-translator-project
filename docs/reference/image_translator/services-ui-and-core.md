@@ -27,7 +27,9 @@
   splitter (`JobQueue | ImageCanvas | ReviewPanel`), threaded run with review
   pause/resume, Settings (`_open_settings` saves the new config and assigns
   it to `service.config`, so provider/download changes apply to the next job
-  without a restart). Public methods used by tests: `open_image`,
+  without a restart). When a job finishes, the status bar shows "Done — N
+  regions, N flagged, N exported." followed by any `JobResult.notices` (e.g.
+  no font for the target language). Public methods used by tests: `open_image`,
   `set_target_lang`, `set_output_dir`,
   `start_translation`, `export_current`; attrs `last_job_finished`,
   `last_error`, `canvas`, `glossary_banner`. Glossary: `job_pending_glossary()`

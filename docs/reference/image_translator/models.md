@@ -49,4 +49,5 @@ pipeline stages. No torch, no PySide6.
   translate_sfx=False, output_dir=None, review_enabled=False)` — 1–10 images;
   `source_lang` property always returns `SourceLang.JA`; raises `ValueError`
   on an out-of-range image count.
-- `JobResult` — outputs, region/flag/pending counts.
+- `JobResult` — outputs, region/flag/pending counts, and `notices`: messages
+  for the user after the run (e.g. no font for the target language).

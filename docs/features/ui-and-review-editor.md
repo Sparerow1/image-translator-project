@@ -12,7 +12,9 @@ The PySide6 desktop shell (`PLAN.md` "Architecture", "Review UI"):
 - Optional **review editor**: when enabled the run pauses before
   restore/typeset; the user edits OCR text and translation per region, toggles
   per-region SFX, sees confidence/flag indicators, then clicks **Continue**.
-- Export the typeset pages.
+- Export the typeset pages. The "Done" status message also shows problems
+  the user should know about, e.g. that no installed font can display
+  Chinese (see `docs/features/restoration-typesetting.md`).
 - Settings dialog: per-stage model dropdowns (from the registry), translation
   provider, **Translation review pass** (`auto` = on for Claude/OpenAI, off
   for local models; or `on`/`off`), API keys (stored via keyring),
