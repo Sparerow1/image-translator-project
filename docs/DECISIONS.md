@@ -10,6 +10,39 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
+## D9 — Custom models: deferred to the future, not ruled out
+
+**Status:** Decided (2026-12-16). Amends D2.
+
+### Context
+
+D2 dropped custom training. On 2026-12-16 the user said the long-term vision
+is to add custom models to the app later, and that everything will be
+re-trained from scratch then. The user has recovered the raw Manga109
+dataset locally for that work. The RunPod pod that still held the old
+processed data, training code and checkpoints (~60 GB) was wiped the same
+day at the user's request.
+
+### Decision
+
+Custom training is **deferred**, not abandoned. No training work happens
+now; the app keeps running on upstream pre-trained models only. When
+training restarts, it starts from scratch from the raw Manga109 data.
+
+### Consequences
+
+- No old checkpoints, processed exports or training code survive anywhere
+  (local archive deleted 2026-12-09, pod wiped 2026-12-16).
+- The raw Manga109 data stays outside the repo and outside OneDrive-synced
+  project folders; it must never be committed (the repo is public, and
+  Manga109's terms restrict commercial use, see D3).
+- Lessons from the old run to carry over: split by **book**, not page, before
+  trusting test metrics; version the OCR character dictionary with the
+  checkpoint; promote a model only through the registry after it passes
+  held-out gates.
+
+---
+
 ## D8 — Fonts: use an installed font per target language; halo only when needed
 
 **Status:** Decided (2026-12-15, while fixing the user's "Chinese shows as
@@ -265,7 +298,7 @@ Stay **MIT**. Integrate models only in ways that copy no GPL code:
 ## D2 — Drop custom model training
 
 - **Date:** 2026-12-09
-- **Status:** Decided
+- **Status:** Decided; amended by D9 (2026-12-16: deferred, not ruled out)
 
 ### Context
 

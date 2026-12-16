@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-15 (after the typesetting font fixes).*
+*Last updated 2026-12-16 (custom training deferred, D9).*
 
 - **Where we are:** roadmap steps 0–7 are done. The full upstream model
   chain is wired:
@@ -35,6 +35,9 @@ decided lives in `docs/DECISIONS.md`.
   white bubbles, LaMa only on textured art); cache the LaMa model across
   jobs; download progress bar/cancel. See "Remaining work" for the full
   follow-up lists.
+- **Later (not now):** custom models will be trained from scratch in the
+  future (D9). The user has the raw Manga109 data locally; the old pod was
+  wiped on 2026-12-16.
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
 ## Status summary
@@ -75,7 +78,7 @@ decided lives in `docs/DECISIONS.md`.
 | 4 — Review UI | ReviewPanel (editable OCR/translation, per-region SFX toggle, confidence/flag surfacing), canvas overlays, resumable review pause, glossary banner + Series Glossary window (D7) | **Done** |
 | 5 — Restoration + typeset | Resumable restore→typeset→export; pixel-mask erase; big-LaMa (anime-manga) restorer with OpenCV inpaint fallback; logic typeset (style analysis, H/V layout, render) | **Done** (2026-12-14) |
 | 6 — Polish | Compute backends (CPU/CUDA/ROCm + quiet probe), graceful model fallback, config persistence + legacy-config migration, export | **Mostly done** — PyInstaller packaging not set up |
-| B — Fine-tuning | — | **Dropped** (2026-12-09); archived outside the repo |
+| B — Fine-tuning | — | **Deferred** (D9, 2026-12-16): to be re-trained from scratch later; old artifacts are gone |
 
 ## Roadmap
 
@@ -293,6 +296,16 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-16 — Custom training deferred; pod wiped (D9)
+
+- No code changed.
+- The user recovered the raw Manga109 dataset locally (kept outside the repo).
+- At the user's request, everything in the RunPod pod's `/workspace` was
+  deleted (~60 GB: processed Manga109 exports, old training code, all
+  CRAFT/DBNet/CRNN/SAR checkpoints, the CRAFT trainer). Checked empty after.
+- Decision D9: custom models are deferred to the future, not ruled out;
+  they'll be re-trained from scratch. Amends D2.
 
 ### 2026-12-15 — Typesetting fonts: Chinese boxes, thick English (D8)
 
