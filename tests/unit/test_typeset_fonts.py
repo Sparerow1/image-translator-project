@@ -112,6 +112,14 @@ def test_find_font_en_prefers_an_installed_font_with_macron_letters(font_dirs,
     assert find_font("en") == FontChoice(arial, 0)
 
 
+def test_find_font_en_finds_a_linux_font_in_a_subfolder(font_dirs, make_font):
+    """Regression: EN only looked at the top of each font folder."""
+    installed, _ = font_dirs
+    dejavu = make_font(installed / "truetype" / "dejavu" / "DejaVuSans.ttf",
+                       chars="Agōū")
+    assert find_font("en") == FontChoice(dejavu, 0)
+
+
 def test_find_font_en_skips_an_installed_font_without_macron_letters(font_dirs,
                                                                      make_font):
     installed, _ = font_dirs
@@ -153,7 +161,7 @@ def test_engine_uses_a_cjk_font_for_chinese_regions(font_dirs, make_font):
 
 def test_engine_reports_missing_chinese_font():
     notice = TypesetEngine().missing_font_notice("zh")
-    assert notice and "font" in notice
+    assert notice and "Chinese" in notice and "font" in notice
 
 
 def test_engine_draws_chinese_glyphs_not_boxes(font_dirs, make_font):

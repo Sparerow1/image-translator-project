@@ -187,8 +187,8 @@ def _find_font_cached(target_lang: str, search_dirs: tuple[Path, ...],
             if path and (choice := _covering_face(path, sample, hints)):
                 return choice
 
-    if target_lang == "en":
-        return None  # Pillow's built-in font (no macron letters).
+    # Linux keeps fonts in subfolders (truetype/dejavu/DejaVuSans.ttf) with
+    # mixed-case names: match preferred names case-insensitively, recursively.
     installed = _font_files(search_dirs)
     by_name: dict[str, Path] = {}
     for path in installed:
@@ -197,6 +197,9 @@ def _find_font_cached(target_lang: str, search_dirs: tuple[Path, ...],
         if (path := by_name.get(name)) and (
                 choice := _covering_face(path, sample, hints)):
             return choice
+
+    if target_lang == "en":
+        return None  # Pillow's built-in font (no macron letters).
     for path in installed:
         if choice := _covering_face(path, sample, hints):
             logger.info("Using installed font %s for '%s' text", path, target_lang)

@@ -44,6 +44,8 @@ def estimate_char_limit(bbox: BBox, orientation: Orientation,
     return rows * per_row
 
 
+_LANGUAGE_NAMES = {"en": "English", "zh": "Chinese"}
+
 # Halo width relative to the font size (about 1px per 12px of text).
 HALO_PER_PX = 1 / 12
 
@@ -78,7 +80,8 @@ class TypesetEngine:
         """A user-facing message if no font can draw ``target_lang``, else None."""
         if self.resolver_for(target_lang).covers_target():
             return None
-        return (f"No installed font can display '{target_lang}' text, so it "
+        language = _LANGUAGE_NAMES.get(target_lang, target_lang)
+        return (f"No installed font can display {language} text, so it "
                 "will show as boxes. Install a CJK font (e.g. Noto Sans CJK SC) "
                 "or put one in image_translator/resources/fonts/.")
 
@@ -133,6 +136,7 @@ class TypesetEngine:
         else:
             self._draw_horizontal(draw, layout, bbox, font, style, stroke_width,
                                   stroke_fill)
+
     def _draw_horizontal(self, draw, layout: LayoutResult, bbox: BBox, font,
                          style: StyleProfile, stroke_width: int, stroke_fill
                          ) -> None:
