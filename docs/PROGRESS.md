@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-19 (custom detector planning, D10).*
+*Last updated 2026-12-19 (detector training data, D10 steps 1–3).*
 
 - **Where we are:** roadmap steps 0–7 are done. The full upstream model
   chain is wired:
@@ -35,14 +35,17 @@ decided lives in `docs/DECISIONS.md`.
   white bubbles, LaMa only on textured art); cache the LaMa model across
   jobs; download progress bar/cancel. See "Remaining work" for the full
   follow-up lists.
-- **Custom models (D9, D10):** planning has started with the **text
-  detector**: boxes + pixel mask, code in `training/`, trained on a rented
-  GPU, dialogue only (no SFX for now), mask labels from auto masks +
-  synthetic text, ~200 hand-corrected test pages. Still open: weight
-  distribution (deferred). Next: data tools in `training/` (Manga109
-  reader, book-level splits, auto masks with the outside-the-box border
-  rule). No training code yet. The Manga109 folder is
-  git-ignored.
+- **Custom models (D9, D10):** the **text detector's data is ready**
+  (steps 1–3 done 2026-12-19, see `docs/features/detector-training-data.md`):
+  - full Manga109 export in `~/datasets/manga109-detector`, 96% of boxes
+    with an auto mask;
+  - the synthetic page maker and its 13 OFL fonts;
+  - a 200-page test set. Claude's first pass is done; **the user's final
+    check is next**: `python -m training.detection review`, with 39 boxes
+    on 22 pages needing the brush, then approve all 200.
+
+  After that: the model and training code (step 4, rented GPU), then
+  comparing it with CTD. Still open: how users get the weights (deferred).
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
 ## Status summary
@@ -83,7 +86,7 @@ decided lives in `docs/DECISIONS.md`.
 | 4 — Review UI | ReviewPanel (editable OCR/translation, per-region SFX toggle, confidence/flag surfacing), canvas overlays, resumable review pause, glossary banner + Series Glossary window (D7) | **Done** |
 | 5 — Restoration + typeset | Resumable restore→typeset→export; pixel-mask erase; big-LaMa (anime-manga) restorer with OpenCV inpaint fallback; logic typeset (style analysis, H/V layout, render) | **Done** (2026-12-14) |
 | 6 — Polish | Compute backends (CPU/CUDA/ROCm + quiet probe), graceful model fallback, config persistence + legacy-config migration, export | **Mostly done** — PyInstaller packaging not set up |
-| B — Fine-tuning | — | **Deferred** (D9, 2026-12-16): to be re-trained from scratch later; old artifacts are gone |
+| B — Fine-tuning | `training/detection/` data tools (export, auto masks, synthetic pages, test set + review tool) | **In progress** (D10): detector data ready 2026-12-19; model/training next |
 
 ## Roadmap
 
@@ -237,6 +240,22 @@ build-and-test → independent QA → docs.
 - **Translation:** Qwen as the KO translator and `translator_ja`/
   `translator_ko` keys. Now `auto` picks Sakura for ZH and Ollama for EN.
 - **Skills / RAG wording:** `grammar/ko.md` and JA/KO workspace wording.
+- **Track B detector (D10, 2026-12-19):**
+  - PLAN.md names CRAFT, TextSnake and DBNet. Instead, the plan is a model
+    written from scratch: a ResNet-34-class backbone, a feature pyramid, an
+    anchor-free box head and a U-Net mask head.
+  - PLAN.md's promotion bar is "IoU ≥ 0.75". The new rule is "match or beat
+    CTD on the same held-out pages": box F1, mask quality, OCR error, speed.
+  - PLAN.md's training data lists COO and MangaSeg. Neither is used: the
+    detector is dialogue-only, and masks come from auto masks, synthetic
+    pages and the hand-checked test set.
+  - PLAN.md says "Manga109-s / v2026". The full academic-only v2026
+    release is used.
+  - PLAN.md's "phase0 CLI" doesn't exist. The CLI is
+    `python -m training.detection`.
+- **`CLAUDE.md` is stale too (not PLAN.md):** it still says "No custom model
+  training: use upstream pre-trained models only" and that training was
+  archived, which conflicts with D9/D10. The user should update it.
 - **Repository structure:** the `model-fine-tune/` layout is flattened to the
   repo root; samples live in `samples/ja/`.
 - **Detection (CTD, 2026-12-13):** PLAN.md names `comictextdetector.pt`; the
@@ -301,6 +320,37 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-19 — Detector training data: steps 1–3 (D10)
+
+- **New `training/detection/` package**, a command line (`python -m
+  training.detection`) and a `train-data` extra in `pyproject.toml`:
+  - Manga109 reader, book splits (87/11/11, seed 109), spread → page cut;
+  - auto masks with a quality check;
+  - export, synthetic pages (13 OFL fonts), and the test set with its
+    brush review tool.
+- **Auto-mask rules were tuned by looking at real pages.** The first rule
+  dropped every shape touching the box edge, which removed letters. Bubble
+  borders and anti-aliasing made plain bubbles fail. Then screentone, art
+  lines and ellipsis dots each needed a rule of their own. The final rules
+  are in `docs/reference/training/detection.md`.
+- **Full export:** 21,204 pages and 159,598 boxes; 96% pass (7.4 GB, in
+  `~/datasets/manga109-detector`).
+- **Test set:** 200 pages / 1,635 boxes, with 88 flagged boxes reviewed by
+  Claude: 47 accepted, 2 redone light-on-dark, 39 left for the brush on 22
+  pages. A sample of 60 passing boxes looked right. Status: 178 checked,
+  22 draft.
+- **Tests:** 390 passed (74 new: unit, integration and e2e); ruff clean.
+- **QA:** independent QA passed. It found 3 minor bugs, all fixed with
+  regression tests and re-verified:
+  - test-set redo left stale draft pixels;
+  - gutter slivers overwrote letters;
+  - `--books` replaced the full labels file.
+
+  The existing test set was repaired: the 2 redone boxes were reapplied,
+  and no sliver pixels had been affected.
+- Next: the user's final check in the review tool, then step 4 (model +
+  training on a rented GPU).
 
 ### 2026-12-19 — Custom text detector planning (D10)
 

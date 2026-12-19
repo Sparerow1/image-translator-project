@@ -71,7 +71,16 @@ art or screentone.
 
 ### Consequences
 
-- Splits are by book (~87 / 11 / 11), not by page (lesson from D9).
+- Splits are by book (87 / 11 / 11, seed 109), not by page (lesson from D9).
+- Built 2026-12-19 (steps 1–3):
+  - The auto-mask quality check ended up stricter on art than the first
+    estimate and looser on plain bubbles, so 96% of boxes pass, not ~84%.
+    The failing 4% are mostly screentone, art or grey behind the text.
+  - Generated data lives in `~/datasets/manga109-detector`, outside the
+    repo and outside OneDrive. Fonts are cached in
+    `~/.cache/image-translator-training/fonts`.
+  - The full synthetic set is generated on the training machine.
+  - The test set counts only pages the user has `approved`.
 - A custom detector becomes the default only if it matches or beats CTD on
   the same held-out pages (box F1, mask quality, OCR error, CPU speed).
   Until then CTD stays the default.
