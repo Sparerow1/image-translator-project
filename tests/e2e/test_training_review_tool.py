@@ -1,0 +1,128 @@
+"""E2E: the test-set review tool (D10).
+
+Builds a real test set from the fake Manga109 export, opens the review
+window with pytest-qt, paints and erases with the mouse, approves pages
+with the keyboard, and checks the masks and ``review.json`` on disk.
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+import pytest
+from PySide6.QtCore import QPoint, Qt
+
+from training.detection.automask import BACKGROUND, TEXT
+from training.detection.export import export_manga109
+from training.detection.review_tool import MAX_BRUSH, MIN_BRUSH, ReviewWindow
+from training.detection.splits import make_splits
+from training.detection.testset import ReviewStatus, TestSet, build_test_set
+
+pytestmark = pytest.mark.e2e
+
+
+@pytest.fixture
+def test_set(fake_manga109, tmp_path):
+    out = tmp_path / "out"
+    splits = make_splits([f"Book{i}" for i in range(5)], val_count=1, test_count=1)
+    export_manga109(fake_manga109, out, splits=splits)
+    return build_test_set(out, count=4)
+
+
+@pytest.fixture
+def window(qtbot, test_set):
+    win = ReviewWindow(test_set)
+    qtbot.addWidget(win)
+    win.show()
+    qtbot.waitExposed(win)
+    return win
+
+
+def _view_point(win, x, y):
+    return win.canvas.mapFromScene(x, y)
+
+
+def _drag(qtbot, win, start, end, button):
+    viewport = win.canvas.viewport()
+    qtbot.mousePress(viewport, button, pos=start)
+    qtbot.mouseMove(viewport, pos=QPoint((start.x() + end.x()) // 2,
+                                         (start.y() + end.y()) // 2))
+    qtbot.mouseMove(viewport, pos=end)
+    qtbot.mouseRelease(viewport, button, pos=end)
+
+
+def _mask_on_disk(test_set, page_id):
+    return cv2.imread(str(test_set.mask_path(page_id)), cv2.IMREAD_GRAYSCALE)
+
+
+def test_window_opens_on_first_unapproved_page(window, test_set):
+    assert window.page_id == test_set.records[0].id
+    assert "1/4" in window.status_label.text()
+    assert "draft" in window.status_label.text()
+
+
+def test_paint_erase_and_approve_saves_the_mask(qtbot, window, test_set):
+    page_id = window.page_id
+    # Paint text on empty paper (top-left corner area of the page)...
+    _drag(qtbot, window, _view_point(window, 5, 185), _view_point(window, 60, 185),
+          Qt.MouseButton.LeftButton)
+    assert (window.canvas.mask[183:188, 10:55] == TEXT).all()
+    # ...and erase part of it again.
+    _drag(qtbot, window, _view_point(window, 40, 185), _view_point(window, 60, 185),
+          Qt.MouseButton.RightButton)
+    assert (window.canvas.mask[185, 45:55] == BACKGROUND).all()
+    qtbot.keyClick(window, Qt.Key.Key_A)
+
+    saved = _mask_on_disk(test_set, page_id)
+    assert (saved[185, 10:30] == TEXT).all() and (saved[185, 45:55] == BACKGROUND).all()
+    reloaded = TestSet.load(test_set.root)
+    assert reloaded.reviews[page_id].status is ReviewStatus.APPROVED
+    assert reloaded.reviews[page_id].flagged == []
+    assert window.page_id == test_set.records[1].id  # moved on
+
+
+def test_undo_restores_the_mask_before_the_stroke(qtbot, window):
+    before = window.canvas.mask.copy()
+    _drag(qtbot, window, _view_point(window, 5, 190), _view_point(window, 50, 190),
+          Qt.MouseButton.LeftButton)
+    assert not np.array_equal(window.canvas.mask, before)
+    window.canvas.undo()
+    assert np.array_equal(window.canvas.mask, before)
+
+
+def test_next_saves_edits_and_previous_shows_them(qtbot, window, test_set):
+    page_id = window.page_id
+    _drag(qtbot, window, _view_point(window, 5, 190), _view_point(window, 50, 190),
+          Qt.MouseButton.LeftButton)
+    qtbot.keyClick(window, Qt.Key.Key_N)
+    assert window.page_id != page_id
+    assert (_mask_on_disk(test_set, page_id)[190, 10:45] == TEXT).all()
+    assert test_set.reviews[page_id].status is ReviewStatus.DRAFT  # edited, not approved
+    qtbot.keyClick(window, Qt.Key.Key_P)
+    assert window.page_id == page_id
+    assert (window.canvas.mask[190, 10:45] == TEXT).all()
+
+
+def test_brush_size_is_clamped_and_mask_can_be_hidden(qtbot, window):
+    for _ in range(MAX_BRUSH + 5):
+        qtbot.keyClick(window, Qt.Key.Key_BracketRight)
+    assert window.canvas.brush == MAX_BRUSH
+    for _ in range(MAX_BRUSH + 5):
+        qtbot.keyClick(window, Qt.Key.Key_BracketLeft)
+    assert window.canvas.brush == MIN_BRUSH
+    qtbot.keyClick(window, Qt.Key.Key_M)
+    assert not window.canvas._mask_item.isVisible()
+
+
+def test_flagged_boxes_are_framed(window, test_set):
+    review = test_set.reviews[window.page_id]
+    assert len(window.canvas._frames) == len(review.flagged)
+
+
+def test_reopening_skips_approved_pages(qtbot, test_set):
+    first = test_set.records[0].id
+    test_set.reviews[first].status = ReviewStatus.APPROVED
+    test_set.save()
+    win = ReviewWindow(TestSet.load(test_set.root))
+    qtbot.addWidget(win)
+    assert win.page_id == test_set.records[1].id
