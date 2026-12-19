@@ -12,7 +12,7 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ## D10 — Custom text detector: plan (in progress)
 
-**Status:** Partly decided (2026-12-19). Open items listed below. Builds on
+**Status:** Decided (2026-12-19), except how the weights reach users. Builds on
 D9 (training deferred, restarts from raw Manga109).
 
 ### Context
@@ -42,14 +42,30 @@ art or screentone.
   outlines are not used yet. Only 68 of 61,465 COO regions overlap a
   Manga109 text box, so the model will learn to treat SFX as background, as
   CTD does today. An SFX class can be added later.
+- **Mask labels** (2026-12-19). Manga109 boxes only say where text is, not
+  which pixels are ink (the median box is ~15% ink), so masks are made:
+  - *Auto masks on real pages:* inside each Manga109 box, split dark from
+    light (Otsu) and drop shapes that continue outside the box (bubble
+    borders). Shapes that only touch the edge are letters and must be kept:
+    a first try that dropped every edge-touching shape also removed real
+    letters. Then a quality check on the background. Boxes that pass give
+    their mask. Boxes that fail are marked "don't know" (ignored by the
+    mask loss, still used for boxes). Outside boxes = not text.
+  - *Synthetic pages:* Japanese text drawn with open-licence fonts onto
+    text-free Manga109 areas (vertical/horizontal, sizes, outlines, hollow
+    letters, tilt, furigana), giving exact masks, mostly on busy art where
+    auto masks fail.
+  - *Test set:* ~200 real pages hand-corrected by the user (start from the
+    auto mask, fix with a brush), never trained on; used to score the
+    model and CTD on the same pages.
+  - *No CTD pseudo-labels:* they would copy CTD's errors and depend on
+    weights with an unclear licence.
 - **The Manga109 folder is git-ignored** (`.gitignore`, 2026-12-19): its
   licence is academic-only with no transfer to third parties, and the repo
   is public.
 
 ### Open
 
-- How mask labels are made (auto masks from boxes / synthetic text /
-  CTD pseudo-labels / a hand-painted test set).
 - How trained weights reach users (opt-in download / private only).
   The user chose to decide this later. Full Manga109 is academic-only.
 

@@ -37,8 +37,11 @@ decided lives in `docs/DECISIONS.md`.
   follow-up lists.
 - **Custom models (D9, D10):** planning has started with the **text
   detector**: boxes + pixel mask, code in `training/`, trained on a rented
-  GPU, dialogue only (no SFX for now). Still open: how mask labels are
-  made, and weight distribution (deferred). No training code yet. The Manga109 folder is
+  GPU, dialogue only (no SFX for now), mask labels from auto masks +
+  synthetic text, ~200 hand-corrected test pages. Still open: weight
+  distribution (deferred). Next: data tools in `training/` (Manga109
+  reader, book-level splits, auto masks with the outside-the-box border
+  rule). No training code yet. The Manga109 folder is
   git-ignored.
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
@@ -308,7 +311,9 @@ them were moved to `../image-translator-archive/training/`, which has since been
   sampled text is on plain white background.
 - Decided (D10): detector outputs boxes + pixel mask; training code in
   `training/`; training on a rented GPU; dialogue only, SFX left for later.
-  Open: mask-label sources, weight distribution.
+- Mask labels decided: auto masks on real pages ("don't know" where the
+  quality check fails) + synthetic text pages; ~200 hand-corrected test
+  pages; no CTD pseudo-labels. Open: weight distribution.
 
 ### 2026-12-16 — Custom training deferred; pod wiped (D9)
 
