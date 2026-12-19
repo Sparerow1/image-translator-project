@@ -41,6 +41,11 @@ detect = [
 restore = [
     "torch>=2.0",
 ]
+train-data = [
+    # Detector training data tools (training/detection, not shipped with the app)
+    "fonttools>=4.40",
+    "PySide6>=6.6",
+]
 app-all = [
     "image-translator[app,rag,cloud,ocr-manga]",
 ]
