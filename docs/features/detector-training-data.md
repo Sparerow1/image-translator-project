@@ -1,0 +1,113 @@
+# Detector training data (custom text detector, D10)
+
+## What it does
+
+This feature builds the data for the project's own text detector. The
+detector will find text-block **boxes** and a pixel **mask** of the
+letters, replacing CTD once it matches or beats it. The source is the local
+Manga109 v2026 release, which is academic-only and never committed (D9).
+Only dialogue is used; sound effects (COO) are left for later.
+
+Manga109 gives boxes but no pixel masks, so the masks are made three ways:
+
+1. **Auto masks on real pages.** Inside each box, ink is split from paper,
+   and shapes that continue outside the box (bubble borders, art) are
+   dropped. A quality check then decides whether the mask is trustworthy:
+   - passing boxes give their letters;
+   - failing boxes (screentone, art or grey behind the text) become
+     *ignore* (grey). The model's mask is not graded there, while its box
+     still is.
+2. **Synthetic pages.** Japanese text is drawn with 13 open-licence fonts
+   onto empty areas of real training pages. Because every stroke is drawn by
+   the tool, the masks are exact, including on busy art. The text comes from
+   training-split transcriptions only.
+3. **Hand-checked test set.** 200 pages from the 11 test books (never
+   trained on) get draft masks for every box. Claude does a first pass, and
+   the user corrects and approves pages in a brush tool. Only approved pages
+   count when the detector is scored against CTD.
+
+## How to run it
+
+From the repo root:
+
+```bash
+pip install -e ".[train-data]"   # fonttools + PySide6
+python -m training.detection export --manga109 Manga109_released_2026_05_21
+python -m training.detection fonts
+python -m training.detection synthetic --count 20000   # best run on the training machine
+python -m training.detection testset                    # once; refuses to overwrite
+python -m training.detection review                     # the brush tool
+```
+
+Output goes to `~/datasets/manga109-detector` (outside the repo and outside
+OneDrive): `splits.json`, `manga109/<split>/`, `synthetic/<split>/` and
+`testset/`.
+
+**Review tool keys:**
+- left-drag paints letters, right-drag erases;
+- `[` / `]` change the brush size, the wheel zooms, middle-drag pans;
+- `M` turns the mask on and off;
+- `A` approves the page and moves on, `N` / `P` go next / previous;
+- Ctrl+Z undoes.
+
+Orange frames mark boxes that still need the brush.
+
+## How it's implemented
+
+All code is in `training/detection/`, documented in
+`docs/reference/training/detection.md`:
+
+- `manga109` reads the annotations; `splits` assigns books 87 / 11 / 11 by
+  a seeded shuffle; `pages` cuts each spread into a right and a left page.
+- `automask` builds the box masks and runs the quality check; `export`
+  writes the files.
+- `fonts` downloads the fonts; `synthetic` draws the text blocks.
+- `testset` builds and fixes the test set; `review_tool` is the brush tool;
+  `__main__` is the command line.
+
+## Status (2026-12-19)
+
+- **Full export done:**
+
+  | Split | Pages | Boxes | Boxes with an auto mask |
+  |---|---|---|---|
+  | train | 16,734 | 126,696 | 96.0% |
+  | val | 2,384 | 17,159 | 96.6% |
+  | test | 2,086 | 15,743 | 95.4% |
+
+  That covers all 159,598 Manga109 text boxes and takes 7.4 GB. Spot checks
+  of passing boxes (several samples of 30–60 across the work, including QA)
+  found no wrong masks.
+- **Synthetic tool done:** the 13 fonts are downloaded. Only trial sets were
+  generated; the full 20k set should be made on the training machine rather
+  than uploaded.
+- **Test set:** 200 pages and 1,635 boxes. In the first pass, 88 boxes
+  failed the auto check: 47 drafts were accepted, 2 were redone as
+  light-on-dark text, and 39 are left for the brush, on 22 pages (mostly
+  text on screentone and handwriting over art). Status: 178 pages
+  `checked`, 22 `draft`, 0 `approved`. The user's final check is next.
+
+## Tests
+
+- **Unit:**
+  - `tests/unit/test_training_manga109_splits_pages.py`;
+  - `test_training_automask.py`, with regressions for letters touching the
+    box edge and for bubble borders counted as paper;
+  - `test_training_synthetic_fonts.py` (network mocked);
+  - `test_training_testset.py`, with regressions for stale draft pixels and
+    for letters in gutter slivers.
+- **Integration:** `tests/integration/test_training_detection_data.py`
+  runs export → synthetic → test set → CLI on a fake Manga109
+  (`fake_manga109` in `tests/conftest.py`), plus the partial re-export
+  regression.
+- **E2E:** `tests/e2e/test_training_review_tool.py` drives the brush tool
+  with pytest-qt: paint, erase, undo, approve, navigation.
+
+## Known limits
+
+- The `outlined` synthetic style (white outline) is only placed on darker
+  areas.
+- Running `invert` and then `local` on the same box merges both results;
+  the brush check covers this.
+- Some easy boxes fail the auto check and become *ignore*. That costs a
+  little training data but never teaches wrong labels.
