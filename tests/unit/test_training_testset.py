@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from conftest import draw_letters
 
-from training.detection.automask import TEXT
+from training.detection.automask import TEXT, page_mask
 from training.detection.export import PageRecord, write_image
 from training.detection.manga109 import Box
 from training.detection.testset import (
@@ -108,3 +108,50 @@ def test_review_status_values_are_stable():
     assert [s.value for s in ReviewStatus] == ["draft", "checked", "approved"]
     with pytest.raises(ValueError):
         ReviewStatus("done")
+
+
+def test_redo_removes_draft_letters_outside_the_box_but_keeps_neighbours(tmp_path):
+    # Regression (QA): INVERT/LOCAL used to replace only the pixels inside the
+    # box, leaving the old draft's letters that stuck out of it.
+    gray = np.full((120, 160), 250, np.uint8)
+    box = Box(20, 20, 70, 100)
+    neighbour = Box(74, 20, 120, 100)
+    draw_letters(gray, (box.x0, box.y0, box.x1, box.y1))
+    draw_letters(gray, (neighbour.x0, neighbour.y0, neighbour.x1, neighbour.y1))
+    cv2.line(gray, (30, 17), (30, 30), 0, 2)  # letter stroke sticking 3 px out of the box
+    test_set = _test_set(tmp_path, gray, box)
+    test_set.records[0].boxes.append(neighbour.as_list())
+    draft, _ = page_mask(gray, [box, neighbour], keep_failed=True)
+    write_image(test_set.mask_path("P"), draft)
+    assert (draft[15:20, 29:32] == TEXT).any()
+
+    apply_box_fix(test_set, "P", 0, BoxFix.LOCAL)
+    mask = cv2.imread(str(test_set.mask_path("P")), cv2.IMREAD_GRAYSCALE)
+    assert not (mask[15:20, 29:32] == TEXT).any()  # stale draft outside the box is gone
+    inside_neighbour = (slice(neighbour.y0, neighbour.y1), slice(neighbour.x0, neighbour.x1))
+    assert np.array_equal(mask[inside_neighbour], draft[inside_neighbour])
+
+
+def test_build_test_set_keeps_letters_that_reach_into_a_gutter_sliver(tmp_path):
+    # Regression (QA): sliver pixels were reset to IGNORE after the draft,
+    # wiping letters of a kept box that stick a few pixels into the sliver.
+    from training.detection.export import PageRecord as Record
+    from training.detection.testset import build_test_set
+
+    split = tmp_path / "export" / "manga109" / "test"
+    gray = np.full((120, 120), 250, np.uint8)
+    box = Box(16, 20, 60, 100)
+    draw_letters(gray, (box.x0, box.y0, box.x1, box.y1))
+    cv2.line(gray, (12, 40), (24, 40), 0, 2)  # stroke reaching 4 px left of the box
+    exported = np.zeros_like(gray)
+    exported[0:120, 0:15] = 128  # gutter sliver of a box cut by the spread split
+    write_image(split / "images" / "P.jpg", gray)
+    write_image(split / "masks" / "P.png", exported)
+    record = Record(id="P", image="images/P.jpg", mask="masks/P.png", source="manga109",
+                    width=120, height=120, boxes=[box.as_list()], texts=["t"],
+                    box_status=["pass"], book="B", index=0, side="R")
+    (split / "labels.jsonl").write_text(record.to_json() + "\n", encoding="utf-8")
+    test_set = build_test_set(tmp_path / "export", count=1)
+    mask = cv2.imread(str(test_set.mask_path("P")), cv2.IMREAD_GRAYSCALE)
+    assert (mask[39:42, 12:15] == TEXT).any()
+    assert (mask[100:120, 0:15] == 128).all()  # the rest of the sliver stays ignore

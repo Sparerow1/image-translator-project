@@ -35,7 +35,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .automask import BACKGROUND, TEXT, AutoMaskConfig, MaskStatus, box_mask, page_mask
+from .automask import (
+    BACKGROUND,
+    IGNORE,
+    TEXT,
+    AutoMaskConfig,
+    MaskStatus,
+    box_mask,
+    page_mask,
+)
 from .export import PageRecord, read_gray, read_labels, write_image
 from .manga109 import Box
 
@@ -166,11 +174,12 @@ def build_test_set(export_dir: Path, out: Path | None = None, *,
     for record in records:
         gray = read_gray(split_dir / record.image)
         boxes = [Box(*box) for box in record.boxes]
-        # Gutter slivers (ignore regions in the export) stay ignore.
+        # Gutter slivers (ignore regions in the export) stay ignore, except
+        # where a kept box's letters stick out into them (TEXT wins).
         exported = read_gray(split_dir / record.mask)
         mask, results = page_mask(gray, boxes, config=config, keep_failed=True)
-        sliver = (exported == 128) & ~_inside_any(boxes, mask.shape)
-        mask[sliver] = 128
+        sliver = (exported == IGNORE) & ~_inside_any(boxes, mask.shape) & (mask != TEXT)
+        mask[sliver] = IGNORE
         record.box_status = [result.status.value for result in results]
         (out / "images").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(split_dir / record.image, out / "images" / f"{record.id}.jpg")
@@ -229,14 +238,19 @@ def apply_box_fix(test_set: TestSet, page_id: str, box_index: int, fix: BoxFix,
     if fix in (BoxFix.INVERT, BoxFix.LOCAL):
         gray = read_gray(test_set.image_path(page_id))
         mask = read_gray(test_set.mask_path(page_id))
+        # Remove this box's own draft letters (they may stick a few pixels out
+        # of the box) without touching letters of neighbouring boxes.
+        draft = box_mask(gray, box, config)
+        r = draft.region
+        mask[r.y0:r.y1, r.x0:r.x1][draft.mask == TEXT] = BACKGROUND
+        new = np.zeros_like(mask)
         if fix is BoxFix.INVERT:
             result = box_mask(255 - gray, box, config)
-            new = np.zeros_like(mask)
             r = result.region
             new[r.y0:r.y1, r.x0:r.x1] = result.mask
         else:
             new = local_threshold_mask(gray, box, config)
-        mask[box.y0:box.y1, box.x0:box.x1] = new[box.y0:box.y1, box.x0:box.x1]
+        np.maximum(mask, np.where(new == TEXT, TEXT, BACKGROUND).astype(np.uint8), out=mask)
         write_image(test_set.mask_path(page_id), mask)
     if fix is BoxFix.MANUAL:
         if box_index not in review.flagged:
