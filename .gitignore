@@ -27,3 +27,7 @@ tests/fixtures/**/manifest.local.json
 # User-supplied fonts (never committed; see docs/DECISIONS.md D8)
 image_translator/resources/fonts/*
 !image_translator/resources/fonts/README.md
+
+# Manga109 dataset (academic-only licence, no redistribution; see docs/DECISIONS.md D9)
+Manga109*/
+**/Manga109*/
