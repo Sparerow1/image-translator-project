@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-16 (custom training deferred, D9).*
+*Last updated 2026-12-19 (custom detector planning, D10).*
 
 - **Where we are:** roadmap steps 0–7 are done. The full upstream model
   chain is wired:
@@ -35,9 +35,11 @@ decided lives in `docs/DECISIONS.md`.
   white bubbles, LaMa only on textured art); cache the LaMa model across
   jobs; download progress bar/cancel. See "Remaining work" for the full
   follow-up lists.
-- **Later (not now):** custom models will be trained from scratch in the
-  future (D9). The user has the raw Manga109 data locally; the old pod was
-  wiped on 2026-12-16.
+- **Custom models (D9, D10):** planning has started with the **text
+  detector**: boxes + pixel mask, code in `training/`, trained on a rented
+  GPU. Still open: how mask labels are made, SFX handling, and weight
+  distribution (deferred). No training code yet. The Manga109 folder is
+  git-ignored.
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
 ## Status summary
@@ -296,6 +298,17 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-19 — Custom text detector planning (D10)
+
+- No app code changed. `.gitignore` now ignores the local `Manga109*/` folder
+  (it sat untracked inside the public repo).
+- Checked the local Manga109 v2026 copy: 109 books, 10,619 two-page spreads,
+  159,598 text boxes, 63,726 COO SFX polygons, no pixel masks. About 84% of
+  sampled text is on plain white background.
+- Decided (D10): detector outputs boxes + pixel mask; training code in
+  `training/`; training on a rented GPU. Open: mask-label sources, SFX,
+  weight distribution.
 
 ### 2026-12-16 — Custom training deferred; pod wiped (D9)
 

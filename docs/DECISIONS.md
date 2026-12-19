@@ -10,6 +10,54 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
+## D10 — Custom text detector: plan (in progress)
+
+**Status:** Partly decided (2026-12-19). Open items listed below. Builds on
+D9 (training deferred, restarts from raw Manga109).
+
+### Context
+
+The user started planning the first custom model: text detection, trained
+on the local full Manga109 v2026 release (109 books, 10,619 two-page spread
+images of 1654x1170, 159,598 text boxes with transcriptions, 63,726 COO SFX
+polygons, no pixel-level text masks). A sample of 5,309 boxes over 327
+images found about 84% of text on plain white backgrounds and 16% on
+art or screentone.
+
+### Decided
+
+- **Model outputs: boxes + pixel text mask** (option B of boxes only /
+  boxes + mask / boxes + mask + lines). It is a drop-in replacement for
+  CTD's `detect_with_mask`. Design: shared backbone (ResNet-34 class) with a
+  feature pyramid, an anchor-free box head and a U-Net-style mask head.
+  The backbone is shared so a line head can be added later without
+  starting over. Written from scratch with permissive libraries only (D3:
+  no CTD code, no Ultralytics/AGPL). Export to ONNX that runs in `cv2.dnn`.
+- **Training code lives in `training/` in this repo** (MIT). The dataset,
+  generated labels and checkpoints are never committed.
+- **Compute: a rented GPU** (e.g. RunPod) for training runs. The local
+  RTX 3060 Laptop (6 GB) is for small smoke runs only.
+- **The Manga109 folder is git-ignored** (`.gitignore`, 2026-12-19): its
+  licence is academic-only with no transfer to third parties, and the repo
+  is public.
+
+### Open
+
+- How mask labels are made (auto masks from boxes / synthetic text /
+  CTD pseudo-labels / a hand-painted test set).
+- SFX: a separate class from COO, dialogue only, or merged.
+- How trained weights reach users (opt-in download / private only).
+  The user chose to decide this later. Full Manga109 is academic-only.
+
+### Consequences
+
+- Splits are by book (~87 / 11 / 11), not by page (lesson from D9).
+- A custom detector becomes the default only if it matches or beats CTD on
+  the same held-out pages (box F1, mask quality, OCR error, CPU speed).
+  Until then CTD stays the default.
+
+---
+
 ## D9 — Custom models: deferred to the future, not ruled out
 
 **Status:** Decided (2026-12-16). Amends D2.
