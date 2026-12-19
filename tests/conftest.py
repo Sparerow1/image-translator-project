@@ -220,3 +220,81 @@ def _no_real_weight_downloads(monkeypatch):
         raise OSError(f"network disabled in tests: {url}")
 
     monkeypatch.setattr(weights, "_default_opener", _blocked)
+
+
+# --- Detector training data (training/detection, D10) -----------------------
+
+def draw_letters(gray, box, *, value=0, rows=3, cols=2):
+    """Draw letter-like strokes (small bars and a cross) inside ``box``."""
+    import cv2
+
+    x0, y0, x1, y1 = box
+    cw, ch = (x1 - x0) / cols, (y1 - y0) / rows
+    for r in range(rows):
+        for c in range(cols):
+            cx, cy = int(x0 + cw * (c + 0.5)), int(y0 + ch * (r + 0.5))
+            sx, sy = int(cw * 0.3), int(ch * 0.3)
+            cv2.line(gray, (cx - sx, cy), (cx + sx, cy), value, 2)
+            cv2.line(gray, (cx, cy - sy), (cx, cy + sy), value, 2)
+
+
+def write_fake_manga109(root: Path, books: dict[str, list[list[tuple]]],
+                        size: tuple[int, int] = (400, 200)) -> Path:
+    """Write a tiny Manga109-style folder.
+
+    ``books`` maps a title to its pages; each page is a list of
+    ``(xmin, ymin, xmax, ymax, text, style)`` where ``style`` is ``"plain"``
+    (dark letters on white), ``"tone"`` (letters on dense dots) or
+    ``"inverted"`` (light letters on black). Images are ``size=(w, h)``
+    spreads. Returns ``root``.
+    """
+    import cv2
+    import numpy as np
+
+    width, height = size
+    (root / "annotations").mkdir(parents=True, exist_ok=True)
+    (root / "books.txt").write_text("\n".join(books) + "\n", encoding="utf-8")
+    for book, pages in books.items():
+        (root / "images" / book).mkdir(parents=True, exist_ok=True)
+        xml = [f'<book title="{book}"><pages>']
+        for index, texts in enumerate(pages):
+            gray = np.full((height, width), 250, np.uint8)
+            xml.append(f'<page index="{index}" width="{width}" height="{height}">')
+            for n, (x0, y0, x1, y1, text, style) in enumerate(texts):
+                if style == "tone":
+                    gray[y0:y1:3, x0:x1:3] = 60
+                    gray[y0 + 1:y1:3, x0 + 1:x1:3] = 60
+                    draw_letters(gray, (x0, y0, x1, y1))
+                elif style == "inverted":
+                    gray[y0:y1, x0:x1] = 10
+                    draw_letters(gray, (x0, y0, x1, y1), value=245)
+                else:
+                    draw_letters(gray, (x0, y0, x1, y1))
+                xml.append(f'<text id="{index:04d}{n:02d}" xmin="{x0}" ymin="{y0}" '
+                           f'xmax="{x1}" ymax="{y1}">{text}</text>')
+            xml.append("</page>")
+            cv2.imwrite(str(root / "images" / book / f"{index:03d}.jpg"), gray,
+                        [cv2.IMWRITE_JPEG_QUALITY, 100])
+        xml.append("</pages></book>")
+        (root / "annotations" / f"{book}.xml").write_text("".join(xml), encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def fake_manga109(tmp_path):
+    """A 5-book fake Manga109 folder; every book has 2 spreads with text.
+
+    Each spread has a plain box on its right page and, on its left page,
+    a plain box plus one ``tone`` box (expected to fail the auto-mask check).
+    """
+    books = {}
+    for b in range(5):
+        pages = []
+        for p in range(2):
+            pages.append([
+                (250, 40, 290, 120, f"右{b}{p}テキスト", "plain"),
+                (40, 30, 80, 110, f"左{b}{p}です", "plain"),
+                (100, 100, 160, 170, "トーン", "tone"),
+            ])
+        books[f"Book{b}"] = pages
+    return write_fake_manga109(tmp_path / "Manga109", books)
