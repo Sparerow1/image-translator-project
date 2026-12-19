@@ -1,0 +1,338 @@
+"""Synthetic training pages: real Manga109 pages plus drawn-on text (D10).
+
+Auto masks can't label text over art or screentone (those boxes are
+*ignore*). Synthetic text fills that gap: we draw Japanese text onto empty
+areas of real exported pages, so the mask is known exactly, including on
+busy art.
+
+Each synthetic page starts from an exported page (keeping its real boxes
+and mask) and adds a few text blocks where the page has no labels. A block
+is one or more columns (or rows) of text with a random font, size and
+style:
+
+- ``plain``: black letters; sometimes inside a drawn white bubble;
+- ``outlined``: black letters with a white outline (common on art);
+- ``inverted``: white letters with a black outline;
+- ``hollow``: paper-coloured letters with a thin black outline.
+
+The mask marks everything the text drew (letters and their outline), not
+the bubble. Text comes from the transcriptions of the same split, so there
+is no leakage from val/test books.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import random
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import cv2
+import numpy as np
+from fontTools.ttLib import TTFont
+from PIL import Image, ImageDraw, ImageFont
+
+from .automask import BACKGROUND, TEXT
+from .export import PageRecord, read_gray, read_labels, write_image
+from .manga109 import Box
+
+logger = logging.getLogger(__name__)
+
+STYLES = ("plain", "outlined", "inverted", "hollow")
+_HIRAGANA = "".join(chr(c) for c in range(0x3042, 0x3094))
+
+
+@dataclass(frozen=True, slots=True)
+class SyntheticConfig:
+    """Tunables for :func:`make_synthetic_page`."""
+
+    blocks: tuple[int, int] = (2, 6)
+    """Min/max text blocks added per page."""
+    font_px: tuple[int, int] = (14, 64)
+    chars_per_line: tuple[int, int] = (3, 10)
+    lines: tuple[int, int] = (1, 5)
+    vertical_prob: float = 0.8
+    style_weights: tuple[float, float, float, float] = (0.35, 0.35, 0.15, 0.15)
+    """Weights for :data:`STYLES`."""
+    bubble_prob: float = 0.4
+    """Chance a ``plain`` block gets a drawn white bubble behind it."""
+    furigana_prob: float = 0.25
+    rotation_deg: float = 8.0
+    rotation_prob: float = 0.3
+    blur_prob: float = 0.4
+    jpeg_quality: tuple[int, int] = (70, 95)
+    placement_tries: int = 40
+    margin_px: int = 6
+    min_contrast: float = 80.0
+    """Minimum gap between a block's outer colour and the background under it."""
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedBlock:
+    """One drawn text block, before it is placed on a page.
+
+    ``fill`` and ``stroke`` are coverage maps (0..1) of the letters and of
+    letters plus outline. ``text`` is what was drawn.
+    """
+
+    fill: np.ndarray
+    stroke: np.ndarray
+    fill_value: int
+    stroke_value: int
+    text: str
+
+
+@lru_cache(maxsize=64)
+def font_charset(font_path: Path) -> frozenset[str]:
+    """Return the characters ``font_path`` can draw."""
+    with TTFont(str(font_path), fontNumber=0, lazy=True) as font:
+        return frozenset(chr(code) for code in font.getBestCmap())
+
+
+def usable_text(text: str, charset: frozenset[str]) -> str:
+    """Drop whitespace and characters the font can't draw."""
+    return "".join(ch for ch in text if not ch.isspace() and ch in charset)
+
+
+def wrap(text: str, per_line: int, max_lines: int) -> list[str]:
+    """Cut ``text`` into at most ``max_lines`` chunks of ``per_line`` characters."""
+    lines = [text[i:i + per_line] for i in range(0, len(text), per_line)]
+    return lines[:max_lines]
+
+
+def _draw_layer(size: tuple[int, int], placements: list[tuple[tuple[float, float], str,
+                ImageFont.FreeTypeFont]], direction: str, stroke_px: int) -> np.ndarray:
+    layer = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(layer)
+    for xy, text, font in placements:
+        draw.text(xy, text, font=font, fill=255, direction=direction,
+                  stroke_width=stroke_px, stroke_fill=255)
+    return np.asarray(layer, dtype=np.float32) / 255.0
+
+
+def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: bool,
+                 style: str, rng: random.Random, furigana_prob: float = 0.0,
+                 rotation: float = 0.0) -> RenderedBlock:
+    """Draw ``lines`` as one text block and return its coverage maps.
+
+    Vertical blocks run top to bottom, columns right to left (Japanese
+    order). Furigana, when added, is a short column of small kana to the
+    right of a main column.
+    """
+    if style not in STYLES:
+        raise ValueError(f"Unknown style: {style}")
+    font = ImageFont.truetype(str(font_path), font_px)
+    charset = font_charset(font_path)
+    small_px = max(8, font_px * 45 // 100)
+    small = ImageFont.truetype(str(font_path), small_px)
+    stroke_px = 0 if style == "plain" else max(1, round(font_px * rng.uniform(0.06, 0.16)))
+    if style == "hollow":
+        stroke_px = max(1, round(font_px * 0.05))
+    step = round(font_px * rng.uniform(1.25, 1.6))
+    longest = max(len(line) for line in lines)
+    pad = stroke_px + small_px + 4
+    if vertical:
+        size = (step * len(lines) + small_px + 2 * pad, round(font_px * 1.1 * longest) + 2 * pad)
+    else:
+        size = (round(font_px * 1.1 * longest) + 2 * pad, step * len(lines) + 2 * pad)
+    placements = []
+    drawn = []
+    for i, line in enumerate(lines):
+        if vertical:
+            x = size[0] - pad - small_px - step * (i + 1) + (step - font_px) / 2
+            placements.append(((x, pad), line, font))
+            if rng.random() < furigana_prob:
+                kana = usable_text("".join(rng.choice(_HIRAGANA) for _ in range(4)), charset)
+                if kana:
+                    placements.append(((x + font_px + 1, pad + font_px * 0.3),
+                                       kana[:rng.randint(1, 4)], small))
+        else:
+            placements.append(((pad, pad + step * i), line, font))
+        drawn.append(line)
+    direction = "ttb" if vertical else "ltr"
+    fill = _draw_layer(size, placements, direction, 0)
+    stroke = _draw_layer(size, placements, direction, stroke_px) if stroke_px else fill.copy()
+    if rotation:
+        fill, stroke = (_rotate(layer, rotation) for layer in (fill, stroke))
+    ys, xs = np.nonzero(stroke > 0.02)
+    if ys.size == 0:
+        raise ValueError("Nothing was drawn (font lacks every character?)")
+    crop = (slice(ys.min(), ys.max() + 1), slice(xs.min(), xs.max() + 1))
+    fill_value, stroke_value = {
+        "plain": (0, 0),
+        "outlined": (rng.randint(0, 30), 255),
+        "inverted": (255, rng.randint(0, 30)),
+        "hollow": (255, rng.randint(0, 40)),
+    }[style]
+    return RenderedBlock(fill[crop], stroke[crop], fill_value, stroke_value, "".join(drawn))
+
+
+def _rotate(layer: np.ndarray, degrees: float) -> np.ndarray:
+    image = Image.fromarray((layer * 255).astype(np.uint8))
+    rotated = image.rotate(degrees, resample=Image.BILINEAR, expand=True)
+    return np.asarray(rotated, dtype=np.float32) / 255.0
+
+
+def composite(gray: np.ndarray, mask: np.ndarray, block: RenderedBlock,
+              x: int, y: int) -> Box:
+    """Draw ``block`` onto ``gray`` at ``(x, y)`` and mark it in ``mask``.
+
+    Returns the block's box in page coordinates.
+    """
+    h, w = block.stroke.shape
+    region = gray[y:y + h, x:x + w].astype(np.float32)
+    region = region * (1 - block.stroke) + block.stroke_value * block.stroke
+    region = region * (1 - block.fill) + block.fill_value * block.fill
+    gray[y:y + h, x:x + w] = np.clip(region + 0.5, 0, 255).astype(np.uint8)
+    mask[y:y + h, x:x + w][block.stroke > 0.5] = TEXT
+    return Box(x, y, x + w, y + h)
+
+
+def is_visible(background: np.ndarray, block: RenderedBlock,
+               config: SyntheticConfig) -> bool:
+    """Return whether ``block`` would stand out from ``background``.
+
+    A block's outermost colour (its outline, or its letters when it has no
+    outline) must differ from the average background under it by at least
+    ``min_contrast``; otherwise the mask would mark text nobody can see.
+    """
+    outer = block.stroke > 0.5
+    if not outer.any():
+        return False
+    mean = float(background[outer].mean())
+    return abs(mean - block.stroke_value) >= config.min_contrast
+
+
+def draw_bubble(gray: np.ndarray, footprint: Box, rng: random.Random) -> None:
+    """Draw a white speech bubble (black border) filling ``footprint``."""
+    center = ((footprint.x0 + footprint.x1) // 2, (footprint.y0 + footprint.y1) // 2)
+    axes = (footprint.width // 2 - 1, footprint.height // 2 - 1)
+    cv2.ellipse(gray, center, axes, 0, 0, 360, 255, thickness=-1)
+    cv2.ellipse(gray, center, axes, 0, 0, 360, rng.randint(0, 40),
+                thickness=rng.randint(2, 4), lineType=cv2.LINE_AA)
+
+
+def find_free_spot(occupied: np.ndarray, size: tuple[int, int], rng: random.Random,
+                   tries: int) -> tuple[int, int] | None:
+    """Return a top-left ``(x, y)`` where a ``size=(h, w)`` box hits no occupied pixel."""
+    page_h, page_w = occupied.shape
+    h, w = size
+    if h >= page_h or w >= page_w:
+        return None
+    for _ in range(tries):
+        x, y = rng.randint(0, page_w - w), rng.randint(0, page_h - h)
+        if not occupied[y:y + h, x:x + w].any():
+            return x, y
+    return None
+
+
+def degrade(gray: np.ndarray, rng: random.Random, config: SyntheticConfig) -> np.ndarray:
+    """Blur a little and re-encode as JPEG so drawn text looks scanned like the page."""
+    if rng.random() < config.blur_prob:
+        gray = cv2.GaussianBlur(gray, (0, 0), rng.uniform(0.3, 0.8))
+    quality = rng.randint(*config.jpeg_quality)
+    buffer = io.BytesIO()
+    Image.fromarray(gray).save(buffer, format="JPEG", quality=quality)
+    return np.asarray(Image.open(buffer).convert("L"))
+
+
+def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
+                        fonts: list[Path], rng: random.Random,
+                        config: SyntheticConfig | None = None
+                        ) -> tuple[np.ndarray, np.ndarray, list[Box], list[str]]:
+    """Add synthetic text blocks to one exported page.
+
+    Returns:
+        ``(gray, mask, new_boxes, new_texts)``; ``gray``/``mask`` include the
+        page's real content and labels, the lists hold only the added blocks.
+    """
+    config = config or SyntheticConfig()
+    gray = read_gray(base_dir / base.image)
+    mask = read_gray(base_dir / base.mask)
+    occupied = mask != BACKGROUND
+    for x0, y0, x1, y1 in base.boxes:
+        occupied[y0:y1, x0:x1] = True
+    boxes: list[Box] = []
+    texts: list[str] = []
+    for _ in range(rng.randint(*config.blocks)):
+        font_path = rng.choice(fonts)
+        text = usable_text(rng.choice(corpus), font_charset(font_path))
+        if not text:
+            continue
+        lines = wrap(text, rng.randint(*config.chars_per_line), rng.randint(*config.lines))
+        style = rng.choices(STYLES, weights=config.style_weights)[0]
+        rotation = rng.uniform(-config.rotation_deg, config.rotation_deg) \
+            if rng.random() < config.rotation_prob else 0.0
+        block = render_block(lines, font_path, rng.randint(*config.font_px),
+                             vertical=rng.random() < config.vertical_prob, style=style,
+                             rng=rng, furigana_prob=config.furigana_prob, rotation=rotation)
+        bubble = style == "plain" and rng.random() < config.bubble_prob
+        h, w = block.stroke.shape
+        grow = (round(h * 0.25) + 8, round(w * 0.35) + 8) if bubble else (0, 0)
+        footprint = (h + 2 * grow[0] + 2 * config.margin_px,
+                     w + 2 * grow[1] + 2 * config.margin_px)
+        spot = find_free_spot(occupied, footprint, rng, config.placement_tries)
+        if spot is None:
+            continue
+        fx, fy = spot
+        x, y = fx + config.margin_px + grow[1], fy + config.margin_px + grow[0]
+        if not bubble and not is_visible(gray[y:y + h, x:x + w], block, config):
+            continue
+        occupied[fy:fy + footprint[0], fx:fx + footprint[1]] = True
+        if bubble:
+            draw_bubble(gray, Box(fx + config.margin_px, fy + config.margin_px,
+                                  fx + footprint[1] - config.margin_px,
+                                  fy + footprint[0] - config.margin_px), rng)
+        boxes.append(composite(gray, mask, block, x, y))
+        texts.append(block.text)
+    return degrade(gray, rng, config), mask, boxes, texts
+
+
+def make_synthetic_set(export_dir: Path, out: Path, count: int, fonts: list[Path], *,
+                       split: str = "train", seed: int = 0,
+                       config: SyntheticConfig | None = None) -> int:
+    """Write ``count`` synthetic pages built from the exported ``split``.
+
+    Reads ``export_dir/manga109/<split>/labels.jsonl`` and writes
+    ``out/synthetic/<split>/{images,masks,labels.jsonl}``.
+
+    Returns:
+        The number of synthetic text blocks drawn.
+
+    Raises:
+        ValueError: if there are no fonts or no exported pages/text.
+    """
+    if not fonts:
+        raise ValueError("No fonts given (run the fonts download first)")
+    base_dir = export_dir / "manga109" / split
+    records = read_labels(base_dir / "labels.jsonl")
+    corpus = [text for record in records for text in record.texts if len(text.strip()) > 1]
+    if not records or not corpus:
+        raise ValueError(f"No exported pages or text in {base_dir}")
+    split_dir = out / "synthetic" / split
+    lines = []
+    blocks = 0
+    for n in range(count):
+        rng = random.Random(seed * 1_000_003 + n)
+        base = rng.choice(records)
+        gray, mask, boxes, texts = make_synthetic_page(base, base_dir, corpus, fonts, rng,
+                                                       config)
+        sid = f"syn_{n:06d}"
+        record = PageRecord(
+            id=sid, image=f"images/{sid}.jpg", mask=f"masks/{sid}.png", source="synthetic",
+            width=gray.shape[1], height=gray.shape[0],
+            boxes=base.boxes + [box.as_list() for box in boxes],
+            texts=base.texts + texts,
+            box_status=base.box_status + ["pass"] * len(boxes),
+            book=base.book, index=base.index, side=base.side,
+        )
+        write_image(split_dir / record.image, gray)
+        write_image(split_dir / record.mask, mask)
+        lines.append(record.to_json() + "\n")
+        blocks += len(boxes)
+    split_dir.mkdir(parents=True, exist_ok=True)
+    (split_dir / "labels.jsonl").write_text("".join(lines), encoding="utf-8")
+    logger.info("Wrote %d synthetic pages with %d text blocks to %s", count, blocks, split_dir)
+    return blocks
