@@ -151,7 +151,9 @@ def export_manga109(root: Path, out: Path, *, splits: Splits | None = None,
     """Export the whole dataset (or ``books``) into ``out``.
 
     Splits are read from ``out/splits.json`` when present (so re-exports and
-    the test set reuse them), else made from all books and saved there.
+    the test set reuse them), else made from all books and saved there. An
+    existing ``labels.jsonl`` is merged: records of books exported this time
+    are replaced, the others kept.
 
     Returns:
         The summary dict also written to ``manga109/summary.json``.
@@ -174,9 +176,15 @@ def export_manga109(root: Path, out: Path, *, splits: Splits | None = None,
         logger.info("Exported %s: %d pages", book, len(records))
     summary: dict = {}
     for name, records in by_split.items():
+        split_dir = out / "manga109" / name
+        labels = split_dir / "labels.jsonl"
+        if labels.is_file():
+            # Merge: keep records of books not re-exported this time, so a
+            # partial export (``books=``) never drops the rest of the split.
+            redone = {book for _, book, _ in jobs}
+            records = [r for r in read_labels(labels) if r.book not in redone] + records
         if not records:
             continue
-        split_dir = out / "manga109" / name
         split_dir.mkdir(parents=True, exist_ok=True)
         records.sort(key=lambda record: record.id)
         (split_dir / "labels.jsonl").write_text(

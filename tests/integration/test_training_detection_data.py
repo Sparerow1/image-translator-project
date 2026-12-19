@@ -161,3 +161,15 @@ def test_cli_synthetic_without_fonts_fails_clearly(tmp_path, capsys):
     code = cli_main(["synthetic", "--out", str(tmp_path), "--font-dir", str(tmp_path / "none")])
     assert code == 1
     assert "fonts" in capsys.readouterr().err
+
+
+def test_partial_re_export_keeps_the_other_books(exported, fake_manga109, splits):
+    # Regression (QA): exporting only some books used to replace the whole
+    # split's labels.jsonl with just those books.
+    out, summary = exported
+    book = splits.train[0]
+    again = export_manga109(fake_manga109, out, splits=splits, books=[book])
+    records = read_labels(out / "manga109" / "train" / "labels.jsonl")
+    assert {r.book for r in records} == set(splits.train)
+    assert again["train"] == summary["train"]
+    assert len({r.id for r in records}) == len(records)
