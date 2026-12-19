@@ -37,6 +37,11 @@ art or screentone.
   generated labels and checkpoints are never committed.
 - **Compute: a rented GPU** (e.g. RunPod) for training runs. The local
   RTX 3060 Laptop (6 GB) is for small smoke runs only.
+- **Dialogue only, no SFX for now** (2026-12-19). Train on Manga109's text
+  boxes, which cover dialogue, thoughts and narration. COO's sound-effect
+  outlines are not used yet. Only 68 of 61,465 COO regions overlap a
+  Manga109 text box, so the model will learn to treat SFX as background, as
+  CTD does today. An SFX class can be added later.
 - **The Manga109 folder is git-ignored** (`.gitignore`, 2026-12-19): its
   licence is academic-only with no transfer to third parties, and the repo
   is public.
@@ -45,7 +50,6 @@ art or screentone.
 
 - How mask labels are made (auto masks from boxes / synthetic text /
   CTD pseudo-labels / a hand-painted test set).
-- SFX: a separate class from COO, dialogue only, or merged.
 - How trained weights reach users (opt-in download / private only).
   The user chose to decide this later. Full Manga109 is academic-only.
 
