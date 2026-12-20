@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-19 (detector training data, D10 steps 1–3).*
+*Last updated 2026-12-20 (detector test-set review, D10 step 3).*
 
 - **Where we are:** roadmap steps 0–7 are done. The full upstream model
   chain is wired:
@@ -40,9 +40,16 @@ decided lives in `docs/DECISIONS.md`.
   - full Manga109 export in `~/datasets/manga109-detector`, 96% of boxes
     with an auto mask;
   - the synthetic page maker and its 13 OFL fonts;
-  - a 200-page test set. Claude's first pass is done; **the user's final
-    check is next**: `python -m training.detection review`, with 39 boxes
-    on 22 pages needing the brush, then approve all 200.
+  - a 200-page test set. The user reviewed all 200 on 2026-12-20. Claude's
+    check sent **10 pages back** after a screentone clean-up. 190 are
+    approved and 10 are `checked`. **Next for the user:** re-check those 10
+    (`python -m training.detection review` opens on them), erase leftover
+    dots, and approve. The test set is only needed for the final comparison
+    with CTD, so this doesn't block step 4.
+  - Still in approved pages, left as they are by the user's choice: broad
+    paint over whole text areas on 5 pages, and painted text that has no
+    Manga109 box on 15 pages. Decide before scoring: shrink the paint to
+    the ink, or mark unboxed text `IGNORE`.
 
   After that: the model and training code (step 4, rented GPU), then
   comparing it with CTD. Still open: how users get the weights (deferred).
@@ -320,6 +327,27 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-20 — Detector test set: checking the user's review (D10)
+
+- The user approved all 200 test pages. Claude compared every mask with
+  its draft:
+  - 21 pages were edited, and the edits only add pixels;
+  - 6 of the 22 brush pages were edited;
+  - the paint is broad on 5 pages;
+  - text without a box was painted on 15 pages;
+  - about 10 pages still had screentone marked as letters.
+- The user chose to fix only the screentone. New `BoxFix.TONE` /
+  `remove_tone` removes tiny shapes without a solid-paper ring, and new
+  `TestSet.reopen` sends a page back to `checked` with framed boxes.
+- QA first FAILED the real-data run: a "solid blob" thickness rule had
+  deleted real kanji (信, 啓, 大). The rule was removed, with a regression
+  test, and the pages were redone from the backup. On the second pass QA
+  PASSED: 401 tests, and no removed piece of 12 px or more on any page.
+- Real data: 21 boxes on 10 pages cleaned and sent back (190 approved,
+  10 checked). Backup at
+  `~/datasets/manga109-detector/testset-backup-2026-12-20-*`.
+- Commits: 0e595fa, b402500, 4cd258b, plus docs.
 
 ### 2026-12-19 — Detector training data: steps 1–3 (D10)
 

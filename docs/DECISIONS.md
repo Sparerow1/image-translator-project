@@ -63,11 +63,20 @@ art or screentone.
 - **The Manga109 folder is git-ignored** (`.gitignore`, 2026-12-19): its
   licence is academic-only with no transfer to third parties, and the repo
   is public.
+- **Test-set review fixes (2026-12-20):** after the user's review, the user
+  chose to fix only the screentone left in masks. Claude removes single
+  tone dots automatically and sends those pages back for the user to
+  re-check. A cleaning step may only remove shapes smaller than a letter
+  fragment (under 12 px); it must never delete letters.
 
 ### Open
 
 - How trained weights reach users (opt-in download / private only).
   The user chose to decide this later. Full Manga109 is academic-only.
+- Before scoring against CTD, decide what to do with two things still in
+  approved test pages: paint that covers whole text areas (5 pages), and
+  painted text that has no Manga109 box (15 pages). Options: shrink the
+  paint to the ink, and mark unboxed text `IGNORE`.
 
 ### Consequences
 
