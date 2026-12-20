@@ -207,3 +207,20 @@ def test_finetune_run_with_hints_picks_best_by_score_v2(data_dir, tmp_path):
     config.select_by = "nonsense"
     with pytest.raises(ValueError, match="select_by"):
         train(config)
+
+
+def test_resuming_a_run_ignores_init_from(data_dir, tmp_path):
+    first = tmp_path / "v1"
+    train(_config(data_dir, first, epochs=1))
+    other = tmp_path / "other"
+    train(_config(data_dir, other, epochs=1))
+    config = _config(data_dir, first, epochs=2)
+    config.init_from = str(other / "best.pt")
+    before = torch.load(first / "last.pt", weights_only=False)
+    train(config)                                    # resumes epoch 1 from v1/last.pt
+    after = torch.load(first / "last.pt", weights_only=False)
+    assert after["epoch"] == 1 and after["step"] == 2 * before["step"]
+    # Had init_from been applied, training would have restarted at epoch 0.
+    lines = (first / "metrics.jsonl").read_text().splitlines()
+    epochs = [json.loads(line)["validation"]["epoch"] for line in lines if "validation" in line]
+    assert epochs == [0, 1]

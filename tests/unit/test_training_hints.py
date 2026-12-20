@@ -53,9 +53,10 @@ def test_a_found_block_outside_every_label_becomes_a_padded_region():
 def test_a_found_block_on_labelled_text_is_not_a_region():
     found = np.array([[48, 98, 82, 202], [55, 120, 120, 180]], np.float32)
     # The second box is about half on the label: still mostly labelled text.
-    regions = unboxed_regions(found, [[50, 100, 80, 200]], (400, 300))
-    assert regions == [] or all(r[0] > 80 for r in regions)
-    assert unboxed_regions(found[:1], [[50, 100, 80, 200]], (400, 300)) == []
+    assert unboxed_regions(found, [[50, 100, 80, 200]], (400, 300)) == []
+    # Mostly off the label (only ~15% on it): unlabelled text, kept.
+    beside = np.array([[75, 120, 140, 180]], np.float32)
+    assert unboxed_regions(beside, [[50, 100, 80, 200]], (400, 300), pad=0) == [[75, 120, 140, 180]]
 
 
 def test_a_found_sound_effect_stays_background():
@@ -155,14 +156,18 @@ def test_augment_page_moves_regions_with_the_same_crop_as_augment():
     gray, mask = _page_with_ink()
     boxes = np.array([[50, 100, 80, 200]], np.float32)
     regions = np.array([[190, 290, 220, 320]], np.float32)
-    config = AugmentConfig(crop=256, long_side=400, scale_range=(1.0, 1.0), blur_probability=0)
-    image, out_mask, out_boxes = augment(gray, mask, boxes, config, random.Random(4))
-    image2, out_mask2, out_boxes2, out_regions = augment_page(gray, mask, boxes, regions,
-                                                              config, random.Random(4))
-    assert np.array_equal(image, image2) and np.array_equal(out_mask, out_mask2)
-    assert np.array_equal(out_boxes, out_boxes2)
-    for x0, y0, x1, y1 in out_regions:   # still on the small ink square, clipped to the crop
-        assert 0 <= x0 < x1 <= 256 and 0 <= y0 < y1 <= 256
+    # Scale 0.5 (long side 400 -> 200) and a crop bigger than the scaled
+    # page: the region is inside the crop, moved by the same scale and offset.
+    config = AugmentConfig(crop=256, long_side=200, scale_range=(1.0, 1.0), blur_probability=0)
+    for seed in range(5):
+        image, out_mask, out_boxes = augment(gray, mask, boxes, config, random.Random(seed))
+        image2, out_mask2, out_boxes2, out_regions = augment_page(gray, mask, boxes, regions,
+                                                                  config, random.Random(seed))
+        assert np.array_equal(image, image2) and np.array_equal(out_mask, out_mask2)
+        assert np.array_equal(out_boxes, out_boxes2)
+        offset = boxes[0] * 0.5 - out_boxes[0]        # [x0, y0, x0, y0] of the crop
+        assert len(out_regions) == 1
+        assert np.allclose(out_regions[0], regions[0] * 0.5 - offset)
 
 
 def test_dataset_marks_hint_regions_dont_know_in_mask_and_box_targets(tmp_path):
