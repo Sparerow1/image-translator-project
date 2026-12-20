@@ -211,8 +211,16 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   - has an undo stack (30 strokes), `paint_line`, `toggle_mask` and
     `undo`.
 - `ReviewWindow(QMainWindow)`:
-  - keys: `P`/`N` previous/next (saves edits first), `A` approve, `M` mask
-    on/off, `[`/`]` brush size (1–60), Ctrl+Z, Ctrl+S;
+  - keys: `P`/`N` previous/next in order (saves edits first), `A` approve,
+    `U` next page to check, `M` mask on/off, `[`/`]` brush size (1–60),
+    Ctrl+Z, Ctrl+S;
+  - `next_pending()` returns the index of the next page after the current
+    one that isn't approved (wrapping), or `None`. `go_to_next_pending()`
+    shows it, or stays put if there is none;
+  - `approve()` jumps to the next page to check. If none is left, it reloads
+    the current page so the old frames clear;
+  - known limit: `save()` writes the window's whole `review.json`, so a
+    window opened earlier can overwrite changes made since;
   - opens at the first page that isn't approved and saves on close;
   - approving clears the page's flags and writes its mask.
 - `gray_to_qimage`, `mask_to_overlay`, `run(root)`.

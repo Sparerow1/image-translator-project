@@ -47,7 +47,9 @@ OneDrive): `splits.json`, `manga109/<split>/`, `synthetic/<split>/` and
 - left-drag paints letters, right-drag erases;
 - `[` / `]` change the brush size, the wheel zooms, middle-drag pans;
 - `M` turns the mask on and off;
-- `A` approves the page and moves on, `N` / `P` go next / previous;
+- `A` approves the page and jumps to the next page that isn't approved
+  (wrapping round to the start); `U` jumps there without approving; `N` / `P`
+  step to the next / previous page in order;
 - Ctrl+Z undoes.
 
 Orange frames mark boxes that still need the brush.
@@ -96,7 +98,15 @@ All code is in `training/detection/`, documented in
     `testset-backup-2026-12-20-review.json`.
   - The pass was run from a short script (`apply_box_fix` + `reopen`).
     There is no CLI or review-tool button for it.
-  - **Status:** 190 `approved`, 10 `checked`.
+  - **Status after the pass:** 190 `approved`, 10 `checked`.
+  - **Re-check (2026-12-20):** a review window that was opened before the
+    pages were sent back overwrote `review.json` when it closed. Claude sent
+    the pages back again. Approve then stepped through pages in order, so
+    the user never reached the 10; it now jumps to the next page to check.
+    The user then approved all 10, but erased nothing and painted over the
+    areas the notes said to erase, possibly because right-drag (erase)
+    doesn't work on their touchpad. Status: 200 `approved`, with the 10
+    pages still needing fixes; see `docs/PROGRESS.md`.
   - **Not fixed, by the user's choice:** on 5 pages the user's paint covers
     whole areas, not just the ink (BurariTessen 099, HealingPlanet 007,
     MemorySeijin 057, ParaisoRoad 035, PrismHeart 035). On 15 pages, text

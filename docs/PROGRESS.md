@@ -40,12 +40,14 @@ decided lives in `docs/DECISIONS.md`.
   - full Manga109 export in `~/datasets/manga109-detector`, 96% of boxes
     with an auto mask;
   - the synthetic page maker and its 13 OFL fonts;
-  - a 200-page test set. The user reviewed all 200 on 2026-12-20. Claude's
-    check sent **10 pages back** after a screentone clean-up. 190 are
-    approved and 10 are `checked`. **Next for the user:** re-check those 10
-    (`python -m training.detection review` opens on them), erase leftover
-    dots, and approve. The test set is only needed for the final comparison
-    with CTD, so this doesn't block step 4.
+  - a 200-page test set, all 200 `approved`, but **10 pages still need
+    fixing**. They were sent back after the tone clean-up, and the user
+    approved them without erasing anything; paint went over the areas
+    meant to be erased. Possible cause: right-drag erase doesn't work on
+    the user's touchpad. **Waiting on the user:** whether right-drag works.
+    Proposed: an eraser toggle (E), a dot eraser and an ink-only brush; then
+    reset the 10 pages to the post-clean-up masks and send them back.
+    Doesn't block step 4.
   - Still in approved pages, left as they are by the user's choice: broad
     paint over whole text areas on 5 pages, and painted text that has no
     Manga109 box on 15 pages. Decide before scoring: shrink the paint to
@@ -327,6 +329,23 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-20 — Review tool: navigation fix (D10)
+
+- The 10 sent-back pages were lost once: a review window opened earlier
+  overwrote `review.json` when it closed. Claude sent them back again.
+- The user reported that Next and Approve didn't reach the 10. Both
+  stepped through pages in order. Approve now jumps (wrapping) to the next
+  page that isn't approved, and the new `U` key does the same without
+  approving. QA PASSED: 403 tests, with regression tests that fail on the
+  old code. QA also found that approving the last page left its frames
+  drawn; fixed, and re-QA PASSED.
+- E2E tests now wait until the window is active before pressing keys. That
+  removed the earlier workaround of calling `approve()` directly.
+- The user then approved all 10 pages, with 0 pixels erased and new paint
+  over the areas the notes said to erase. Waiting on the user's answer
+  about right-drag before any tool or data change.
+- Commits: 6a2747c, 5a026cf, plus docs.
 
 ### 2026-12-20 — Detector test set: checking the user's review (D10)
 
