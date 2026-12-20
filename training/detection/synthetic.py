@@ -290,13 +290,46 @@ def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
     return degrade(gray, rng, config), mask, boxes, texts
 
 
+_WORKER: dict = {}
+
+
+def _init_worker(records: list[PageRecord], base_dir: Path, corpus: list[str],
+                 fonts: list[Path], config: SyntheticConfig | None, split_dir: Path,
+                 seed: int) -> None:
+    _WORKER.update(records=records, base_dir=base_dir, corpus=corpus, fonts=fonts,
+                   config=config, split_dir=split_dir, seed=seed)
+
+
+def _make_one(n: int) -> tuple[str, int]:
+    """Build and write synthetic page ``n``; returns its JSON line and block count."""
+    w = _WORKER
+    rng = random.Random(w["seed"] * 1_000_003 + n)
+    base = rng.choice(w["records"])
+    gray, mask, boxes, texts = make_synthetic_page(base, w["base_dir"], w["corpus"],
+                                                   w["fonts"], rng, w["config"])
+    sid = f"syn_{n:06d}"
+    record = PageRecord(
+        id=sid, image=f"images/{sid}.jpg", mask=f"masks/{sid}.png", source="synthetic",
+        width=gray.shape[1], height=gray.shape[0],
+        boxes=base.boxes + [box.as_list() for box in boxes],
+        texts=base.texts + texts,
+        box_status=base.box_status + ["pass"] * len(boxes),
+        book=base.book, index=base.index, side=base.side,
+    )
+    write_image(w["split_dir"] / record.image, gray)
+    write_image(w["split_dir"] / record.mask, mask)
+    return record.to_json() + "\n", len(boxes)
+
+
 def make_synthetic_set(export_dir: Path, out: Path, count: int, fonts: list[Path], *,
                        split: str = "train", seed: int = 0,
-                       config: SyntheticConfig | None = None) -> int:
+                       config: SyntheticConfig | None = None, workers: int = 1) -> int:
     """Write ``count`` synthetic pages built from the exported ``split``.
 
     Reads ``export_dir/manga109/<split>/labels.jsonl`` and writes
-    ``out/synthetic/<split>/{images,masks,labels.jsonl}``.
+    ``out/synthetic/<split>/{images,masks,labels.jsonl}``. Page ``n`` depends
+    only on ``seed`` and ``n``, so the result is the same for any number of
+    ``workers`` (processes).
 
     Returns:
         The number of synthetic text blocks drawn.
@@ -312,27 +345,18 @@ def make_synthetic_set(export_dir: Path, out: Path, count: int, fonts: list[Path
     if not records or not corpus:
         raise ValueError(f"No exported pages or text in {base_dir}")
     split_dir = out / "synthetic" / split
-    lines = []
-    blocks = 0
-    for n in range(count):
-        rng = random.Random(seed * 1_000_003 + n)
-        base = rng.choice(records)
-        gray, mask, boxes, texts = make_synthetic_page(base, base_dir, corpus, fonts, rng,
-                                                       config)
-        sid = f"syn_{n:06d}"
-        record = PageRecord(
-            id=sid, image=f"images/{sid}.jpg", mask=f"masks/{sid}.png", source="synthetic",
-            width=gray.shape[1], height=gray.shape[0],
-            boxes=base.boxes + [box.as_list() for box in boxes],
-            texts=base.texts + texts,
-            box_status=base.box_status + ["pass"] * len(boxes),
-            book=base.book, index=base.index, side=base.side,
-        )
-        write_image(split_dir / record.image, gray)
-        write_image(split_dir / record.mask, mask)
-        lines.append(record.to_json() + "\n")
-        blocks += len(boxes)
+    args = (records, base_dir, corpus, fonts, config, split_dir, seed)
+    if workers > 1:
+        import multiprocessing
+
+        with multiprocessing.get_context("spawn").Pool(workers, _init_worker, args) as pool:
+            results = pool.map(_make_one, range(count), chunksize=max(1, count // (workers * 8)))
+    else:
+        _init_worker(*args)
+        results = [_make_one(n) for n in range(count)]
     split_dir.mkdir(parents=True, exist_ok=True)
-    (split_dir / "labels.jsonl").write_text("".join(lines), encoding="utf-8")
+    (split_dir / "labels.jsonl").write_text("".join(line for line, _ in results),
+                                            encoding="utf-8")
+    blocks = sum(count for _, count in results)
     logger.info("Wrote %d synthetic pages with %d text blocks to %s", count, blocks, split_dir)
     return blocks

@@ -46,6 +46,13 @@ train-data = [
     "fonttools>=4.40",
     "PySide6>=6.6",
 ]
+train = [
+    # Detector training (training/detection, not shipped with the app; D10).
+    # onnx < 1.18 keeps protobuf < 6, which the cloud providers' Google libs need.
+    "torch>=2.4",
+    "torchvision>=0.19",
+    "onnx>=1.16,<1.18",
+]
 app-all = [
     "image-translator[app,rag,cloud,ocr-manga]",
 ]
