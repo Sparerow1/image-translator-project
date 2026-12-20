@@ -204,16 +204,26 @@ def test_remove_tone_keeps_small_letter_parts_inside_the_halo():
     assert (cleaned[69:72, 131:134] == TEXT).all()
 
 
-def test_remove_tone_drops_a_solid_blob_but_not_the_letters():
+def test_remove_tone_keeps_a_bold_letter_next_to_thin_ones():
+    # Regression: a thickness rule for "solid blobs" removed bold kanji (and
+    # 信 on a real page) in boxes whose other letters are thin.
     gray, box, mask, letters = _toned_page()
-    # A filled black area of the drawing, with paper around it: far thicker
-    # than the letters, like the black patch on PrismHeart__088_L.
-    gray[110:140, 20:50] = 250
-    gray[112:138, 22:48] = 0
-    mask[112:138, 22:48] = TEXT
+    bold = np.zeros_like(letters)
+    bold[118:136, 24:44] = True  # a heavy character, much thicker than the rest
+    gray[cv2.dilate(bold.astype(np.uint8), np.ones((7, 7), np.uint8)) == 1] = 250
+    gray[bold] = 0
+    mask[bold] = TEXT
     cleaned = remove_tone(gray, mask, box)
-    assert (cleaned[112:138, 22:48] != TEXT).all()
+    assert (cleaned[bold] == TEXT).all()
     assert (cleaned[letters] == TEXT).mean() > 0.95
+
+
+def test_remove_tone_only_removes_shapes_smaller_than_tiny_px():
+    gray, box, mask, _ = _toned_page()
+    cleaned = remove_tone(gray, mask, box)
+    removed = ((mask == TEXT) & (cleaned != TEXT)).astype(np.uint8)
+    _, _, stats, _ = cv2.connectedComponentsWithStats(removed, connectivity=8)
+    assert (stats[1:, cv2.CC_STAT_AREA] < 12).all()
 
 
 def test_remove_tone_leaves_other_boxes_and_far_pixels_alone():
