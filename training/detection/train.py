@@ -138,6 +138,8 @@ def train(config: TrainConfig) -> dict:
         optimizer.load_state_dict(state["optimizer"])
         start_epoch, step, best = state["epoch"] + 1, state["step"], state["best"]
         logger.info("Resumed from %s at epoch %d", last, start_epoch)
+        # A fresh seed, so the resumed epochs don't replay epoch 0's order and crops.
+        torch.manual_seed(config.seed * 1_000_003 + start_epoch)
     total = config.epochs * len(loader)
     use_bf16 = device.type == "cuda"
     if device.type == "cuda":
@@ -155,16 +157,16 @@ def train(config: TrainConfig) -> dict:
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_bf16):
                 out = model(images)
             losses = detector_loss(out, boxes, masks, config.loss)
+            if not math.isfinite(float(losses["total"].detach())):
+                raise FloatingPointError(f"Loss is not finite at step {step}: {losses}")
             optimizer.zero_grad(set_to_none=True)
             losses["total"].backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 10.0)
             optimizer.step()
             step += 1
-            if not math.isfinite(float(losses["total"].detach())):
-                raise FloatingPointError(f"Loss is not finite at step {step}: {losses}")
             if step % config.log_every == 0:
                 entry = {"step": step, "epoch": epoch, "lr": optimizer.param_groups[0]["lr"],
-                         **{k: round(float(v), 5) for k, v in losses.items()},
+                         **{k: round(float(v.detach()), 5) for k, v in losses.items()},
                          "pages_per_s": round(config.batch_size * config.log_every
                                               / max(1e-6, time.time() - started), 2)}
                 started = time.time()
