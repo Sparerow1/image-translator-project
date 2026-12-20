@@ -18,6 +18,13 @@ style:
 The mask marks everything the text drew (letters and their outline), not
 the bubble. Text comes from the transcriptions of the same split, so there
 is no leakage from val/test books.
+
+Options aimed at text the detector misses (D10, det-v2):
+
+- ``font_style_weights`` picks fonts by style (e.g. more handwriting);
+- ``big_text_prob`` makes some blocks short titles in large letters;
+- page hints (:mod:`.hints`) mark the base page's unlabelled text as
+  occupied, so drawn text never lands on it.
 """
 
 from __future__ import annotations
@@ -37,6 +44,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .automask import BACKGROUND, TEXT
 from .export import PageRecord, read_gray, read_labels, write_image
+from .fonts import font_style
+from .hints import PageHint
 from .manga109 import Box
 
 logger = logging.getLogger(__name__)
@@ -68,6 +77,14 @@ class SyntheticConfig:
     margin_px: int = 6
     min_contrast: float = 80.0
     """Minimum gap between a block's outer colour and the background under it."""
+    font_style_weights: tuple[tuple[str, float], ...] = ()
+    """``(style, weight)`` pairs for picking fonts by :func:`~.fonts.font_style`;
+    styles not listed weigh 1. Empty: every font equally likely."""
+    big_text_prob: float = 0.0
+    """Chance a block is a short title in large letters."""
+    big_font_px: tuple[int, int] = (72, 160)
+    big_chars: tuple[int, int] = (2, 6)
+    """Characters in a big-text block (one line)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,11 +256,24 @@ def degrade(gray: np.ndarray, rng: random.Random, config: SyntheticConfig) -> np
     return np.asarray(Image.open(buffer).convert("L"))
 
 
+def pick_font(fonts: list[Path], rng: random.Random, config: SyntheticConfig) -> Path:
+    """A random font, weighted by style when ``config.font_style_weights`` is set."""
+    if not config.font_style_weights:
+        return rng.choice(fonts)
+    weights = dict(config.font_style_weights)
+    return rng.choices(fonts, weights=[weights.get(font_style(f), 1.0) for f in fonts])[0]
+
+
 def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
                         fonts: list[Path], rng: random.Random,
-                        config: SyntheticConfig | None = None
+                        config: SyntheticConfig | None = None,
+                        avoid: list[list[int]] | None = None
                         ) -> tuple[np.ndarray, np.ndarray, list[Box], list[str]]:
     """Add synthetic text blocks to one exported page.
+
+    Args:
+        avoid: Extra ``[x0, y0, x1, y1]`` regions to keep free (e.g. the
+            page's unlabelled text from :mod:`.hints`).
 
     Returns:
         ``(gray, mask, new_boxes, new_texts)``; ``gray``/``mask`` include the
@@ -253,20 +283,26 @@ def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
     gray = read_gray(base_dir / base.image)
     mask = read_gray(base_dir / base.mask)
     occupied = mask != BACKGROUND
-    for x0, y0, x1, y1 in base.boxes:
+    for x0, y0, x1, y1 in list(base.boxes) + list(avoid or []):
         occupied[y0:y1, x0:x1] = True
     boxes: list[Box] = []
     texts: list[str] = []
     for _ in range(rng.randint(*config.blocks)):
-        font_path = rng.choice(fonts)
+        font_path = pick_font(fonts, rng, config)
         text = usable_text(rng.choice(corpus), font_charset(font_path))
         if not text:
             continue
-        lines = wrap(text, rng.randint(*config.chars_per_line), rng.randint(*config.lines))
+        big = rng.random() < config.big_text_prob
+        if big:
+            lines = [text[:rng.randint(*config.big_chars)]]
+            font_px = rng.randint(*config.big_font_px)
+        else:
+            lines = wrap(text, rng.randint(*config.chars_per_line), rng.randint(*config.lines))
+            font_px = rng.randint(*config.font_px)
         style = rng.choices(STYLES, weights=config.style_weights)[0]
         rotation = rng.uniform(-config.rotation_deg, config.rotation_deg) \
             if rng.random() < config.rotation_prob else 0.0
-        block = render_block(lines, font_path, rng.randint(*config.font_px),
+        block = render_block(lines, font_path, font_px,
                              vertical=rng.random() < config.vertical_prob, style=style,
                              rng=rng, furigana_prob=config.furigana_prob, rotation=rotation)
         bubble = style == "plain" and rng.random() < config.bubble_prob
@@ -296,10 +332,10 @@ _WORKER: dict = {}
 
 def _init_worker(records: list[PageRecord], base_dir: Path, corpus: list[str],
                  fonts: list[Path], config: SyntheticConfig | None, split_dir: Path,
-                 seed: int) -> None:
+                 seed: int, avoid: dict[str, list[list[int]]] | None = None) -> None:
     cv2.setNumThreads(1)  # one process per CPU already; nested threads oversubscribe
     _WORKER.update(records=records, base_dir=base_dir, corpus=corpus, fonts=fonts,
-                   config=config, split_dir=split_dir, seed=seed)
+                   config=config, split_dir=split_dir, seed=seed, avoid=avoid or {})
 
 
 def _make_one(n: int) -> tuple[str, int]:
@@ -308,7 +344,8 @@ def _make_one(n: int) -> tuple[str, int]:
     rng = random.Random(w["seed"] * 1_000_003 + n)
     base = rng.choice(w["records"])
     gray, mask, boxes, texts = make_synthetic_page(base, w["base_dir"], w["corpus"],
-                                                   w["fonts"], rng, w["config"])
+                                                   w["fonts"], rng, w["config"],
+                                                   w["avoid"].get(base.id))
     sid = f"syn_{n:06d}"
     record = PageRecord(
         id=sid, image=f"images/{sid}.jpg", mask=f"masks/{sid}.png", source="synthetic",
@@ -325,11 +362,13 @@ def _make_one(n: int) -> tuple[str, int]:
 
 def make_synthetic_set(export_dir: Path, out: Path, count: int, fonts: list[Path], *,
                        split: str = "train", seed: int = 0,
-                       config: SyntheticConfig | None = None, workers: int = 1) -> int:
+                       config: SyntheticConfig | None = None, workers: int = 1,
+                       hints: dict[str, PageHint] | None = None) -> int:
     """Write ``count`` synthetic pages built from the exported ``split``.
 
     Reads ``export_dir/manga109/<split>/labels.jsonl`` and writes
-    ``out/synthetic/<split>/{images,masks,labels.jsonl}``. Page ``n`` depends
+    ``out/synthetic/<split>/{images,masks,labels.jsonl}``. With ``hints``,
+    each base page's ignore regions are kept free of drawn text. Page ``n`` depends
     only on ``seed`` and ``n``, so the result is the same for any number of
     ``workers`` (processes).
 
@@ -347,7 +386,8 @@ def make_synthetic_set(export_dir: Path, out: Path, count: int, fonts: list[Path
     if not records or not corpus:
         raise ValueError(f"No exported pages or text in {base_dir}")
     split_dir = out / "synthetic" / split
-    args = (records, base_dir, corpus, fonts, config, split_dir, seed)
+    avoid = {page: hint.ignore for page, hint in (hints or {}).items() if hint.ignore}
+    args = (records, base_dir, corpus, fonts, config, split_dir, seed, avoid)
     if workers > 1:
         import multiprocessing
 

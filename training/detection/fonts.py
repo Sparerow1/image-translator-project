@@ -54,7 +54,18 @@ FONT_SOURCES: tuple[FontSource, ...] = (
     FontSource("ZenKurenaido-Regular.ttf", "zenkurenaido/ZenKurenaido-Regular.ttf",
                "handwriting"),
     FontSource("Yomogi-Regular.ttf", "yomogi/Yomogi-Regular.ttf", "handwriting"),
+    # Outlined / layered display letters, for titles and decorated text.
+    FontSource("RampartOne-Regular.ttf", "rampartone/RampartOne-Regular.ttf", "decorated"),
+    FontSource("TrainOne-Regular.ttf", "trainone/TrainOne-Regular.ttf", "decorated"),
 )
+
+FONT_STYLES: dict[str, str] = {source.filename: source.style for source in FONT_SOURCES}
+"""Style of each known font file (``gothic``, ``handwriting``, ``display``, ...)."""
+
+
+def font_style(path: Path) -> str:
+    """The style of font file ``path`` (``"other"`` if it is not one of ours)."""
+    return FONT_STYLES.get(path.name, "other")
 
 
 class FontDownloadError(RuntimeError):
