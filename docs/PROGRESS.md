@@ -420,7 +420,7 @@ them were moved to `../image-translator-archive/training/`, which has since been
   validation labels miss that text too, so the precision drop is mostly
   the labels' gap, not erased art.
 - Checkpoints copied to `~/datasets/manga109-detector/runs/det-v2/`
-  (never committed; best.pt sha256 `25aebe20…25c76ab`).
+  (never committed; best.pt sha256 `25aebe20…18c76ab`).
 
 ### 2026-12-20 — det-v2: fine-tune code for missed text (D10)
 
