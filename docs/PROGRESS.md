@@ -421,8 +421,10 @@ them were moved to `../image-translator-archive/training/`, which has since been
   guard against reusing old synthetic pages. QA round 2 passed. Suite:
   474 passed, `ruff` clean.
 - Hints for all 16,734 training pages are generated locally with det-v1
-  (`~/datasets/manga109-detector/hints-det-v1.jsonl`, never committed).
-  Sample of 300 pages: ignore regions on 90 pages, 4 hard pages.
+  (`~/datasets/manga109-detector/hints-det-v1.jsonl`, 1.6 MB, never
+  committed; sha256 `ff089574…7103272`): ignore regions on 4,778 of 16,734
+  pages (8,439 regions), 317 hard pages; median ink recall 0.78 on the
+  14,914 pages with enough labelled ink.
 - The val-comparison pod was a fresh one; the user will start another for
   det-v2 and set it up again.
 
