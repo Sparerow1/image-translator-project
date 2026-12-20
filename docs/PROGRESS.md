@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-20 (detector training code + first RunPod run, D10 step 4).*
+*Last updated 2026-12-20 (det-v1 mask check, D10 step 1).*
 
 - **Where we are:** roadmap steps 0–7 are done. The full upstream model
   chain is wired:
@@ -57,9 +57,14 @@ decided lives in `docs/DECISIONS.md`.
   `~/datasets/manga109-detector/runs/det-v1/` (sha256 checked; never
   commit). The pod was left as is (data, `last.pt`, venv) by the user's
   choice; it has no persistent volume.
-  **Next:** follow the **Detector improvement plan** under "Remaining work"
-  (measure vs CTD on the test pages first, then free wins, then short
-  fine-tunes). Ask before deleting the Manga109 data on the pod. Still open: how users get the weights (deferred).
+  **Mask check done (2026-12-20, see session log):** the weak mask score
+  is mostly strict grading and label noise, not the model: 1-px-tolerant
+  mask F1 is 0.947 on val (strict 0.735), and the app grows the mask by
+  6–8 px before erasing anyway. Real gaps are small: whole text blocks
+  with no mask (big display titles, thin handwritten notes, decorated
+  letters). **Next:** the CTD comparison and step 2 (score checkpoints by
+  edge-tolerant mask + erase recall), after the user settles the test-set
+  flaws (D10 "Open"), which now visibly distort test mask scores. Ask before deleting the Manga109 data on the pod. Still open: how users get the weights (deferred).
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
 ## Status summary
@@ -222,7 +227,8 @@ build-and-test → independent QA → docs.
   - Known gap (pre-existing): the review editor's SFX toggle only updates
     `page.regions`, not `page.translated`, so after translation it changes
     the canvas only, not what is erased or typeset.
-- **Detector improvement plan (D10, planned 2026-12-20, not started).**
+- **Detector improvement plan (D10, planned 2026-12-20; step 1 mask check
+  done 2026-12-20, CTD comparison/erase test not yet).**
   Run `det-v1` levelled off: from epoch 9 validation scores stayed at
   0.834–0.846 and in the low-LR end at 0.845–0.846 (box F1 ~0.956, mask F1
   ~0.735); best = epoch 23 (0.8461). Measure first, then retrain only where
@@ -385,6 +391,43 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-20 — What holds back the det-v1 mask score (D10 step 1, part)
+
+Ran `best.pt` (epoch 23) locally on the 300 val pages and the 200 approved
+test pages with a one-off script (not committed; no code changed). Numbers
+are page-pixel masks at threshold 0.5 unless noted.
+
+| | Val (auto masks) | Test (hand masks) |
+|---|---|---|
+| Strict mask P / R / F1 | 0.707 / 0.765 / 0.735 | 0.724 / 0.648 / 0.684 |
+| 1-px-tolerant F1 | **0.947** | 0.878 |
+| 2-px-tolerant F1 | 0.960 | 0.896 |
+| Wrong pixels within 1 px of the other mask (FP / FN) | 82 % / 88 % | 87 % / 51 % |
+| Dark boxed ink within 6 px of the predicted mask ("erase recall") | 0.975 | 0.942 |
+| Best threshold (strict F1) | 0.4 (0.740) | 0.3 (0.696) |
+
+- **Main cause: grading, not the model.** Most errors are a 1-px band at
+  letter edges (strokes are 2–4 px). Resizing alone (page → 1024 px →
+  page) caps a perfect mask at F1 ~0.98. The restorer grows the mask by
+  6–8 px before erasing (`providers/restoration.py`), so these edges
+  don't matter for the app.
+- **Label noise.** On val, many "false alarms" are real text Manga109 never
+  boxed (titles, headers): the model is right. On the test pages, 10 % of
+  hand-mask "ink" is light paint over paper and 9 % is unboxed text; these
+  account for ~26 % and ~25 % of test misses. Unboxed titles are painted on
+  some test pages and not on others (e.g. `TetsuSan__033_L`). Auto masks
+  vs hand masks on the same pages: P 0.997, R 0.887.
+- **Real model gaps (small).** Whole blocks with almost no mask: 2 % of
+  val boxes / 6 % of test boxes hold 10 % / 21 % of missed dark ink, and
+  about half of those blocks also have no box. Types: big display text
+  (strokes ≥ 8 px: recall 0.43–0.53, box found 73–82 %), thin handwritten
+  author notes, decorated letters (e.g. "FIN"). Most ink (thin and normal
+  strokes) is fine apart from the edge band.
+- **Points to:** step 2 (choose checkpoints by edge-tolerant mask F1 +
+  erase recall; mask threshold ~0.4); settle the test-set flaws before
+  the CTD comparison; for a fine-tune, more big/decorated/handwritten
+  text in the synthetic pages rather than a mask-loss change.
 
 ### 2026-12-20 — Detector model + training code; first RunPod run (D10 step 4)
 
