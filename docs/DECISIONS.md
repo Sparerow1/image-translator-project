@@ -68,15 +68,23 @@ art or screentone.
   tone dots automatically and sends those pages back for the user to
   re-check. A cleaning step may only remove shapes smaller than a letter
   fragment (under 12 px); it must never delete letters.
+- **Test set accepted as it is (2026-12-20):** after the third pass on the
+  10 re-opened pages, the user said the test set is good for now and moved
+  on to training. All 200 pages are `approved`. Known flaws: broad round
+  paint over letters on about 12 pages, and leftover tone dots in about 6
+  boxes. The ink-only brush and blob shrinking that were offered were not
+  done.
 
 ### Open
 
 - How trained weights reach users (opt-in download / private only).
   The user chose to decide this later. Full Manga109 is academic-only.
-- Before scoring against CTD, decide what to do with two things still in
-  approved test pages: paint that covers whole text areas (5 pages), and
-  painted text that has no Manga109 box (15 pages). Options: shrink the
-  paint to the ink, and mark unboxed text `IGNORE`.
+- Before scoring against CTD, decide what to do with the flaws still in
+  approved test pages: broad paint over whole text areas (about 12 pages),
+  painted text that has no Manga109 box (15 pages), and leftover tone
+  (about 6 boxes). Options: shrink the paint to the ink, mark unboxed text
+  `IGNORE`, or score boxes only on those pages. Box scores aren't affected;
+  mask scores are.
 
 ### Consequences
 

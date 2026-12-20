@@ -40,18 +40,16 @@ decided lives in `docs/DECISIONS.md`.
   - full Manga109 export in `~/datasets/manga109-detector`, 96% of boxes
     with an auto mask;
   - the synthetic page maker and its 13 OFL fonts;
-  - a 200-page test set: 190 `approved`, **10 sent back to the user**.
-    Right-drag erasing doesn't work on the user's touchpad, so the review
-    tool now has an Eraser toggle (`E`). The 10 pages were reset to the
-    post-tone-pass masks with notes. **Next for the user:** fix and approve
-    them (`python -m training.detection review` opens on them). Offered if
-    still too slow: a dot eraser. Doesn't block step 4.
+  - a 200-page test set, all 200 `approved`. The user accepted it as it is
+    on 2026-12-20 and moved on to training. Known flaws (broad paint,
+    leftover tone) are listed under D10 "Open"; settle them before the
+    CTD comparison.
   - Still in approved pages, left as they are by the user's choice: broad
     paint over whole text areas on 5 pages, and painted text that has no
     Manga109 box on 15 pages. Decide before scoring: shrink the paint to
     the ink, or mark unboxed text `IGNORE`.
 
-  After that: the model and training code (step 4, rented GPU), then
+  **Next: step 4**, the model and training code (rented GPU), then
   comparing it with CTD. Still open: how users get the weights (deferred).
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
@@ -327,6 +325,14 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-20 — Test set accepted; moving to training (D10)
+
+- The user went through the 10 re-opened pages with the new Eraser
+  (erasing now works: 9 pages erased) and approved all 200. Broad round
+  paint over letters remains on about 12 pages, and leftover tone in about
+  6 boxes. The user said "good for now" and asked to start the training
+  phase (step 4).
 
 ### 2026-12-20 — Review tool: Eraser toggle (D10)
 
