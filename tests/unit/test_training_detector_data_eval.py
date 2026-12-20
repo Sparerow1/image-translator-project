@@ -58,6 +58,29 @@ def test_augment_drops_boxes_mostly_outside_the_crop():
             assert (box[2] - box[0]) * (box[3] - box[1]) >= 0.4 * 30 * 100 - 1
 
 
+def test_the_same_page_gets_a_different_crop_each_epoch(tmp_path):
+    # Regression: the per-sample seed came from the worker's fixed initial
+    # seed, so a page got the same crop every epoch.
+    import cv2
+    import torch
+    from torch.utils.data import DataLoader
+
+    from training.detection.data import PageDataset, collate
+    from training.detection.export import PageRecord
+
+    gray, mask, boxes = _page()
+    cv2.imwrite(str(tmp_path / "p.png"), gray)
+    cv2.imwrite(str(tmp_path / "m.png"), mask)
+    record = PageRecord(id="p", image="p.png", mask="m.png", source="test", width=300,
+                        height=400, boxes=boxes.tolist(), texts=["x"], box_status=["pass"],
+                        book="B", index=0, side="")
+    dataset = PageDataset([(tmp_path, record)], AugmentConfig(crop=96, long_side=400))
+    torch.manual_seed(0)
+    loader = DataLoader(dataset, batch_size=1, num_workers=0, collate_fn=collate)
+    crops = [next(iter(loader))[0].numpy().tobytes() for _ in range(4)]
+    assert len(set(crops)) == 4
+
+
 def test_box_iou_and_one_to_one_matching():
     truth = np.array([[0, 0, 10, 10], [20, 0, 30, 10]], np.float32)
     pred = np.array([[0, 0, 10, 10], [1, 0, 11, 10], [20, 0, 30, 10]], np.float32)

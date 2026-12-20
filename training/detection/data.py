@@ -62,7 +62,7 @@ class PageDataset(Dataset):
         items: ``(base folder, record)`` pairs (see :func:`training_records`).
         config: Crop/noise settings.
         seed: Base seed; each sample's randomness also depends on the
-            worker's torch seed, so epochs differ.
+            sample's draw from torch's random generator, so epochs differ.
 
     Each item is ``(image (1, crop, crop) float32 0..1, mask (crop, crop)
     uint8, boxes (K, 4) float32 x0,y0,x1,y1)``.
@@ -78,7 +78,9 @@ class PageDataset(Dataset):
         return len(self.items)
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        rng = random.Random(hash((self.seed, index, torch.initial_seed())))
+        # Drawn from torch's generator, which DataLoader seeds per worker and
+        # epoch and which advances per sample, so every epoch sees new crops.
+        rng = random.Random(int(torch.randint(2**62, ())) ^ hash((self.seed, index)))
         base, record = self.items[index]
         gray = cv2.imread(str(base / record.image), cv2.IMREAD_GRAYSCALE)
         mask = cv2.imread(str(base / record.mask), cv2.IMREAD_GRAYSCALE)
