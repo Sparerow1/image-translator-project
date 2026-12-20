@@ -62,7 +62,10 @@ decided lives in `docs/DECISIONS.md`.
   mask F1 is 0.947 on val (strict 0.735), and the app grows the mask by
   6–8 px before erasing anyway. Real gaps are small: whole text blocks
   with no mask (big display titles, thin handwritten notes, decorated
-  letters). **Next:** the CTD comparison and step 2 (score checkpoints by
+  letters). **CTD on full val done (2026-12-20):** ours wins boxes (F1
+  0.954 vs 0.824) and erases half as much art; CTD leaves less ink behind
+  (0.8 % vs 1.8 %, ours' misses sit on ~5 % of pages: big titles).
+  **Next:** the CTD comparison on the test pages and step 2 (score checkpoints by
   edge-tolerant mask + erase recall), after the user settles the test-set
   flaws (D10 "Open"), which now visibly distort test mask scores. Ask before deleting the Manga109 data on the pod. Still open: how users get the weights (deferred).
 - **Open question for the user:** commercial use later? (Manga109 terms).
@@ -391,6 +394,41 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-20 — det-v1 vs CTD on the full val split (D10 step 1, part)
+
+Ran on a fresh RunPod B300 pod (container capped at ~13.6 CPU cores; only
+the val split, `best.pt` and the repo were uploaded). One-off script, not
+committed; results in `~/datasets/manga109-detector/runs/det-v1/ctd-compare-val/`.
+All 2,384 val pages, auto-mask labels. CTD at the app's defaults
+(conf 0.2, NMS 0.35, mask 0.3). "App mask" = the mask the app would erase:
+ink inside each model's own boxes, whole box when a box has no ink.
+
+| | Ours (mask 0.5) | CTD |
+|---|---|---|
+| Boxes P / R / F1, IoU ≥ 0.5 | 0.929 / 0.980 / **0.954** | 0.820 / 0.828 / 0.824 |
+| Boxes P / R / F1, ≥ 50 % area covered (fair to merged blocks) | 0.935 / 0.984 / **0.959** | 0.879 / 0.990 / 0.931 |
+| Raw mask F1, strict / 1-px | **0.739 / 0.949** | 0.429 / 0.637 |
+| App mask F1, strict / 1-px | **0.680** / 0.875 | 0.605 / 0.851 |
+| Erase recall (dark boxed ink within 6 px of the app mask) | 0.982 | **0.992** |
+| Stray erase (app-mask px > 6 px from any labelled text, outside label boxes) per page | **1,799** | 3,554 |
+
+- **Ours wins on boxes and mask precision**: CTD finds a bit more text
+  (recall 0.990) but adds more extra boxes, and its raw mask is fat
+  (precision 0.27): it marks the area around letters, not just ink.
+- **CTD leaves less ink behind**: ours misses 1.8 % of dark boxed ink,
+  CTD 0.8 % (356k vs 161k px). Ours' misses are concentrated: the worst
+  5 % of pages hold 86 % of them (big titles, "FIN"-style lettering,
+  e.g. `UchuKigekiM774__061_L`, `Hamlet__138_L`, `Hamlet__114_L`). 210 pages
+  leave > 200 px of ink with ours, 114 with CTD.
+- **Ours erases less art**: about half CTD's stray erase per page (pages
+  with > 2,000 stray px: 331 vs 511; some "stray" is real unboxed text).
+- Mask threshold 0.4 vs 0.5: app-mask 2-px F1 0.896 vs 0.888, erase recall
+  unchanged; small gain.
+- Caveats: val labels are auto masks from the same dataset ours trained
+  on (home advantage); not yet scored on the hand-checked test pages, OCR
+  error or CPU speed (D10 promotion rule). CTD's speed here (14 s/page) is
+  meaningless: 96 workers on ~13.6 cores.
 
 ### 2026-12-20 — What holds back the det-v1 mask score (D10 step 1, part)
 
