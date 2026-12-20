@@ -66,6 +66,12 @@ class LevelTargets:
     boxes: torch.Tensor       # (P, 4) assigned box (only meaningful where positive)
     points: torch.Tensor      # (P, 2)
     strides: torch.Tensor     # (P,)
+    fallback: torch.Tensor | None = None
+    """(P,) bool: positive only because its box covers no grid point."""
+
+    def __post_init__(self) -> None:
+        if self.fallback is None:
+            self.fallback = torch.zeros_like(self.labels)
 
 
 def assign_targets(boxes: torch.Tensor, sizes: list[tuple[int, int]],
@@ -106,20 +112,27 @@ def assign_targets(boxes: torch.Tensor, sizes: list[tuple[int, int]],
                        float("inf"), dtype=torch.float32))
     best_area, best = area.min(dim=1)
     labels = torch.isfinite(best_area)
-    # Boxes with no point: the stride-8 point nearest the box centre.
+    # Boxes with no point (thin columns, tiny text): the free stride-8 point
+    # nearest the box centre. It may lie just outside the box, so the loss
+    # trains it with a fixed weight instead of its (zero) centerness.
     covered = torch.zeros(len(boxes), dtype=torch.bool, device=device)
     covered[best[labels]] = True
+    fallback = torch.zeros_like(labels)
     fine = levels_all == 0
     fine_points = points_all[fine]
     fine_index = torch.nonzero(fine).squeeze(1)
     for k in torch.nonzero(~covered).squeeze(1).tolist():
         centre = torch.stack([cx[0, k], cy[0, k]])
-        nearest = fine_index[((fine_points - centre) ** 2).sum(1).argmin()]
-        if not labels[nearest]:
-            labels[nearest] = True
-            best[nearest] = k
+        distance = ((fine_points - centre) ** 2).sum(1)
+        distance[labels[fine_index]] = float("inf")  # already taken by another box
+        if not torch.isfinite(distance).any():
+            continue
+        nearest = fine_index[distance.argmin()]
+        labels[nearest] = True
+        fallback[nearest] = True
+        best[nearest] = k
     assigned = boxes[best]
-    return LevelTargets(labels, assigned, points_all, strides_all)
+    return LevelTargets(labels, assigned, points_all, strides_all, fallback)
 
 
 def centerness_target(points: torch.Tensor, boxes: torch.Tensor) -> torch.Tensor:
@@ -189,7 +202,8 @@ def detector_loss(out: DetectorOutput, boxes: list[torch.Tensor], masks: torch.T
             ctr = _flatten(out.centerness, i).squeeze(1)[pos].float()
             points = targets.points[pos]
             gt = targets.boxes[pos]
-            ctr_target = centerness_target(points, gt)
+            ctr_target = torch.where(targets.fallback[pos], 1.0,
+                                     centerness_target(points, gt))
             giou = generalized_box_iou_loss(decode(points, dist), gt, reduction="none")
             box_terms.append((giou * ctr_target).sum())
             box_weight_sum += float(ctr_target.sum())

@@ -100,6 +100,26 @@ def test_a_tiny_box_still_gets_one_positive_point():
     assert int(targets.labels.sum()) == 1
 
 
+def test_a_thin_column_point_outside_the_box_still_trains_the_box():
+    # Regression: a fallback point outside its box had centerness 0, which
+    # zeroed its box loss and centerness target.
+    boxes = [torch.tensor([[30.0, 2.0, 36.0, 60.0]])]  # 6 px wide
+    targets = assign_targets(boxes[0], _sizes(64, 64))
+    assert int(targets.fallback.sum()) == 1
+    torch.manual_seed(0)
+    out = TextDetector(SMALL).train()(torch.rand(1, 1, 64, 64))
+    losses = detector_loss(out, boxes, torch.zeros(1, 64, 64, dtype=torch.uint8))
+    assert float(losses["box"]) > 0  # the old code gave exactly 0
+
+
+def test_a_tiny_box_whose_nearest_point_is_taken_gets_the_next_one():
+    big = [0.0, 0.0, 30.0, 30.0]
+    tiny = [13.0, 13.0, 15.0, 15.0]  # nearest point (12,12) or (20,12) belongs to big
+    targets = assign_targets(torch.tensor([big, tiny]), _sizes(64, 64))
+    assigned = targets.boxes[targets.labels]
+    assert any(box.tolist() == tiny for box in assigned)
+
+
 def test_no_boxes_means_no_positive_points():
     targets = assign_targets(torch.zeros(0, 4), _sizes(32, 32))
     assert not targets.labels.any()
