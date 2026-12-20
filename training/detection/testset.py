@@ -249,11 +249,12 @@ TONE_OPEN_PX = 3
 TONE_RING_PX = 2
 """Width of the ring around a shape that must be paper."""
 TONE_MIN_PAPER = 0.6
-"""Share of that ring that must be solid paper for the shape to stay."""
+"""Share of that ring that must be solid paper for a tiny shape to stay."""
 TONE_MAX_THICKNESS = 3.5
 TONE_THICKNESS_RATIO = 2.5
-"""A shape is a solid blob, not a letter, if it is thicker than both
-``TONE_MAX_THICKNESS`` px and ``TONE_THICKNESS_RATIO`` x the box's typical letter."""
+"""A shape is a solid blob, not a letter, if its thickest point (distance to
+its edge) is more than both ``TONE_MAX_THICKNESS`` px and
+``TONE_THICKNESS_RATIO`` x the median of the box's letter-sized shapes."""
 
 
 def remove_tone(gray: np.ndarray, mask: np.ndarray, box: Box,
@@ -263,11 +264,13 @@ def remove_tone(gray: np.ndarray, mask: np.ndarray, box: Box,
 
     Letters printed on screentone almost always have a solid white halo, while
     tone dots are separated only by thin white gaps. So the paper is first
-    "opened" (gaps narrower than ``TONE_OPEN_PX`` are closed) and each letter
-    shape of the mask near ``box`` is kept only if the ring around it is mostly
-    that solid paper. Shapes much thicker than the box's letters (filled black
-    areas of the drawing) are removed too. Shapes without a halo, such as
-    handwriting on spray tone, may keep some dots: the user still checks them.
+    "opened" (gaps narrower than ``TONE_OPEN_PX`` are closed) and each tiny
+    shape (under ``config.tiny_px``, the size of a tone dot) of the mask near
+    ``box`` is kept only if the ring around it is mostly that solid paper, as
+    for an ellipsis dot or a furigana stroke inside the halo. Bigger shapes are
+    letters and stay, unless they are much thicker than the box's letters
+    (filled black areas of the drawing). Dots that touch a letter, or clump
+    together, stay too: the user still checks the box.
 
     Only pixels in ``box`` plus ``config.pad_px`` are changed, never pixels
     inside ``other_boxes``; the mask is only ever cleared, never added to.
@@ -277,7 +280,7 @@ def remove_tone(gray: np.ndarray, mask: np.ndarray, box: Box,
         mask: The page mask (``TEXT``/``BACKGROUND``/``IGNORE``); not modified.
         box: The box to clean.
         other_boxes: The page's other boxes, whose letters are protected.
-        config: For ``pad_px``.
+        config: For ``pad_px`` and ``tiny_px``.
 
     Returns:
         A cleaned copy of ``mask``.
@@ -295,21 +298,26 @@ def remove_tone(gray: np.ndarray, mask: np.ndarray, box: Box,
     paper = cv2.morphologyEx((crop > threshold).astype(np.uint8), cv2.MORPH_OPEN,
                              np.ones((TONE_OPEN_PX, TONE_OPEN_PX), np.uint8)).astype(bool)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(letters, connectivity=8)
-    thickness = cv2.distanceTransform(letters, cv2.DIST_L2, 3)
+    thickness = cv2.distanceTransform(letters, cv2.DIST_L2, 3)  # half the stroke width
     kernel = np.ones((3, 3), np.uint8)
     keep = np.zeros(count, dtype=bool)
     thick = np.zeros(count)
     for label in range(1, count):
-        x, y, w, h, _ = stats[label]
+        x, y, w, h, area = stats[label]
         m = TONE_RING_PX + 1
         window = (slice(max(0, y - m), y + h + m), slice(max(0, x - m), x + w + m))
         shape = labels[window] == label
         ring = cv2.dilate(shape.astype(np.uint8), kernel, iterations=TONE_RING_PX).astype(bool)
         ring &= ~shape
-        keep[label] = not ring.any() or paper[window][ring].mean() >= TONE_MIN_PAPER
+        # Tone dots are tiny; a bigger shape is a letter even if its halo is
+        # thin or grey (or there is none).
+        keep[label] = (area >= config.tiny_px or not ring.any()
+                       or paper[window][ring].mean() >= TONE_MIN_PAPER)
         thick[label] = thickness[window][shape].max()
-    if keep[1:].any():
-        typical = float(np.median(thick[1:][keep[1:]]))
+    big = keep & (stats[:, cv2.CC_STAT_AREA] >= config.tiny_px)
+    big[0] = False
+    if big.any():
+        typical = float(np.median(thick[big]))  # letters only, not dots
         limit = max(TONE_MAX_THICKNESS, TONE_THICKNESS_RATIO * typical)
         keep[1:] &= thick[1:] <= limit
     drop = (letters == 1) & ~keep[labels]

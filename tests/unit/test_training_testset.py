@@ -206,11 +206,13 @@ def test_remove_tone_keeps_small_letter_parts_inside_the_halo():
 
 def test_remove_tone_drops_a_solid_blob_but_not_the_letters():
     gray, box, mask, letters = _toned_page()
-    gray[122:138, 22:38] = 250
-    gray[124:136, 24:36] = 0  # a filled black area of the drawing, with paper around it
-    mask[124:136, 24:36] = TEXT
+    # A filled black area of the drawing, with paper around it: far thicker
+    # than the letters, like the black patch on PrismHeart__088_L.
+    gray[110:140, 20:50] = 250
+    gray[112:138, 22:48] = 0
+    mask[112:138, 22:48] = TEXT
     cleaned = remove_tone(gray, mask, box)
-    assert (cleaned[124:136, 24:36] != TEXT).all()
+    assert (cleaned[112:138, 22:48] != TEXT).all()
     assert (cleaned[letters] == TEXT).mean() > 0.95
 
 
@@ -261,3 +263,25 @@ def test_reopen_rejects_unknown_pages_and_boxes(tmp_path):
     with pytest.raises(IndexError):
         test_set.reopen("P", [1])
     assert test_set.reviews["P"].flagged == [0]  # unchanged after the error
+
+
+def test_remove_tone_keeps_big_letters_whose_halo_is_thin():
+    # Regression: bold letters with a 1-px halo on tone failed the ring test
+    # (the 2-px ring reaches the tone) and were removed on real pages.
+    gray = np.full((100, 100), 250, np.uint8)
+    box = Box(10, 10, 90, 90)
+    tone = gray[box.y0:box.y1, box.x0:box.x1]
+    tone[::3, ::3] = 40
+    letter = np.zeros_like(gray, dtype=bool)
+    letter[30:70, 45:51] = True   # a bold stroke
+    letter[47:53, 30:70] = True
+    halo = cv2.dilate(letter.astype(np.uint8), np.ones((3, 3), np.uint8)) == 1
+    gray[halo] = 250
+    gray[letter] = 0
+    mask = np.zeros_like(gray)
+    mask[box.y0:box.y1, box.x0:box.x1][gray[box.y0:box.y1, box.x0:box.x1] < 128] = TEXT
+    cleaned = remove_tone(gray, mask, box)
+    assert (cleaned[letter] == TEXT).all()
+    near = cv2.dilate(halo.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    dots = (mask == TEXT) & ~letter & ~near
+    assert (cleaned[dots] == TEXT).mean() < 0.1
