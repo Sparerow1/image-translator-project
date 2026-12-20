@@ -38,6 +38,11 @@ print('GPU:', torch.cuda.get_device_name(0), '| torch', torch.__version__)"
 test -f "$DATA/manga109/train/labels.jsonl" || { echo "No exported data in $DATA" >&2; exit 1; }
 
 "$PY" -m training.detection fonts
+if [ -n "$HINTS" ] && [ "$SYNTHETIC" != "0" ] && [ -f "$DATA/synthetic/train/labels.jsonl" ]; then
+    echo "HINTS is set but $DATA/synthetic already exists (old synthetic pages)." >&2
+    echo "Delete $DATA/synthetic first so the pages are rebuilt with the hints." >&2
+    exit 1
+fi
 if [ "$SYNTHETIC" != "0" ] && [ ! -f "$DATA/synthetic/train/labels.jsonl" ]; then
     extra=()
     if [ -n "$HINTS" ]; then

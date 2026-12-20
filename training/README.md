@@ -63,7 +63,10 @@ python -m training.detection hints --checkpoint ~/datasets/manga109-detector/run
     --hints ~/datasets/manga109-detector/hints-det-v1.jsonl
 ```
 
-Copy the hints file and `det-v1/best.pt` to the pod with the data, then:
+Copy the hints file and `det-v1/best.pt` to the pod with the data (not an
+old `synthetic/` folder: the setup rebuilds synthetic pages with the hints
+and stops if old ones are there). Resuming a run keeps its `last.pt` and
+ignores `--init-from`; keep `--select-by` the same when resuming. Then:
 
 ```bash
 HINTS=$HOME/datasets/manga109-detector/hints-det-v1.jsonl bash training/runpod/setup.sh
