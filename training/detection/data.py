@@ -155,6 +155,11 @@ def _photometric(gray: np.ndarray, config: AugmentConfig, rng: random.Random) ->
     return np.clip(image, 0, 1).astype(np.float32)
 
 
+def worker_init(_worker_id: int) -> None:
+    """DataLoader worker setup: one OpenCV thread per worker (workers already run in parallel)."""
+    cv2.setNumThreads(1)
+
+
 def collate(batch: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]
             ) -> tuple[torch.Tensor, torch.Tensor, list[torch.Tensor]]:
     """Stack images and masks; keep boxes as a list (counts differ)."""

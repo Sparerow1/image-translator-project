@@ -27,7 +27,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from .data import AugmentConfig, PageDataset, collate, training_records
+from .data import AugmentConfig, PageDataset, collate, training_records, worker_init
 from .evaluate import evaluate_pages, scores_as_dict, split_records
 from .inference import predict
 from .losses import LossConfig, detector_loss
@@ -123,6 +123,7 @@ def train(config: TrainConfig) -> dict:
     dataset = PageDataset(items, config.augment, seed=config.seed)
     loader = DataLoader(dataset, batch_size=config.batch_size, shuffle=True,
                         num_workers=config.workers, collate_fn=collate, drop_last=True,
+                        worker_init_fn=worker_init,
                         pin_memory=device.type == "cuda",
                         persistent_workers=config.workers > 0)
     if len(loader) == 0:

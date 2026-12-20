@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import random
 from dataclasses import dataclass
 from functools import lru_cache
@@ -296,6 +297,7 @@ _WORKER: dict = {}
 def _init_worker(records: list[PageRecord], base_dir: Path, corpus: list[str],
                  fonts: list[Path], config: SyntheticConfig | None, split_dir: Path,
                  seed: int) -> None:
+    cv2.setNumThreads(1)  # one process per CPU already; nested threads oversubscribe
     _WORKER.update(records=records, base_dir=base_dir, corpus=corpus, fonts=fonts,
                    config=config, split_dir=split_dir, seed=seed)
 
@@ -349,6 +351,10 @@ def make_synthetic_set(export_dir: Path, out: Path, count: int, fonts: list[Path
     if workers > 1:
         import multiprocessing
 
+        # Spawned workers inherit these before NumPy/OpenCV start their thread
+        # pools: 100+ workers x one thread per CPU exhausts the thread limit.
+        for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+            os.environ.setdefault(name, "1")
         with multiprocessing.get_context("spawn").Pool(workers, _init_worker, args) as pool:
             results = pool.map(_make_one, range(count), chunksize=max(1, count // (workers * 8)))
     else:
