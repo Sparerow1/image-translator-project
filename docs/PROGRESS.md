@@ -230,6 +230,14 @@ build-and-test → independent QA → docs.
        1-px edge shift cuts the strict score a lot; val masks are imperfect
        auto masks). Settle the test-set mask flaws (D10 "Open") before
        trusting mask numbers; box numbers are unaffected.
+     - **Is the mask really weak, or graded too strictly?** By epoch 23 box
+       F1 is 0.957 but mask F1 stays ~0.73 and holds the score back. Mask
+       precision (~0.70) and recall (~0.76) are off by similar amounts,
+       which hints at a thin band of edge disagreement, not missed letters.
+       Check: 1-px and 2-px edge-tolerant mask F1 on val and on the test
+       pages, and where wrong pixels lie (near strokes vs far away). High
+       tolerant score + clean erase → change checkpoint scoring only; else
+       do the mask fine-tunes in step 3.
      - **Erase test:** our mask vs CTD's through the app's restore step on a
        few pages; look for leftover ink.
      - **Error review:** sort misses (tiny text? text on art?) and false
