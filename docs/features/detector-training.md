@@ -61,7 +61,10 @@ Reference: `docs/reference/training/detection.md`.
 - The pod image's PyTorch 2.8 has no kernels for the B300 (sm_103) and
   trained at ~21 pages/s; PyTorch 2.14 + CUDA 13 and channels-last give
   ~178 pages/s (about 3.5 min per epoch).
-- First full run `det-v1` (30 epochs, batch 32) started 2026-12-20.
+- First full run `det-v1` (30 epochs, batch 32) finished 2026-12-20 in
+  ~2 h: best epoch 23, val score 0.8461 (box P/R/F1 0.934/0.983/0.957,
+  mask P/R/F1 0.707/0.765/0.735). Scores levelled off from about epoch 9.
+  Not yet scored on the hand-checked test pages or against CTD.
 - Since then the loss runs per batch with targets made in the DataLoader
   workers: ~1.6× faster steps for the next run (the GPU was waiting on the
   per-image loss).

@@ -51,12 +51,15 @@ decided lives in `docs/DECISIONS.md`.
 
   **Step 4 (model + training code) is done** and QA-passed
   (`docs/features/detector-training.md`). The first full run `det-v1`
-  (30 epochs, about 2 h) was started on the RunPod B300 on 2026-12-20.
-  **Next:** copy `best.pt` + `metrics.jsonl` off the pod (it has no
-  persistent volume), then follow the **Detector improvement plan** under
-  "Remaining work" (measure vs CTD on the test pages first, then free wins,
-  then short fine-tunes). Delete the Manga109 data on the pod when training
-  is finished. Still open: how users get the weights (deferred).
+  (30 epochs, ~2 h on the RunPod B300) **finished 2026-12-20**: best =
+  epoch 23, val score 0.8461 (box F1 0.957, mask F1 0.735). `best.pt`,
+  `metrics.jsonl` and `config.json` are in
+  `~/datasets/manga109-detector/runs/det-v1/` (sha256 checked; never
+  commit). The pod was left as is (data, `last.pt`, venv) by the user's
+  choice; it has no persistent volume.
+  **Next:** follow the **Detector improvement plan** under "Remaining work"
+  (measure vs CTD on the test pages first, then free wins, then short
+  fine-tunes). Ask before deleting the Manga109 data on the pod. Still open: how users get the weights (deferred).
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
 ## Status summary
@@ -220,10 +223,12 @@ build-and-test → independent QA → docs.
     `page.regions`, not `page.translated`, so after translation it changes
     the canvas only, not what is erased or typeset.
 - **Detector improvement plan (D10, planned 2026-12-20, not started).**
-  Run `det-v1` levelled off: since epoch 9, validation scores stay at
-  0.834–0.844 (box F1 0.95–0.96, mask F1 0.72–0.735); best = epoch 12
-  (0.8441). Measure first, then retrain only where the numbers point.
-  1. **Find what is wrong (local, no GPU).** Copy `best.pt` off the pod.
+  Run `det-v1` levelled off: from epoch 9 validation scores stayed at
+  0.834–0.846 and in the low-LR end at 0.845–0.846 (box F1 ~0.956, mask F1
+  ~0.735); best = epoch 23 (0.8461). Measure first, then retrain only where
+  the numbers point.
+  1. **Find what is wrong (local, no GPU).** Use `best.pt` from
+     `~/datasets/manga109-detector/runs/det-v1/`.
      - Score our model **and CTD** on the 200 approved test pages: box
        P/R/F1 with matching that tolerates merged/split blocks, mask score
        plus a **1-px edge-tolerant** mask score (strokes are 2–4 px, so a
@@ -405,6 +410,25 @@ them were moved to `../image-translator-archive/training/`, which has since been
   assigned targets image by image in the loop. The user chose to keep the
   run going; the loss is now batched, with targets made in the DataLoader
   workers (~1.6× faster steps, for the next run). Suite: 441 passed.
+- `det-v1` finished at ~09:51 UTC (~2 h, ~3.9 min per epoch). Validation
+  (300 val pages; ★ = new best):
+
+  | Epoch | Box P | Box R | Box F1 | Mask P | Mask R | Mask F1 | Score |
+  |---|---|---|---|---|---|---|---|
+  | 1 | 0.871 | 0.982 | 0.923 | 0.676 | 0.709 | 0.692 | 0.8075 ★ |
+  | 4 | 0.935 | 0.968 | 0.951 | 0.710 | 0.749 | 0.729 | 0.8402 ★ |
+  | 6 | 0.820 | 0.973 | 0.890 | 0.699 | 0.710 | 0.705 | 0.7974 |
+  | 12 | 0.946 | 0.971 | 0.958 | 0.707 | 0.755 | 0.730 | 0.8441 ★ |
+  | 20 | 0.932 | 0.984 | 0.957 | 0.706 | 0.759 | 0.732 | 0.8442 ★ |
+  | **23** | **0.934** | 0.983 | **0.957** | 0.707 | 0.765 | 0.735 | **0.8461 ★** |
+  | 29 | — | — | 0.956 | — | — | 0.736 | 0.8456 |
+  | 30 | 0.929 | 0.983 | 0.955 | 0.709 | 0.765 | 0.736 | 0.8454 |
+
+  Boxes are strong (recall ~0.98); the mask (~0.735) holds the score back,
+  possibly partly from strict 1-px grading against imperfect auto masks
+  (see the improvement plan). All epochs: `metrics.jsonl`. `best.pt`
+  (epoch 23), `metrics.jsonl` and `config.json` were downloaded to
+  `~/datasets/manga109-detector/runs/det-v1/` (sha256 matches the pod).
 
 ### 2026-12-20 — Test set accepted; moving to training (D10)
 
