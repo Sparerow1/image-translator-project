@@ -47,8 +47,8 @@ rsync -a ~/datasets/manga109-detector/manga109/{train,val,summary.json} \
 On the pod, from `/root/image-translator-project`:
 
 ```bash
-bash training/runpod/setup.sh       # packages, fonts, 20k synthetic pages
-python3 -m training.detection train --run runs/<name> --batch-size 32 --workers 32
+bash training/runpod/setup.sh       # venv with a current PyTorch, fonts, 20k synthetic pages
+~/venv/bin/python -m training.detection train --run runs/<name> --batch-size 32 --workers 32
 ```
 
 Bring back only `best.pt` (or the ONNX file) and `metrics.jsonl`. The pod's

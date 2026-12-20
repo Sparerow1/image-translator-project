@@ -4,28 +4,37 @@
 # Run on the pod, from the repo root, after the exported data has been
 # copied to $DATA (see training/README.md, "Training on RunPod"):
 #
-#   bash training/runpod/setup.sh            # packages, fonts, 20k synthetic pages
-#   SYNTHETIC=0 bash training/runpod/setup.sh  # packages and fonts only
+#   bash training/runpod/setup.sh            # venv, fonts, 20k synthetic pages
+#   SYNTHETIC=0 bash training/runpod/setup.sh  # venv and fonts only
 #
-# The pod image already has PyTorch with CUDA. Manga109 data must stay on the
-# pod (academic licence): never copy it anywhere else.
+# Safe to re-run: existing venv and synthetic pages are kept. Manga109 data
+# must stay on the pod (academic licence): never copy it anywhere else.
 set -euo pipefail
 
 DATA="${DATA:-$HOME/datasets/manga109-detector}"
 SYNTHETIC="${SYNTHETIC:-20000}"
 WORKERS="${WORKERS:-$(( $(nproc) > 2 ? $(nproc) - 2 : 1 ))}"
 
-# The pod image's Python is "externally managed" (PEP 668); inside a throwaway
-# container installing next to its PyTorch is fine.
-python3 -m pip install -q --break-system-packages \
-    "opencv-python-headless>=4.9" "fonttools>=4.40" "onnx>=1.16,<1.18"
-python3 -c "import torch; assert torch.cuda.is_available(), 'no CUDA GPU visible'; \
-print('GPU:', torch.cuda.get_device_name(0))"
+TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu130}"
+VENV="${VENV:-$HOME/venv}"
+
+# A fresh PyTorch in its own venv: pod images can ship a PyTorch older than
+# the GPU (torch 2.8 on a B300 ran ~15x slower than torch 2.14 + CUDA 13).
+if [ ! -x "$VENV/bin/python" ]; then
+    python3 -m venv "$VENV"
+    "$VENV/bin/pip" install -q --upgrade pip
+    "$VENV/bin/pip" install -q torch torchvision --index-url "$TORCH_INDEX"
+fi
+"$VENV/bin/pip" install -q "opencv-python-headless>=4.9" "fonttools>=4.40" \
+    "onnx>=1.16,<1.18" pillow
+PY="$VENV/bin/python"
+"$PY" -c "import torch; assert torch.cuda.is_available(), 'no CUDA GPU visible'; \
+print('GPU:', torch.cuda.get_device_name(0), '| torch', torch.__version__)"
 test -f "$DATA/manga109/train/labels.jsonl" || { echo "No exported data in $DATA" >&2; exit 1; }
 
-python3 -m training.detection fonts
+"$PY" -m training.detection fonts
 if [ "$SYNTHETIC" != "0" ] && [ ! -f "$DATA/synthetic/train/labels.jsonl" ]; then
-    python3 -m training.detection synthetic --out "$DATA" --count "$SYNTHETIC" \
+    "$PY" -m training.detection synthetic --out "$DATA" --count "$SYNTHETIC" \
         --workers "$WORKERS"
 fi
-echo "Ready. Train with: python3 -m training.detection train --run runs/<name> --data $DATA"
+echo "Ready. Train with: $PY -m training.detection train --run runs/<name> --data $DATA"
