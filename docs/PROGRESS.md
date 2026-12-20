@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-20 (detector test-set review, D10 step 3).*
+*Last updated 2026-12-20 (detector training code + first RunPod run, D10 step 4).*
 
 - **Where we are:** roadmap steps 0–7 are done. The full upstream model
   chain is wired:
@@ -49,8 +49,14 @@ decided lives in `docs/DECISIONS.md`.
     Manga109 box on 15 pages. Decide before scoring: shrink the paint to
     the ink, or mark unboxed text `IGNORE`.
 
-  **Next: step 4**, the model and training code (rented GPU), then
-  comparing it with CTD. Still open: how users get the weights (deferred).
+  **Step 4 (model + training code) is done** and QA-passed
+  (`docs/features/detector-training.md`). The first full run `det-v1`
+  (30 epochs, about 2 h) was started on the RunPod B300 on 2026-12-20.
+  **Next:** copy `best.pt` + `metrics.jsonl` off the pod (it has no
+  persistent volume), score on the approved test pages, export ONNX, then
+  settle the test-set flaws and compare with CTD; later a `cv2.dnn`
+  provider in the app. Delete the Manga109 data on the pod when training
+  is finished. Still open: how users get the weights (deferred).
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
 ## Status summary
@@ -91,7 +97,7 @@ decided lives in `docs/DECISIONS.md`.
 | 4 — Review UI | ReviewPanel (editable OCR/translation, per-region SFX toggle, confidence/flag surfacing), canvas overlays, resumable review pause, glossary banner + Series Glossary window (D7) | **Done** |
 | 5 — Restoration + typeset | Resumable restore→typeset→export; pixel-mask erase; big-LaMa (anime-manga) restorer with OpenCV inpaint fallback; logic typeset (style analysis, H/V layout, render) | **Done** (2026-12-14) |
 | 6 — Polish | Compute backends (CPU/CUDA/ROCm + quiet probe), graceful model fallback, config persistence + legacy-config migration, export | **Mostly done** — PyInstaller packaging not set up |
-| B — Fine-tuning | `training/detection/` data tools (export, auto masks, synthetic pages, test set + review tool) | **In progress** (D10): detector data ready 2026-12-19; model/training next |
+| B — Fine-tuning | `training/detection/` data tools (export, auto masks, synthetic pages, test set + review tool), detector network + training/scoring/ONNX export | **In progress** (D10): data ready 2026-12-19; training code done 2026-12-20, first full run on RunPod |
 
 ## Roadmap
 
@@ -325,6 +331,31 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-20 — Detector model + training code; first RunPod run (D10 step 4)
+
+- Built `training/detection/` `model.py`, `losses.py`, `inference.py`,
+  `data.py`, `evaluate.py`, `train.py`, `onnx_export.py`; CLI `train`,
+  `evaluate`, `export-onnx`; `synthetic --workers`; `train` extra
+  (`onnx<1.18`, see D10); `training/runpod/setup.sh`; `training/README.md`.
+- QA round 1 failed with two real bugs, both fixed with regression tests:
+  every epoch reused the same crop per page (seed from the worker's fixed
+  seed), and boxes too thin to cover a grid point got no box loss. QA
+  passed the fixes and the later thread-limit commit.
+- ONNX lesson: export with the wrapper in eval mode, at a fixed size;
+  `cv2.dnn` cannot read symbolic sizes but runs the graph at any multiple
+  of 32 (checked against PyTorch).
+- RunPod B300 (no persistent volume): train/val uploaded (7 GB; test
+  books stay local); 20,000 synthetic pages (54,688 blocks) in ~3 min with
+  120 workers once BLAS/OpenCV threads were capped at one per worker.
+  The image's torch 2.8 trained at ~21 pages/s (no sm_103 kernels); a
+  torch 2.14 + CUDA 13 venv with channels-last gives ~178 pages/s.
+  Smoke runs passed (box F1 0.78 after 200 steps on 6,400 pages).
+- Full run `det-v1` started (30 epochs, batch 32, 48 workers). The GPU
+  was only partly busy (~430 W of 1,100 W, 61–93 % utilisation): the loss
+  assigned targets image by image in the loop. The user chose to keep the
+  run going; the loss is now batched, with targets made in the DataLoader
+  workers (~1.6× faster steps, for the next run). Suite: 441 passed.
 
 ### 2026-12-20 — Test set accepted; moving to training (D10)
 

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Data tools for the project's own text detector (D9, D10). The detector will
+Data and training tools for the project's own text detector (D9, D10). The detector will
 output text-block **boxes** plus a pixel **mask** of the letters, so it can
 replace CTD's `detect_with_mask`. This package makes its training and test
 data from the local Manga109 v2026 release. Nothing here ships with the app:
@@ -12,8 +12,13 @@ data from the local Manga109 v2026 release. Nothing here ships with the app:
 Flow: `manga109` (read) → `splits` (books per split) → `pages` (cut spreads)
 → `automask` (letter masks) → `export` (files on disk); then `synthetic`
 (drawn-on text, fonts from `fonts`) and `testset` + `review_tool` (the
-hand-checked test set). `__main__` is the command line. Feature overview:
-`docs/features/detector-training-data.md`.
+hand-checked test set). Training: `model` (network) + `losses` (targets,
+losses) + `data` (training crops) → `train` (loop, checkpoints) →
+`evaluate` (scores) and `inference` (one page) → `onnx_export` (file for
+`cv2.dnn`). `__main__` is the command line; the extra `train` (torch,
+torchvision, onnx<1.18) is needed for training. Feature overviews:
+`docs/features/detector-training-data.md`,
+`docs/features/detector-training.md`.
 
 Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 (the mask loss must skip `IGNORE` pixels).
@@ -138,10 +143,15 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   (gray, mask, new_boxes, new_texts)`: keeps the page's real labels and adds
   blocks only where the page has no labels.
 - `make_synthetic_set(export_dir, out, count, fonts, *, split="train",
-  seed=0, config=None) -> int` (blocks drawn):
+  seed=0, config=None, workers=1) -> int` (blocks drawn):
   - writes `out/synthetic/<split>/` with records `syn_<n>`;
   - text comes from the same split's transcriptions;
-  - page `n` uses seed `seed * 1_000_003 + n`, so the set is reproducible.
+  - page `n` uses seed `seed * 1_000_003 + n`, so the set is reproducible
+    and identical for any number of `workers`;
+  - `workers > 1` uses a spawn process pool (`_init_worker`, `_make_one`).
+    Each worker runs one OpenCV thread, and `OMP/OPENBLAS/MKL_NUM_THREADS`
+    are set to 1 for the pool and restored afterwards: on a 128-CPU pod, 120
+    workers with full thread pools hit the thread limit.
 
 ## `testset.py`
 
@@ -234,7 +244,156 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 
 - `export --manga109 DIR [--workers N] [--books ...]`
 - `fonts [--font-dir]`
-- `synthetic [--count 20000] [--split train] [--seed 0]`: exits with 1 if
-  no fonts are found
+- `synthetic [--count 20000] [--split train] [--seed 0] [--workers N]`
+  (default: CPUs − 1): exits with 1 if no fonts are found
 - `testset [--count 200] [--seed 0]`
 - `review`: opens the tool on `<out>/testset`
+- `train --run RUN [--data DIR] [--epochs 30] [--batch-size 16] [--lr 1e-3]
+  [--crop 768] [--workers 8] [--limit-train N] [--val-pages 300]
+  [--log-every 50] [--no-pretrained] [--no-synthetic] [--device]`: prints the
+  last validation scores as JSON; resumes `RUN/last.pt` if present
+- `evaluate --checkpoint PT [--data DIR] [--split val|train|test|testset]
+  [--limit N] [--device cpu]`: prints scores as JSON
+- `export-onnx --checkpoint PT --onnx OUT`: writes the ONNX file and checks
+  it in `cv2.dnn`
+
+## `model.py`
+
+- Constants: `STRIDES = (8, 16, 32)`, `SIZE_MULTIPLE = 32` (input height and
+  width must be multiples of it), `GRAY_MEAN`/`GRAY_STD` (ImageNet mean/std
+  averaged over RGB).
+- `DetectorConfig(pyramid_channels=128, head_convs=2, mask_channels=64)`.
+- `DetectorOutput(scores, distances, centerness, mask)`: per-stride lists of
+  logits `(N,1,h,w)`, distances in pixels `(N,4,h,w)` (left, top, right,
+  bottom; never negative), centerness logits; mask logits `(N,1,H,W)`.
+- `TextDetector(config=None, pretrained=False)`:
+  - ResNet-34 backbone with a 1-channel stem. With `pretrained=True` the
+    torchvision ImageNet weights are downloaded and the stem's RGB filters
+    are summed into one channel;
+  - FPN (lateral 1×1 + top-down nearest upsampling + 3×3 smoothing) on
+    strides 4–32;
+  - shared box head on strides 8/16/32 (score, distances × learned
+    per-level scale × stride, centerness); score bias starts at −4.6
+    (probability ≈ 0.01);
+  - U-Net-style mask head: stride-4 features → ×2 → joined with the stem's
+    stride-2 features → ×2 → full resolution.
+  - `forward(x)` takes `(N,1,H,W)` floats in 0..1 (paper = 1).
+- `ExportWrapper(model)`: same network with sigmoid probabilities and a flat
+  output tuple for ONNX. `output_names()` gives their order: `mask`, then
+  `score_s`, `distance_s`, `centerness_s` for each stride `s`.
+
+## `losses.py`
+
+- `LEVEL_LIMITS = (40, 96)`: a box trains on stride 8 if its **short side**
+  is ≤ 40 px, stride 16 if ≤ 96 px, else stride 32 (`box_level`). The short
+  side is used because manga text columns are thin and tall.
+- `LossConfig(center_radius=1.5, box_weight, centerness_weight, mask_weight,
+  dice_weight)` (all weights 1).
+- `grid_points(h, w, stride, device)`: cell centres `(i + 0.5) * stride`,
+  row by row.
+- `LevelTargets(labels, boxes, points, strides, fallback)`: all levels
+  concatenated.
+- `assign_targets(boxes, sizes, config)`: a point is positive for a box if
+  it is inside it, within `center_radius × stride` of its centre and on the
+  box's level; when several boxes qualify, the smallest wins. A box that no
+  point covers (thin column, tiny text) gets the nearest **free** stride-8
+  point, marked in `fallback`.
+- `level_sizes(height, width)`: feature-map sizes per stride;
+  `all_points(sizes, device)`: grid points of all levels.
+- `image_targets(boxes, height, width, config) -> (labels, boxes,
+  fallback)`: one input's targets; `PageDataset` calls it in the DataLoader
+  workers so the training loop doesn't assign targets.
+- `BatchTargets(labels, boxes, fallback)`: `(N, P)` / `(N, P, 4)` targets;
+  `stack(items)`, `to(device)`.
+- `centerness_target(points, boxes)`: FCOS centerness, 0..1.
+- `decode(points, distances)`: distances → x0,y0,x1,y1.
+- `mask_loss(logits, masks) -> (bce, dice)`: both skip `IGNORE` pixels.
+- `detector_loss(out, boxes, masks, config, targets=None) -> dict`:
+  `total` (to back-propagate) plus detached `score` (focal loss / positives
+  in the batch), `box` (GIoU weighted by the centerness target, weight 1
+  for fallback points, divided by the weight sum), `centerness` (BCE /
+  positives), `mask_bce`, `mask_dice`. Computed in float32, for the whole
+  batch at once; targets are assigned from `boxes` only when `targets` is
+  `None`. Moving assignment to the workers made training steps ~1.6× faster
+  on the B300.
+
+## `inference.py`
+
+- `DEFAULT_LONG_SIDE = 1024`.
+- `PreparedPage(image, scale, size)`; `Detections(boxes, scores, mask)` in
+  page pixels (mask = text probability, page size).
+- `prepare_page(gray, long_side)`: resize so the long side is `long_side`,
+  pad with white to multiples of 32, scale to 0..1.
+- `decode_boxes(scores, distances, centerness, *, score_threshold=0.3,
+  nms_iou=0.5, max_boxes=500)`: NumPy only (shared with a future `cv2.dnn`
+  provider); confidence = √(score × centerness); NMS with
+  `cv2.dnn.NMSBoxes`.
+- `to_page(page, boxes, scores, mask)`: undo the scale, clip to the page,
+  crop the padding off the mask and resize it back.
+- `predict(model, gray, *, long_side, score_threshold, device)`: one page
+  through the PyTorch model.
+
+## `data.py`
+
+- `AugmentConfig(crop=768, long_side=1024, scale_range=(0.7, 1.3),
+  around_text=0.8, min_visible=0.4, blur_probability=0.2)`.
+- `training_records(data_dir, split="train", *, synthetic=True)`:
+  `(folder, record)` pairs from `manga109/<split>` and, if present,
+  `synthetic/<split>`.
+- `PageDataset(items, config, seed, loss_config=None)`: returns `(image
+  (1,crop,crop) float, mask (crop,crop) uint8, boxes (K,4), box targets)`
+  (targets from `image_targets`); raises `ValueError` if `crop` is not a
+  multiple of 32. Each sample's randomness comes from
+  torch's generator (seeded per DataLoader worker and advancing per sample),
+  so every epoch sees new crops.
+- `augment(gray, mask, boxes, config, rng)`: rescale to `long_side × random
+  scale`, crop (usually around a random box; white/background padding for
+  small pages), keep boxes at least `min_visible` inside, then
+  contrast/brightness/gamma jitter and sometimes blur. Never flips.
+- `worker_init(worker_id)`: one OpenCV thread per DataLoader worker.
+- `collate(batch)`: stacked images and masks, boxes as a list, and a
+  `BatchTargets`.
+
+## `evaluate.py`
+
+- `box_iou(a, b)`, `match_boxes(pred, truth, iou=0.5) -> hits`: greedy
+  one-to-one matching, highest score first.
+- `Scores`: running totals over pages; `add(page_id, detections,
+  truth_boxes, truth_mask, iou)`; `summary()` gives box precision/recall/F1,
+  mask precision/recall/F1/IoU (pixels with mask > 0.5, `IGNORE` skipped,
+  summed over pages) and `score` = mean of box F1 and mask F1.
+- `evaluate_pages(detect, base_dir, records, *, iou)`.
+- `split_records(data_dir, split, limit=None)`: `train`/`val`/`test` from
+  the export, or `testset` = the hand-checked pages with status `approved`
+  only. `limit` takes an even spread across the list.
+- `scores_as_dict(scores)`: summary + raw totals for JSON.
+
+## `train.py`
+
+- `TrainConfig`: paths, `epochs=30`, `batch_size=16`, `lr=1e-3`,
+  `weight_decay=1e-4`, `warmup_steps=500`, `workers=8`, `pretrained`,
+  `synthetic`, `limit_train`, `val_pages=300`, `log_every=50`, `seed=109`,
+  `device`, plus `augment`, `model`, `loss` configs.
+- `lr_factor(step, total, warmup)`: linear warm-up, then cosine to 1 %.
+- `raise_open_file_limit(target=65536)`: raises the soft open-file limit
+  (Linux/macOS); DataLoader workers ran out of descriptors at 1024.
+- `save_checkpoint(...)` (atomic `.tmp` + rename), `load_model(path,
+  device)` (eval mode).
+- `validate(model, config)`: scores `val_pages` validation pages.
+- `train(config) -> dict`: writes `config.json`, `metrics.jsonl`, `last.pt`
+  and `best.pt` (best validation `score`) in `run_dir`; resumes from
+  `last.pt` (with a fresh seed so epoch 0 isn't replayed). AdamW, bf16
+  autocast and channels-last on CUDA, gradient clipping at 10. Raises
+  `ValueError` without training pages or with fewer than one batch, and
+  `FloatingPointError` on a non-finite loss (before the step is applied).
+
+## `onnx_export.py`
+
+- `OPSET = 17`; `OnnxCheckError`.
+- `export_onnx(model, path, *, height=1024, width=736)`: legacy TorchScript
+  exporter (its plain graph loads in `cv2.dnn`), traced at one size; the
+  network is fully convolutional, so `cv2.dnn` runs it at any multiple of 32.
+- `run_cv2(path, image) -> list[np.ndarray]`.
+- `check_onnx(model, path, sizes, atol=1e-3) -> float`: compares `cv2.dnn`
+  with PyTorch on random pages of each size (distances relative to their
+  size); raises `OnnxCheckError` on a load failure or a larger difference.

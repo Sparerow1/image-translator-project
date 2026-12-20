@@ -74,6 +74,22 @@ art or screentone.
   paint over letters on about 12 pages, and leftover tone dots in about 6
   boxes. The ink-only brush and blob shrinking that were offered were not
   done.
+- **Training on RunPod, test run included (2026-12-20):** the user chose
+  RunPod for both the smoke run and the full run, after being told Manga109
+  says "no transfer to third parties". Only the train and val splits were
+  uploaded; the test books stay local. The pod has no persistent volume, so
+  results are copied off as soon as a run ends, and the Manga109 data is
+  deleted from the pod when training is finished.
+- **Model and training setup (2026-12-20):** ImageNet ResNet-34 (one grey
+  channel) + FPN, anchor-free box head on strides 8/16/32 with levels by a
+  box's short side (40/96 px), U-Net mask head; 768-px crops of pages at
+  about 1024 px on the long side; AdamW 1e-3, batch 32, 30 epochs; `best.pt`
+  by mean of box F1 and mask F1 on 300 val pages. ONNX is accepted only if
+  `cv2.dnn` matches PyTorch. On the B300 pod, training uses a PyTorch 2.14 +
+  CUDA 13 venv: the image's PyTorch 2.8 had no B300 kernels and ran ~8×
+  slower in real training.
+- **`train` extra pins `onnx<1.18`:** newer onnx needs protobuf 6+, which
+  breaks the Google libraries the app's cloud providers use.
 
 ### Open
 

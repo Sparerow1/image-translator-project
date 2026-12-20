@@ -1,0 +1,89 @@
+# Detector training (custom text detector, D10)
+
+## What it does
+
+Trains the project's own text detector on the data from
+`docs/features/detector-training-data.md`. The detector finds text-block
+**boxes** and a pixel **mask** of the letters on a manga page, the same two
+outputs as CTD's `detect_with_mask`, so it can later replace CTD in the app.
+The network is written from scratch with permissive libraries only (D3: no
+CTD code, no Ultralytics).
+
+Training runs on a rented GPU (RunPod, D10). The result is a checkpoint
+(`best.pt`) and an ONNX file that runs in OpenCV's `cv2.dnn`, which the app
+already uses. Nothing here ships with the app, and how weights reach users
+is not decided yet.
+
+## How to run it
+
+```bash
+pip install -e ".[train,train-data]"
+python -m training.detection train --run runs/<name>          # resumes if stopped
+python -m training.detection evaluate --checkpoint runs/<name>/best.pt --split testset
+python -m training.detection export-onnx --checkpoint runs/<name>/best.pt --onnx detector.onnx
+```
+
+On RunPod: `training/README.md` ("Training on RunPod") and
+`training/runpod/setup.sh`, which installs a current PyTorch in a venv,
+the fonts and the 20,000 synthetic pages.
+
+## How it works
+
+1. **Network** (`model.py`): ResNet-34 (ImageNet weights, one grey
+   channel) + feature pyramid. An anchor-free box head on strides 8/16/32
+   predicts, at each grid point, "text here?", the distances to the box's
+   four sides and a centerness. A U-Net-style head predicts the letter mask
+   at full resolution.
+2. **Targets** (`losses.py`): each box trains on one pyramid level, chosen
+   by its short side (text columns are thin). Boxes too thin to cover a
+   grid point still get one point. The mask loss skips grey `IGNORE`
+   pixels, so boxes with untrustworthy auto masks still train boxes.
+3. **Training pages** (`data.py`): real exported pages plus synthetic pages,
+   rescaled at random (0.7–1.3 × the 1024-px inference size), cropped to
+   768 px around text, with light brightness/contrast/blur noise. No flips.
+4. **Loop** (`train.py`): AdamW, warm-up then cosine decay, bf16 on GPU.
+   After every epoch, 300 validation pages (other books) are scored and
+   `best.pt` keeps the best. `metrics.jsonl` logs losses and scores.
+5. **Scores** (`evaluate.py`): box precision/recall/F1 at IoU 0.5 and mask
+   precision/recall/F1/IoU (ignoring grey pixels). `--split testset` scores
+   only the 200 hand-checked pages the user approved.
+6. **Export** (`onnx_export.py`): ONNX is accepted only if `cv2.dnn` gives
+   the same outputs as PyTorch at several page sizes.
+
+Reference: `docs/reference/training/detection.md`.
+
+## Status (2026-12-20)
+
+- Code done and QA-passed (two QA rounds: per-epoch crops and thin-box
+  targets were fixed).
+- RunPod B300: train/val data uploaded (test books stay local), 20,000
+  synthetic pages generated on the pod, smoke runs passed.
+- The pod image's PyTorch 2.8 has no kernels for the B300 (sm_103) and
+  trained at ~21 pages/s; PyTorch 2.14 + CUDA 13 and channels-last give
+  ~178 pages/s (about 3.5 min per epoch).
+- First full run `det-v1` (30 epochs, batch 32) started 2026-12-20.
+- Since then the loss runs per batch with targets made in the DataLoader
+  workers: ~1.6× faster steps for the next run (the GPU was waiting on the
+  per-image loss).
+
+## Tests
+
+- `tests/unit/test_training_detector_model.py`: shapes, target assignment
+  (levels, smallest box, thin/tiny boxes), losses (IGNORE skipped, loss
+  falls), decoding/NMS, page preparation, LR schedule, open-file limit.
+- `tests/unit/test_training_detector_data_eval.py`: crops keep boxes and
+  masks aligned, padding, dropped boxes, new crops each epoch, matching and
+  scores, one OpenCV thread per worker.
+- `tests/integration/test_training_detector_train.py`: tiny CPU training on
+  the fake Manga109 export with resume; synthetic pages used; synthetic
+  output identical with several workers; CLI train → evaluate (val and
+  approved test pages) → export-onnx with the `cv2.dnn` check.
+
+## Known limits
+
+- The test set's known flaws (D10 "Open") must be settled before the
+  CTD comparison.
+- A fallback point outside a very thin box can't produce the exact box
+  (distances are never negative); it trains toward the nearest it can.
+- The app does not load this detector yet (a `cv2.dnn` provider is a later
+  step).
