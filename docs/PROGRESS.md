@@ -419,6 +419,13 @@ them were moved to `../image-translator-archive/training/`, which has since been
   headings, a few sound effects) and 1 is art (a window lattice): the
   validation labels miss that text too, so the precision drop is mostly
   the labels' gap, not erased art.
+- Gallery (local only, `runs/det-v2/gallery/index.html`), same pages as
+  the det-v1 gallery: dark labelled ink marked on the 35 hand-checked test
+  pages 69 % → 78 % (det-v2 better on 33, worse on none); 13 val pages
+  68 % → 73 %. `PrismHeart__088_L`: 12 % → 61 % (the handwritten paragraph
+  and the header are now found). Still missed by both: white text on black
+  (`MemorySeijin__033_L` "ピーポー") and the decorated title on
+  `PrismHeart__088_L`.
 - Checkpoints copied to `~/datasets/manga109-detector/runs/det-v2/`
   (never committed; best.pt sha256 `25aebe20…18c76ab`).
 
