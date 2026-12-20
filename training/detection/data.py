@@ -27,6 +27,8 @@ from torch.utils.data import Dataset
 
 from .automask import BACKGROUND
 from .export import PageRecord, read_labels
+from .losses import BatchTargets, LossConfig, image_targets
+from .model import SIZE_MULTIPLE
 
 
 @dataclass(frozen=True)
@@ -65,19 +67,27 @@ class PageDataset(Dataset):
             sample's draw from torch's random generator, so epochs differ.
 
     Each item is ``(image (1, crop, crop) float32 0..1, mask (crop, crop)
-    uint8, boxes (K, 4) float32 x0,y0,x1,y1)``.
+    uint8, boxes (K, 4) float32 x0,y0,x1,y1, box targets)``; the targets
+    (:func:`~.losses.image_targets`) are made here so the DataLoader
+    workers do that work instead of the training loop.
     """
 
     def __init__(self, items: list[tuple[Path, PageRecord]],
-                 config: AugmentConfig | None = None, seed: int = 0) -> None:
+                 config: AugmentConfig | None = None, seed: int = 0,
+                 loss_config: LossConfig | None = None) -> None:
         self.items = items
         self.config = config or AugmentConfig()
         self.seed = seed
+        self.loss_config = loss_config
+        if self.config.crop % SIZE_MULTIPLE:
+            raise ValueError(f"crop must be a multiple of {SIZE_MULTIPLE}, got "
+                             f"{self.config.crop}")
 
     def __len__(self) -> int:
         return len(self.items)
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor,
+                                               tuple[torch.Tensor, ...]]:
         # Drawn from torch's generator, which DataLoader seeds per worker and
         # epoch and which advances per sample, so every epoch sees new crops.
         rng = random.Random(int(torch.randint(2**62, ())) ^ hash((self.seed, index)))
@@ -88,8 +98,10 @@ class PageDataset(Dataset):
             raise FileNotFoundError(f"Missing image or mask for {record.id} in {base}")
         boxes = np.asarray(record.boxes, dtype=np.float32).reshape(-1, 4)
         image, mask, boxes = augment(gray, mask, boxes, self.config, rng)
-        return (torch.from_numpy(image)[None], torch.from_numpy(mask),
-                torch.from_numpy(boxes))
+        box_tensor = torch.from_numpy(boxes)
+        crop = self.config.crop
+        return (torch.from_numpy(image)[None], torch.from_numpy(mask), box_tensor,
+                image_targets(box_tensor, crop, crop, self.loss_config))
 
 
 def augment(gray: np.ndarray, mask: np.ndarray, boxes: np.ndarray, config: AugmentConfig,
@@ -160,8 +172,9 @@ def worker_init(_worker_id: int) -> None:
     cv2.setNumThreads(1)
 
 
-def collate(batch: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]
-            ) -> tuple[torch.Tensor, torch.Tensor, list[torch.Tensor]]:
-    """Stack images and masks; keep boxes as a list (counts differ)."""
-    images, masks, boxes = zip(*batch, strict=True)
-    return torch.stack(images), torch.stack(masks), list(boxes)
+def collate(batch: list[tuple]
+            ) -> tuple[torch.Tensor, torch.Tensor, list[torch.Tensor], BatchTargets]:
+    """Stack images, masks and box targets; keep boxes as a list (counts differ)."""
+    images, masks, boxes, targets = zip(*batch, strict=True)
+    return (torch.stack(images), torch.stack(masks), list(boxes),
+            BatchTargets.stack(list(targets)))

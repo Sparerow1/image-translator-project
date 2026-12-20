@@ -227,3 +227,61 @@ def test_raise_open_file_limit_raises_the_soft_limit_only():
         assert new_soft == (4096 if hard == resource.RLIM_INFINITY else min(4096, hard))
     finally:
         resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def _per_image_reference_loss(out, boxes, masks):
+    """The original image-by-image loss, kept to check the batched one."""
+    import torch.nn.functional as F
+    from torchvision.ops import generalized_box_iou_loss, sigmoid_focal_loss
+
+    sizes = [tuple(t.shape[-2:]) for t in out.scores]
+
+    def flat(levels, i):
+        return torch.cat([t[i].flatten(1).transpose(0, 1) for t in levels]).float()
+
+    score_sum = box_sum = ctr_sum = 0.0
+    positives, weight_sum = 0, 0.0
+    for i, image_boxes in enumerate(boxes):
+        t = assign_targets(image_boxes, sizes)
+        score_sum += sigmoid_focal_loss(flat(out.scores, i).squeeze(1), t.labels.float(),
+                                        reduction="sum")
+        pos = t.labels
+        positives += int(pos.sum())
+        if pos.any():
+            points, gt = t.points[pos], t.boxes[pos]
+            ctr_target = torch.where(t.fallback[pos], 1.0, centerness_target(points, gt))
+            giou = generalized_box_iou_loss(decode(points, flat(out.distances, i)[pos]), gt,
+                                            reduction="none")
+            box_sum += (giou * ctr_target).sum()
+            weight_sum += float(ctr_target.sum())
+            ctr_sum += F.binary_cross_entropy_with_logits(
+                flat(out.centerness, i).squeeze(1)[pos], ctr_target, reduction="sum")
+    norm = max(1, positives)
+    return {"score": score_sum / norm, "box": box_sum / max(weight_sum, 1e-6),
+            "centerness": ctr_sum / norm}
+
+
+def test_batched_loss_matches_the_per_image_loss_and_precomputed_targets(model):
+    from training.detection.losses import BatchTargets, image_targets
+
+    torch.manual_seed(3)
+    out = model.train()(torch.rand(3, 1, 64, 96))
+    boxes = [torch.tensor([[8.0, 8.0, 24.0, 56.0], [40.0, 4.0, 90.0, 60.0]]),
+             torch.zeros(0, 4),
+             torch.tensor([[30.0, 2.0, 36.0, 60.0], [70.0, 10.0, 72.0, 12.0]])]
+    masks = torch.zeros(3, 64, 96, dtype=torch.uint8)
+    batched = detector_loss(out, boxes, masks)
+    reference = _per_image_reference_loss(out, boxes, masks)
+    for key in ("score", "box", "centerness"):
+        assert float(batched[key]) == pytest.approx(float(reference[key].detach()), rel=1e-5)
+    targets = BatchTargets.stack([image_targets(b, 64, 96) for b in boxes])
+    precomputed = detector_loss(out, boxes, masks, targets=targets)
+    same = pytest.approx(float(batched["total"].detach()), rel=1e-6)
+    assert float(precomputed["total"].detach()) == same
+
+
+def test_loss_with_no_boxes_in_the_batch_is_finite(model):
+    out = model.train()(torch.rand(2, 1, 64, 64))
+    losses = detector_loss(out, [torch.zeros(0, 4)] * 2, torch.zeros(2, 64, 64, dtype=torch.uint8))
+    assert all(math.isfinite(float(v.detach())) for v in losses.values())
+    assert float(losses["box"]) == 0.0

@@ -81,6 +81,37 @@ def test_the_same_page_gets_a_different_crop_each_epoch(tmp_path):
     assert len(set(crops)) == 4
 
 
+def test_dataset_items_carry_box_targets_for_the_crop(tmp_path):
+    import cv2
+
+    from training.detection.data import PageDataset, collate
+    from training.detection.export import PageRecord
+    from training.detection.losses import image_targets
+
+    gray, mask, boxes = _page()
+    cv2.imwrite(str(tmp_path / "p.png"), gray)
+    cv2.imwrite(str(tmp_path / "m.png"), mask)
+    record = PageRecord(id="p", image="p.png", mask="m.png", source="test", width=300,
+                        height=400, boxes=boxes.tolist(), texts=["x"], box_status=["pass"],
+                        book="B", index=0, side="")
+    dataset = PageDataset([(tmp_path, record)], AugmentConfig(crop=128, long_side=400))
+    image, _, item_boxes, targets = dataset[0]
+    labels, assigned, fallback = targets
+    expected = image_targets(item_boxes, 128, 128)
+    assert all(np.array_equal(a.numpy(), b.numpy()) for a, b in zip(targets, expected, strict=True))
+    assert labels.shape == fallback.shape == (16 * 16 + 8 * 8 + 4 * 4,)
+    assert labels.any() and assigned.shape == (len(labels), 4)
+    batch = collate([dataset[0], dataset[0]])
+    assert batch[3].labels.shape == (2, len(labels))
+
+
+def test_dataset_rejects_a_crop_that_is_not_a_multiple_of_32():
+    from training.detection.data import PageDataset
+
+    with pytest.raises(ValueError, match="multiple of 32"):
+        PageDataset([], AugmentConfig(crop=100))
+
+
 def test_box_iou_and_one_to_one_matching():
     truth = np.array([[0, 0, 10, 10], [20, 0, 30, 10]], np.float32)
     pred = np.array([[0, 0, 10, 10], [1, 0, 11, 10], [20, 0, 30, 10]], np.float32)
@@ -114,20 +145,10 @@ def test_empty_scores_are_zero_not_errors():
     assert Scores().summary()["score"] == 0.0
 
 
-def _cv2_threads(_index):
+def _cv2_threads(batch):
     import cv2
 
-    return cv2.getNumThreads()
-
-
-def test_training_workers_use_one_opencv_thread():
-    from torch.utils.data import DataLoader
-
-    from training.detection.data import worker_init
-
-    loader = DataLoader(_Indices(), num_workers=1, worker_init_fn=worker_init,
-                        collate_fn=lambda batch: [_cv2_threads(i) for i in batch])
-    assert next(iter(loader)) == [1]
+    return [cv2.getNumThreads() for _ in batch]
 
 
 class _Indices:
@@ -136,3 +157,15 @@ class _Indices:
 
     def __getitem__(self, index):
         return index
+
+
+def test_training_workers_use_one_opencv_thread():
+    from torch.utils.data import DataLoader
+
+    from training.detection.data import worker_init
+
+    # "spawn": forking a process that already ran PyTorch/OpenMP threads can
+    # deadlock the child (it hung intermittently with the default fork).
+    loader = DataLoader(_Indices(), num_workers=1, worker_init_fn=worker_init,
+                        collate_fn=_cv2_threads, multiprocessing_context="spawn")
+    assert next(iter(loader)) == [1]

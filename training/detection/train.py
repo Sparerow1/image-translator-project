@@ -137,7 +137,7 @@ def train(config: TrainConfig) -> dict:
         items = random.Random(config.seed).sample(items, min(config.limit_train, len(items)))
     if not items:
         raise ValueError(f"No training pages under {config.data_dir}")
-    dataset = PageDataset(items, config.augment, seed=config.seed)
+    dataset = PageDataset(items, config.augment, seed=config.seed, loss_config=config.loss)
     loader = DataLoader(dataset, batch_size=config.batch_size, shuffle=True,
                         num_workers=config.workers, collate_fn=collate, drop_last=True,
                         worker_init_fn=worker_init,
@@ -169,16 +169,16 @@ def train(config: TrainConfig) -> dict:
     for epoch in range(start_epoch, config.epochs):
         model.train()
         started = time.time()
-        for images, masks, boxes in loader:
+        for images, masks, boxes, targets in loader:
             for group in optimizer.param_groups:
                 group["lr"] = config.lr * lr_factor(step, total, config.warmup_steps)
             images = images.to(device, non_blocking=True,
                                memory_format=torch.channels_last)
             masks = masks.to(device, non_blocking=True)
-            boxes = [b.to(device) for b in boxes]
+            targets = targets.to(device)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_bf16):
                 out = model(images)
-            losses = detector_loss(out, boxes, masks, config.loss)
+            losses = detector_loss(out, boxes, masks, config.loss, targets)
             if not math.isfinite(float(losses["total"].detach())):
                 raise FloatingPointError(f"Loss is not finite at step {step}: {losses}")
             optimizer.zero_grad(set_to_none=True)

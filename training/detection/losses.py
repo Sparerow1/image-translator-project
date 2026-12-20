@@ -13,6 +13,10 @@ the stride-32 level, where no grid point may fall inside them.
 
 Mask loss: binary cross-entropy plus soft Dice, both skipping ``IGNORE``
 pixels (boxes whose auto mask failed the quality check, gutter slivers).
+
+Speed: target assignment is per image and runs best on the CPU in the
+DataLoader workers (:func:`image_targets`, :class:`BatchTargets`); the loss
+itself is computed for the whole batch at once on the GPU.
 """
 
 from __future__ import annotations
@@ -72,6 +76,50 @@ class LevelTargets:
     def __post_init__(self) -> None:
         if self.fallback is None:
             self.fallback = torch.zeros_like(self.labels)
+
+
+def level_sizes(height: int, width: int) -> list[tuple[int, int]]:
+    """Feature-map ``(H, W)`` per stride for an input of ``height`` x ``width``.
+
+    Both must be multiples of :data:`~.model.SIZE_MULTIPLE`.
+    """
+    return [(height // stride, width // stride) for stride in STRIDES]
+
+
+def all_points(sizes: list[tuple[int, int]], device: torch.device) -> torch.Tensor:
+    """Grid points ``(P, 2)`` of all levels, in level order."""
+    return torch.cat([grid_points(h, w, stride, device)
+                      for (h, w), stride in zip(sizes, STRIDES, strict=True)])
+
+
+@dataclass
+class BatchTargets:
+    """Box targets of a batch: ``labels`` and ``fallback`` ``(N, P)`` bool,
+    ``boxes`` ``(N, P, 4)`` (see :class:`LevelTargets`)."""
+
+    labels: torch.Tensor
+    boxes: torch.Tensor
+    fallback: torch.Tensor
+
+    @classmethod
+    def stack(cls, items: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]
+              ) -> BatchTargets:
+        """From per-image :func:`image_targets` results."""
+        labels, boxes, fallback = zip(*items, strict=True)
+        return cls(torch.stack(labels), torch.stack(boxes), torch.stack(fallback))
+
+    def to(self, device: torch.device | str) -> BatchTargets:
+        """Copy to ``device``."""
+        return BatchTargets(*(t.to(device, non_blocking=True)
+                              for t in (self.labels, self.boxes, self.fallback)))
+
+
+def image_targets(boxes: torch.Tensor, height: int, width: int,
+                  config: LossConfig | None = None
+                  ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """``(labels, boxes, fallback)`` of one ``height`` x ``width`` input."""
+    targets = assign_targets(boxes, level_sizes(height, width), config)
+    return targets.labels, targets.boxes, targets.fallback
 
 
 def assign_targets(boxes: torch.Tensor, sizes: list[tuple[int, int]],
@@ -152,11 +200,6 @@ def decode(points: torch.Tensor, distances: torch.Tensor) -> torch.Tensor:
                         points[:, 0] + distances[:, 2], points[:, 1] + distances[:, 3]], dim=1)
 
 
-def _flatten(levels: list[torch.Tensor], index: int) -> torch.Tensor:
-    """``(P, C)`` from per-level ``(N, C, H, W)`` maps for image ``index``."""
-    return torch.cat([t[index].flatten(1).transpose(0, 1) for t in levels])
-
-
 def mask_loss(logits: torch.Tensor, masks: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """BCE and soft-Dice losses over non-``IGNORE`` pixels.
 
@@ -177,43 +220,50 @@ def mask_loss(logits: torch.Tensor, masks: torch.Tensor) -> tuple[torch.Tensor, 
 
 
 def detector_loss(out: DetectorOutput, boxes: list[torch.Tensor], masks: torch.Tensor,
-                  config: LossConfig | None = None) -> dict[str, torch.Tensor]:
+                  config: LossConfig | None = None,
+                  targets: BatchTargets | None = None) -> dict[str, torch.Tensor]:
     """All losses for a batch; ``"total"`` is the weighted sum to back-propagate.
 
     Args:
         out: The network output for the batch.
-        boxes: Per image ``(K, 4)`` x0,y0,x1,y1 boxes in input pixels.
+        boxes: Per image ``(K, 4)`` x0,y0,x1,y1 boxes in input pixels (used
+            only when ``targets`` is not given).
         masks: ``(N, H, W)`` uint8 masks.
         config: Loss weights.
+        targets: Box targets made in advance (e.g. by the DataLoader
+            workers); computed here from ``boxes`` when ``None``.
+
+    Normalisation: the score and centerness losses are divided by the number
+    of positive points in the batch, the box loss by the sum of its weights
+    (centerness targets; 1 for fallback points).
     """
     config = config or LossConfig()
     sizes = [tuple(t.shape[-2:]) for t in out.scores]
-    score_terms, box_terms, ctr_terms = [], [], []
-    positives = 0
-    box_weight_sum = 0.0
-    for i, image_boxes in enumerate(boxes):
-        targets = assign_targets(image_boxes, sizes, config)
-        score = _flatten(out.scores, i).squeeze(1).float()
-        score_terms.append(sigmoid_focal_loss(score, targets.labels.float(), reduction="sum"))
-        pos = targets.labels
-        positives += int(pos.sum())
-        if pos.any():
-            dist = _flatten(out.distances, i)[pos].float()
-            ctr = _flatten(out.centerness, i).squeeze(1)[pos].float()
-            points = targets.points[pos]
-            gt = targets.boxes[pos]
-            ctr_target = torch.where(targets.fallback[pos], 1.0,
-                                     centerness_target(points, gt))
-            giou = generalized_box_iou_loss(decode(points, dist), gt, reduction="none")
-            box_terms.append((giou * ctr_target).sum())
-            box_weight_sum += float(ctr_target.sum())
-            ctr_terms.append(F.binary_cross_entropy_with_logits(ctr, ctr_target,
-                                                                reduction="sum"))
-    norm = max(1, positives)
-    zero = out.mask.sum() * 0
-    score_loss = torch.stack(score_terms).sum() / norm
-    box_loss = torch.stack(box_terms).sum() / max(box_weight_sum, 1e-6) if box_terms else zero
-    ctr_loss = torch.stack(ctr_terms).sum() / norm if ctr_terms else zero
+    device = out.mask.device
+    if targets is None:
+        targets = BatchTargets.stack([
+            (t.labels, t.boxes, t.fallback)
+            for t in (assign_targets(b.to(device), sizes, config) for b in boxes)])
+    targets = targets.to(device)
+    points = all_points(sizes, device)                                       # (P, 2)
+
+    def flat(levels: list[torch.Tensor]) -> torch.Tensor:                    # (N, P, C)
+        return torch.cat([t.flatten(2).transpose(1, 2) for t in levels], dim=1).float()
+
+    labels = targets.labels
+    norm = labels.sum().clamp(min=1).float()
+    score = flat(out.scores).squeeze(2)
+    score_loss = sigmoid_focal_loss(score, labels.float(), reduction="sum") / norm
+    image_index, point_index = torch.nonzero(labels, as_tuple=True)
+    dist = flat(out.distances)[image_index, point_index]
+    ctr = flat(out.centerness).squeeze(2)[image_index, point_index]
+    pos_points = points[point_index]
+    gt = targets.boxes[image_index, point_index]
+    ctr_target = torch.where(targets.fallback[image_index, point_index], 1.0,
+                             centerness_target(pos_points, gt))
+    giou = generalized_box_iou_loss(decode(pos_points, dist), gt, reduction="none")
+    box_loss = (giou * ctr_target).sum() / ctr_target.sum().clamp(min=1e-6)
+    ctr_loss = F.binary_cross_entropy_with_logits(ctr, ctr_target, reduction="sum") / norm
     bce, dice = mask_loss(out.mask, masks)
     total = (score_loss + config.box_weight * box_loss + config.centerness_weight * ctr_loss
              + config.mask_weight * bce + config.dice_weight * dice)
