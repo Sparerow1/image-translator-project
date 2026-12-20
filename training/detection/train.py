@@ -10,7 +10,12 @@ tests. One run lives in its own folder::
 
 Optimiser AdamW, linear warm-up then cosine decay, bf16 autocast on CUDA.
 Validation scores a fixed spread of validation pages with
-:mod:`.evaluate`; ``best.pt`` follows its combined box/mask score.
+:mod:`.evaluate`; ``best.pt`` follows the score named by ``select_by``.
+
+A new run can start from another run's weights (``init_from``: weights
+only, with a fresh optimiser and schedule) and can use page hints
+(:mod:`.hints`): ignore regions for unlabelled text and hard pages shown
+``hard_repeat`` times per epoch.
 """
 
 from __future__ import annotations
@@ -27,8 +32,16 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from .data import AugmentConfig, PageDataset, collate, training_records, worker_init
+from .data import (
+    AugmentConfig,
+    PageDataset,
+    collate,
+    training_records,
+    with_hard_pages,
+    worker_init,
+)
 from .evaluate import evaluate_pages, scores_as_dict, split_records
+from .hints import read_hints
 from .inference import predict
 from .losses import LossConfig, detector_loss
 from .model import DetectorConfig, TextDetector
@@ -56,6 +69,14 @@ class TrainConfig:
     """Validation pages scored after each epoch (a fixed spread over books)."""
     log_every: int = 50
     seed: int = 109
+    init_from: str | None = None
+    """Checkpoint whose weights start a new run (ignored when resuming)."""
+    hints: str | None = None
+    """Page hints file (:mod:`.hints`); ``None`` = no ignore regions."""
+    hard_repeat: int = 1
+    """How many times per epoch a page the hints mark hard is shown."""
+    select_by: str = "score"
+    """Validation key that picks ``best.pt``: ``score`` or ``score_v2``."""
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
     augment: AugmentConfig = field(default_factory=AugmentConfig)
     model: DetectorConfig = field(default_factory=DetectorConfig)
@@ -68,6 +89,22 @@ def lr_factor(step: int, total: int, warmup: int) -> float:
         return (step + 1) / warmup
     progress = min(1.0, (step - warmup) / max(1, total - warmup))
     return 0.01 + 0.99 * 0.5 * (1 + math.cos(math.pi * progress))
+
+
+SELECT_KEYS = ("score", "score_v2")
+
+
+def init_weights(model: TextDetector, path: Path, device: torch.device | str) -> None:
+    """Load the weights of checkpoint ``path`` into ``model`` (no optimiser state).
+
+    Raises:
+        ValueError: if the checkpoint's network settings differ from ``model``'s.
+    """
+    state = torch.load(path, map_location=device, weights_only=False)
+    if DetectorConfig(**state["model_config"]) != model.config:
+        raise ValueError(f"{path} has network settings {state['model_config']}, "
+                         f"this run has {asdict(model.config)}")
+    model.load_state_dict(state["model"])
 
 
 def save_checkpoint(path: Path, model: TextDetector, optimizer: torch.optim.Optimizer,
@@ -124,6 +161,8 @@ def train(config: TrainConfig) -> dict:
     Raises:
         ValueError: if there are no training pages.
     """
+    if config.select_by not in SELECT_KEYS:
+        raise ValueError(f"select_by must be one of {SELECT_KEYS}, got {config.select_by!r}")
     raise_open_file_limit()
     run = Path(config.run_dir)
     run.mkdir(parents=True, exist_ok=True)
@@ -137,7 +176,13 @@ def train(config: TrainConfig) -> dict:
         items = random.Random(config.seed).sample(items, min(config.limit_train, len(items)))
     if not items:
         raise ValueError(f"No training pages under {config.data_dir}")
-    dataset = PageDataset(items, config.augment, seed=config.seed, loss_config=config.loss)
+    hints = read_hints(Path(config.hints)) if config.hints else {}
+    if hints:
+        items = with_hard_pages(items, hints, config.hard_repeat)
+        logger.info("Hints for %d pages; %d training items with hard pages repeated",
+                    len(hints), len(items))
+    dataset = PageDataset(items, config.augment, seed=config.seed, loss_config=config.loss,
+                          hints=hints)
     loader = DataLoader(dataset, batch_size=config.batch_size, shuffle=True,
                         num_workers=config.workers, collate_fn=collate, drop_last=True,
                         worker_init_fn=worker_init,
@@ -161,6 +206,9 @@ def train(config: TrainConfig) -> dict:
         logger.info("Resumed from %s at epoch %d", last, start_epoch)
         # A fresh seed, so the resumed epochs don't replay epoch 0's order and crops.
         torch.manual_seed(config.seed * 1_000_003 + start_epoch)
+    elif config.init_from:
+        init_weights(model, Path(config.init_from), device)
+        logger.info("Started from the weights of %s", config.init_from)
     total = config.epochs * len(loader)
     use_bf16 = device.type == "cuda"
     if device.type == "cuda":
@@ -197,8 +245,8 @@ def train(config: TrainConfig) -> dict:
         summary = {"epoch": epoch, "step": step, **validate(model, config)}
         _log(run, {"validation": summary})
         logger.info("epoch %d validation %s", epoch, summary)
-        if summary["score"] > best:
-            best = summary["score"]
+        if summary[config.select_by] > best:
+            best = summary[config.select_by]
             save_checkpoint(run / "best.pt", model, optimizer, epoch, step, best, config)
         save_checkpoint(last, model, optimizer, epoch, step, best, config)
     return summary

@@ -112,3 +112,98 @@ def test_cli_train_evaluate_and_export_onnx(data_dir, tmp_path, capsys):
     assert cli_main(["export-onnx", "--checkpoint", str(run / "best.pt"),
                      "--onnx", str(onnx_path)]) == 0
     assert onnx_path.is_file() and "cv2.dnn matches" in capsys.readouterr().out
+
+
+def test_finetune_for_missed_text_end_to_end(data_dir, fake_manga109, tmp_path, capsys,
+                                             make_font):
+    """det-v2 path: hints from a checkpoint (sound effects kept as background),
+    synthetic pages that avoid unlabelled text, then a fine-tune from the
+    checkpoint with every new option, choosing best.pt by score_v2."""
+    from training.detection.hints import read_hints
+
+    first = tmp_path / "v1"
+    common = ["--data", str(data_dir), "--epochs", "1", "--batch-size", "2", "--crop", "128",
+              "--workers", "0", "--limit-train", "4", "--val-pages", "2", "--log-every", "1",
+              "--no-pretrained", "--device", "cpu", "--warmup-steps", "2"]
+    assert cli_main(["train", "--run", str(first), *common]) == 0
+    capsys.readouterr()
+    coo = fake_manga109 / "annotations_COO"
+    coo.mkdir()
+    (coo / "Book0.xml").write_text(
+        '<book title="Book0"><pages><page index="0" width="600" height="400">'
+        '<onomatopoeia id="1" x0="10" y0="10" x1="60" y1="10" x2="60" y2="60" x3="10" y3="60">'
+        'ドン</onomatopoeia></page></pages></book>', encoding="utf-8")
+
+    hints_file = tmp_path / "hints.jsonl"
+    assert cli_main(["hints", "--checkpoint", str(first / "best.pt"), "--data", str(data_dir),
+                     "--hints", str(hints_file), "--manga109", str(fake_manga109),
+                     "--score-threshold", "0.05"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    train_pages = sum(1 for _ in (data_dir / "manga109" / "train" / "labels.jsonl").open())
+    assert summary["pages"] == train_pages == len(read_hints(hints_file))
+
+    font = make_font(tmp_path / "fonts" / "T.ttf", "右左テキストです0123456789")
+    assert cli_main(["synthetic", "--out", str(data_dir), "--count", "3", "--workers", "1",
+                     "--font-dir", str(font.parent), "--hints", str(hints_file),
+                     "--style-weight", "handwriting=3", "--big-text-prob", "0.2"]) == 0
+    capsys.readouterr()
+    assert cli_main(["synthetic", "--out", str(data_dir), "--count", "1", "--font-dir",
+                     str(font.parent), "--style-weight", "handwriting"]) == 2
+
+    second = tmp_path / "v2"
+    assert cli_main(["train", "--run", str(second), *common,
+                     "--init-from", str(first / "best.pt"), "--hints", str(hints_file),
+                     "--hard-repeat", "3", "--mask-pos-weight", "2", "--tversky-beta", "0.7",
+                     "--select-by", "score_v2"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert {"score_v2", "block_recall", "mask_f1_1px"} <= set(result)
+    saved = json.loads((second / "config.json").read_text())
+    assert saved["hints"] == str(hints_file) and saved["hard_repeat"] == 3
+    assert saved["loss"]["mask_pos_weight"] == 2 and saved["select_by"] == "score_v2"
+    assert torch.load(second / "best.pt", weights_only=False)["best"] == pytest.approx(
+        result["score_v2"])
+
+
+def test_init_from_loads_weights_and_refuses_another_network(data_dir, tmp_path):
+    from training.detection.model import DetectorConfig, TextDetector
+    from training.detection.train import init_weights
+
+    first = tmp_path / "v1"
+    train(_config(data_dir, first, epochs=1))
+    source = load_model(first / "best.pt")
+    fresh = TextDetector(source.config)
+    init_weights(fresh, first / "best.pt", "cpu")
+    for a, b in zip(fresh.state_dict().values(), source.state_dict().values(), strict=True):
+        assert torch.equal(a, b)
+    with pytest.raises(ValueError, match="network settings"):
+        init_weights(TextDetector(DetectorConfig(pyramid_channels=8, head_convs=1,
+                                                 mask_channels=8)), first / "best.pt", "cpu")
+
+
+def test_finetune_run_with_hints_picks_best_by_score_v2(data_dir, tmp_path):
+    from training.detection.hints import PageHint, write_hints
+    from training.detection.losses import LossConfig
+
+    first = tmp_path / "v1"
+    train(_config(data_dir, first, epochs=1))
+    records = (data_dir / "manga109" / "train" / "labels.jsonl").read_text().splitlines()
+    ids = [json.loads(line)["id"] for line in records]
+    hints_file = tmp_path / "hints.jsonl"
+    write_hints(hints_file, [PageHint(ids[0], [[0, 0, 40, 40]], 0.1, True)]
+                + [PageHint(i) for i in ids[1:]])
+    config = _config(data_dir, tmp_path / "v2", epochs=1)
+    config.init_from = str(first / "best.pt")
+    config.hints = str(hints_file)
+    config.hard_repeat = 3
+    config.select_by = "score_v2"
+    config.loss = LossConfig(mask_pos_weight=2.0, tversky_beta=0.7)
+    summary = train(config)
+    assert {"score_v2", "block_recall", "mask_f1_1px"} <= set(summary)
+    state = torch.load(tmp_path / "v2" / "best.pt", weights_only=False)
+    assert state["best"] == pytest.approx(summary["score_v2"])
+    saved = json.loads((tmp_path / "v2" / "config.json").read_text())
+    assert saved["init_from"] == str(first / "best.pt") and saved["loss"]["tversky_beta"] == 0.7
+
+    config.select_by = "nonsense"
+    with pytest.raises(ValueError, match="select_by"):
+        train(config)

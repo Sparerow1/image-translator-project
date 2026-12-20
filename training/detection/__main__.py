@@ -4,7 +4,8 @@ Usage (from the repo root)::
 
     python -m training.detection export   --manga109 <Manga109 folder> [--out DIR]
     python -m training.detection fonts    [--font-dir DIR]
-    python -m training.detection synthetic --count 20000 [--out DIR]
+    python -m training.detection hints    --checkpoint RUN/best.pt --hints FILE [--manga109 ZIP]
+    python -m training.detection synthetic --count 20000 [--out DIR] [--hints FILE]
     python -m training.detection testset  [--count 200] [--out DIR]
     python -m training.detection review   [--out DIR]
     python -m training.detection train    --run RUN [--data DIR] [--epochs 30] ...
@@ -51,6 +52,25 @@ def _parser() -> argparse.ArgumentParser:
     synthetic.add_argument("--seed", type=int, default=0)
     synthetic.add_argument("--font-dir", type=Path, default=DEFAULT_FONT_DIR)
     synthetic.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    synthetic.add_argument("--hints", type=Path,
+                           help="page hints: keep drawn text off unlabelled text")
+    synthetic.add_argument("--style-weight", action="append", default=[], metavar="STYLE=W",
+                           help="font style weight, e.g. handwriting=3 (repeatable)")
+    synthetic.add_argument("--big-text-prob", type=float, default=0.0,
+                           help="share of blocks drawn as large titles")
+
+    hints = commands.add_parser("hints", help="ignore regions + hard pages from a checkpoint")
+    hints.add_argument("--checkpoint", type=Path, required=True)
+    hints.add_argument("--hints", type=Path, required=True, help="output file (JSON lines)")
+    hints.add_argument("--data", type=Path, default=DEFAULT_OUT)
+    hints.add_argument("--split", default="train", choices=["train", "val", "test"])
+    hints.add_argument("--manga109", type=Path,
+                       help="Manga109 release folder or .zip: sound effects stay background")
+    hints.add_argument("--score-threshold", type=float, default=0.2,
+                       help="lowest box confidence used for ignore regions")
+    hints.add_argument("--hard-recall", type=float, default=0.6)
+    hints.add_argument("--limit", type=int, help="only this many pages (quick try)")
+    hints.add_argument("--device", default="cpu")
 
     testset = commands.add_parser("testset", help="draft the hand-checked test set")
     testset.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -74,6 +94,17 @@ def _parser() -> argparse.ArgumentParser:
     train.add_argument("--no-pretrained", action="store_true")
     train.add_argument("--no-synthetic", action="store_true")
     train.add_argument("--device", help="cuda or cpu (default: cuda if available)")
+    train.add_argument("--warmup-steps", type=int, default=500)
+    train.add_argument("--init-from", type=Path, help="start from this checkpoint's weights")
+    train.add_argument("--hints", type=Path, help="page hints file (from `hints`)")
+    train.add_argument("--hard-repeat", type=int, default=1,
+                       help="show pages the hints mark hard this many times per epoch")
+    train.add_argument("--mask-pos-weight", type=float, default=1.0,
+                       help="BCE weight of text pixels (>1: missed ink costs more)")
+    train.add_argument("--tversky-beta", type=float, default=0.5,
+                       help="overlap-loss weight of missed text (0.5 = Dice)")
+    train.add_argument("--select-by", default="score", choices=["score", "score_v2"],
+                       help="validation score that picks best.pt")
 
     evaluate = commands.add_parser("evaluate", help="score a checkpoint")
     evaluate.add_argument("--checkpoint", type=Path, required=True)
@@ -102,16 +133,45 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "fonts":
         print(f"{len(download_fonts(args.font_dir))} fonts in {args.font_dir}")
     elif args.command == "synthetic":
-        from .synthetic import make_synthetic_set
+        from .hints import read_hints
+        from .synthetic import SyntheticConfig, make_synthetic_set
 
         fonts = find_fonts(args.font_dir)
         if not fonts:
             print("No fonts found: run `python -m training.detection fonts` first",
                   file=sys.stderr)
             return 1
+        try:
+            weights = tuple((style, float(w)) for style, w in
+                            (item.split("=", 1) for item in args.style_weight))
+        except ValueError:
+            print("--style-weight takes STYLE=NUMBER, e.g. handwriting=3", file=sys.stderr)
+            return 2
+        config = SyntheticConfig(font_style_weights=weights, big_text_prob=args.big_text_prob)
         blocks = make_synthetic_set(args.out, args.out, args.count, fonts,
-                                    split=args.split, seed=args.seed, workers=args.workers)
+                                    split=args.split, seed=args.seed, workers=args.workers,
+                                    config=config,
+                                    hints=read_hints(args.hints) if args.hints else None)
         print(f"{args.count} pages, {blocks} synthetic text blocks")
+    elif args.command == "hints":
+        from .evaluate import split_records
+        from .hints import make_hints, summarize, write_hints
+        from .inference import predict
+        from .train import load_model
+
+        model = load_model(args.checkpoint, args.device)
+        base, records = split_records(args.data, args.split, args.limit)
+        sfx = None
+        if args.manga109:
+            from .sfx import read_sfx_boxes
+
+            sfx = read_sfx_boxes(args.manga109, {r.book for r in records})
+        page_hints = make_hints(
+            lambda g: predict(model, g, score_threshold=args.score_threshold,
+                              device=args.device),
+            base, records, sfx=sfx, hard_recall=args.hard_recall)
+        write_hints(args.hints, page_hints)
+        print(json.dumps(summarize(page_hints), indent=2))
     elif args.command == "testset":
         from .testset import build_test_set
 
@@ -127,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         from dataclasses import replace
 
         from .data import AugmentConfig
+        from .losses import LossConfig
         from .train import TrainConfig, train
 
         config = TrainConfig(
@@ -134,7 +195,12 @@ def main(argv: list[str] | None = None) -> int:
             batch_size=args.batch_size, lr=args.lr, workers=args.workers,
             limit_train=args.limit_train, val_pages=args.val_pages, log_every=args.log_every,
             pretrained=not args.no_pretrained, synthetic=not args.no_synthetic,
-            augment=replace(AugmentConfig(), crop=args.crop))
+            augment=replace(AugmentConfig(), crop=args.crop), warmup_steps=args.warmup_steps,
+            init_from=str(args.init_from) if args.init_from else None,
+            hints=str(args.hints) if args.hints else None, hard_repeat=args.hard_repeat,
+            select_by=args.select_by,
+            loss=LossConfig(mask_pos_weight=args.mask_pos_weight,
+                            tversky_beta=args.tversky_beta))
         if args.device:
             config.device = args.device
         print(json.dumps(train(config), indent=2))
