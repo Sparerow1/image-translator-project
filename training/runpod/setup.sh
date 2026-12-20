@@ -6,6 +6,9 @@
 #
 #   bash training/runpod/setup.sh            # venv, fonts, 20k synthetic pages
 #   SYNTHETIC=0 bash training/runpod/setup.sh  # venv and fonts only
+#   HINTS=$DATA/hints-det-v1.jsonl bash training/runpod/setup.sh
+#       # det-v2: synthetic pages keep off unlabelled text, more handwriting,
+#       # some big titles (SYNTHETIC_ARGS overrides those options)
 #
 # Safe to re-run: existing venv and synthetic pages are kept. Manga109 data
 # must stay on the pod (academic licence): never copy it anywhere else.
@@ -13,6 +16,8 @@ set -euo pipefail
 
 DATA="${DATA:-$HOME/datasets/manga109-detector}"
 SYNTHETIC="${SYNTHETIC:-20000}"
+HINTS="${HINTS:-}"
+SYNTHETIC_ARGS="${SYNTHETIC_ARGS:---style-weight handwriting=3 --style-weight decorated=2 --big-text-prob 0.15}"
 WORKERS="${WORKERS:-$(( $(nproc) > 2 ? $(nproc) - 2 : 1 ))}"
 
 TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu130}"
@@ -34,7 +39,13 @@ test -f "$DATA/manga109/train/labels.jsonl" || { echo "No exported data in $DATA
 
 "$PY" -m training.detection fonts
 if [ "$SYNTHETIC" != "0" ] && [ ! -f "$DATA/synthetic/train/labels.jsonl" ]; then
+    extra=()
+    if [ -n "$HINTS" ]; then
+        test -f "$HINTS" || { echo "No hints file at $HINTS" >&2; exit 1; }
+        # shellcheck disable=SC2206  # split the options on purpose
+        extra=(--hints "$HINTS" $SYNTHETIC_ARGS)
+    fi
     "$PY" -m training.detection synthetic --out "$DATA" --count "$SYNTHETIC" \
-        --workers "$WORKERS"
+        --workers "$WORKERS" "${extra[@]}"
 fi
 echo "Ready. Train with: $PY -m training.detection train --run runs/<name> --data $DATA"

@@ -51,6 +51,29 @@ bash training/runpod/setup.sh       # venv with a current PyTorch, fonts, 20k sy
 ~/venv/bin/python -m training.detection train --run runs/<name> --batch-size 32 --workers 32
 ```
 
+### Fine-tune for missed text (det-v2)
+
+det-v1 learned to skip handwritten notes and titles, because Manga109 often
+leaves them unboxed and the labels call them background. Make *hints* from
+det-v1 on your machine (no Manga109 page leaves it; only boxes are written):
+
+```bash
+python -m training.detection hints --checkpoint ~/datasets/manga109-detector/runs/det-v1/best.pt \
+    --manga109 <Manga109 release folder or .zip> --device cuda \
+    --hints ~/datasets/manga109-detector/hints-det-v1.jsonl
+```
+
+Copy the hints file and `det-v1/best.pt` to the pod with the data, then:
+
+```bash
+HINTS=$HOME/datasets/manga109-detector/hints-det-v1.jsonl bash training/runpod/setup.sh
+~/venv/bin/python -m training.detection train --run runs/det-v2 --batch-size 32 --workers 32 \
+    --epochs 10 --lr 3e-4 --warmup-steps 200 \
+    --init-from ~/datasets/manga109-detector/runs/det-v1/best.pt \
+    --hints ~/datasets/manga109-detector/hints-det-v1.jsonl --hard-repeat 3 \
+    --mask-pos-weight 2 --tversky-beta 0.7 --select-by score_v2
+```
+
 Bring back only `best.pt` (or the ONNX file) and `metrics.jsonl`. The pod's
 container disk may be wiped when the pod stops, so copy results off
 before stopping it. Delete the Manga109 data on the pod when you're done.
