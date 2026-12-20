@@ -84,8 +84,24 @@ All code is in `training/detection/`, documented in
 - **Test set:** 200 pages and 1,635 boxes. In the first pass, 88 boxes
   failed the auto check: 47 drafts were accepted, 2 were redone as
   light-on-dark text, and 39 are left for the brush, on 22 pages (mostly
-  text on screentone and handwriting over art). Status: 178 pages
-  `checked`, 22 `draft`, 0 `approved`. The user's final check is next.
+  text on screentone and handwriting over art).
+- **User's review (2026-12-20):** the user approved all 200 pages. Claude
+  then compared every mask with its draft:
+  - 10 pages still had screentone dots marked as letters. A `tone` pass
+    removed the single dots in 21 boxes, and `reopen` sent those pages back
+    to `checked` with notes. Clumps, dots touching letters and one black
+    patch (PrismHeart 088) are left for the brush.
+  - Before the pass, the masks were backed up to
+    `~/datasets/manga109-detector/testset-backup-2026-12-20-masks` and
+    `testset-backup-2026-12-20-review.json`.
+  - The pass was run from a short script (`apply_box_fix` + `reopen`).
+    There is no CLI or review-tool button for it.
+  - **Status:** 190 `approved`, 10 `checked`.
+  - **Not fixed, by the user's choice:** on 5 pages the user's paint covers
+    whole areas, not just the ink (BurariTessen 099, HealingPlanet 007,
+    MemorySeijin 057, ParaisoRoad 035, PrismHeart 035). On 15 pages, text
+    with no Manga109 box (margin notes, captions, a sound effect) was
+    painted. Both are still in approved pages; see `docs/PROGRESS.md`.
 
 ## Tests
 
@@ -94,14 +110,16 @@ All code is in `training/detection/`, documented in
   - `test_training_automask.py`, with regressions for letters touching the
     box edge and for bubble borders counted as paper;
   - `test_training_synthetic_fonts.py` (network mocked);
-  - `test_training_testset.py`, with regressions for stale draft pixels and
-    for letters in gutter slivers.
+  - `test_training_testset.py`, with regressions for stale draft pixels,
+    letters in gutter slivers, and the `tone` pass removing bold letters or
+    letters with a thin halo.
 - **Integration:** `tests/integration/test_training_detection_data.py`
   runs export → synthetic → test set → CLI on a fake Manga109
   (`fake_manga109` in `tests/conftest.py`), plus the partial re-export
   regression.
 - **E2E:** `tests/e2e/test_training_review_tool.py` drives the brush tool
-  with pytest-qt: paint, erase, undo, approve, navigation.
+  with pytest-qt: paint, erase, undo, approve, navigation, and a reopened
+  page shown first with its boxes framed.
 
 ## Known limits
 

@@ -155,10 +155,16 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   - `accept`;
   - `invert` (light letters on dark);
   - `local` (adaptive threshold);
+  - `tone` (remove screentone dots, see `remove_tone`);
   - `manual` (keeps the flag, for the brush).
 - `PageReview(status, flagged, notes)`; `TestSet(root, records, reviews)`
   with `record`, `mask_path`, `image_path`, `save()` (atomic write of
-  `review.json`), `load(root)` and `counts()`.
+  `review.json`), `load(root)`, `counts()` and
+  `reopen(page_id, flagged, note="")`. `reopen` sends a page back to
+  `checked` with the given boxes framed and a note, so it stops counting
+  until approved again. It raises `KeyError` for an unknown page and
+  `IndexError` for a bad box index, before changing anything. It also turns
+  a `draft` page into `checked`. The caller saves.
 - `select_pages(records, count=200, seed=0)`: books take turns; pages
   without text are skipped.
 - `build_test_set(export_dir, out=None, *, count=200, seed=0, config=None)
@@ -173,9 +179,25 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
     is never overwritten.
 - `local_threshold_mask(gray, box, config=None)`: adaptive threshold inside
   the box; big shapes touching the box edge are dropped.
+- `remove_tone(gray, mask, box, other_boxes=None, config=None) -> mask`:
+  removes screentone dots that a mask marked as letters, near one box.
+  - Letters on tone keep a solid white halo; tone dots are split only by
+    thin white gaps. The paper (Otsu-bright pixels) is "opened" with a
+    `TONE_OPEN_PX` (3) square, which closes those gaps.
+  - A shape smaller than `config.tiny_px` (12 px) is kept only if at
+    least `TONE_MIN_PAPER` (60%) of a `TONE_RING_PX` (2 px) ring around it
+    is that solid paper, as for an ellipsis dot or furigana in the halo.
+  - Bigger shapes always stay. An earlier rule that removed thick "blobs"
+    deleted bold kanji on real pages and was dropped. Clumps of dots, dots
+    touching letters, and filled areas of the drawing are left for the
+    user.
+  - It only clears pixels, only in the box plus `config.pad_px`, and never
+    inside `other_boxes`. `IGNORE` pixels are not touched.
 - `apply_box_fix(test_set, page_id, box_index, fix, config=None)`:
   - `invert` / `local` first remove this box's own draft letters (including
     those sticking out of the box), then add the redo;
+  - `tone` runs `remove_tone` on the saved mask (the page's other boxes are
+    protected);
   - updates the flags, and a page with no flags left becomes `checked`;
   - the caller saves.
 
