@@ -6,7 +6,9 @@ A small PySide6 window to check and correct test-page masks:
   boxes still flagged for checking have an orange frame;
 - left-drag paints text, right-drag erases, ``[``/``]`` change brush size;
 - mouse wheel zooms, middle-drag pans, ``M`` hides/shows the mask;
-- ``A`` approves the page (saves it) and moves on; ``N``/``P`` next/previous;
+- ``A`` approves the page (saves it) and jumps to the next page that is not
+  approved yet; ``U`` jumps there without approving; ``N``/``P`` step to the
+  next/previous page in order, approved or not;
   ``Ctrl+Z`` undoes the last stroke; ``Ctrl+S`` saves.
 
 Run with ``python -m training.detection review <testset folder>``.
@@ -178,6 +180,7 @@ class ReviewWindow(QMainWindow):
         for text, keys, slot in (
             ("Previous (P)", "P", lambda: self.go(self.index - 1)),
             ("Next (N)", "N", lambda: self.go(self.index + 1)),
+            ("Next to check (U)", "U", self.go_to_next_pending),
             ("Approve (A)", "A", self.approve),
             ("Mask on/off (M)", "M", self.canvas.toggle_mask),
             ("Brush - ([)", "[", lambda: self.set_brush(self.canvas.brush - 1)),
@@ -224,17 +227,36 @@ class ReviewWindow(QMainWindow):
         self.test_set.save()
         self._update_status()
 
+    def next_pending(self) -> int | None:
+        """Index of the next page after the current one that is not approved.
+
+        Searches forward and wraps around to the start; ``None`` if every
+        other page is approved.
+        """
+        count = len(self.ids)
+        for step in range(1, count):
+            index = (self.index + step) % count
+            if self.test_set.reviews[self.ids[index]].status is not ReviewStatus.APPROVED:
+                return index
+        return None
+
+    def go_to_next_pending(self) -> None:
+        """Show the next page that still needs checking (stays put if none)."""
+        index = self.next_pending()
+        if index is not None:
+            self.go(index)
+
     def approve(self) -> None:
-        """Mark the page approved (clears its flags), save, and go to the next one."""
+        """Approve the page (clears its flags), save it, and show the next page to check.
+
+        When every page is approved, the window stays on this page.
+        """
         review = self.test_set.reviews[self.page_id]
         review.status = ReviewStatus.APPROVED
         review.flagged = []
         self.canvas.dirty = True  # always write the approved mask
         self.save()
-        if self.index + 1 < len(self.ids):
-            self.go(self.index + 1)
-        else:
-            self.go(self.index)
+        self.go_to_next_pending()
 
     def set_brush(self, size: int) -> None:
         self.canvas.brush = min(MAX_BRUSH, max(MIN_BRUSH, size))

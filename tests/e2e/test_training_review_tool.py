@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QApplication
 
 from training.detection.automask import BACKGROUND, TEXT
 from training.detection.export import export_manga109
@@ -35,6 +36,19 @@ def window(qtbot, test_set):
     qtbot.addWidget(win)
     win.show()
     qtbot.waitExposed(win)
+    return win
+
+
+def _open(qtbot, root, **kwargs):
+    """Open a review window on the test set in ``root`` and wait until it is active.
+
+    Keyboard shortcuts only reach the active window, and the window becomes
+    active a moment after it is shown.
+    """
+    win = ReviewWindow(TestSet.load(root), **kwargs)
+    qtbot.addWidget(win)
+    win.show()
+    qtbot.waitUntil(lambda: QApplication.activeWindow() is win, timeout=2000)
     return win
 
 
@@ -135,11 +149,42 @@ def test_a_reopened_page_is_shown_first_with_its_boxes_framed(qtbot, test_set):
     reopened = test_set.records[2]
     test_set.reopen(reopened.id, list(range(len(reopened.boxes))), "check the tone")
     test_set.save()
-    win = ReviewWindow(TestSet.load(test_set.root))
-    qtbot.addWidget(win)
-    win.show()
-    qtbot.waitExposed(win)
+    win = _open(qtbot, test_set.root)
     assert win.page_id == reopened.id
     assert len(win.canvas._frames) == len(reopened.boxes)
-    win.approve()  # the A shortcut itself is covered by the paint/approve test
+    qtbot.keyClick(win, Qt.Key.Key_A)
     assert TestSet.load(test_set.root).counts()["approved"] == len(test_set.records)
+
+
+def _approve_all_but(test_set, keep):
+    for record in test_set.records:
+        if record.id not in keep:
+            test_set.reviews[record.id].status = ReviewStatus.APPROVED
+            test_set.reviews[record.id].flagged = []
+    test_set.save()
+
+
+def test_approve_skips_approved_pages_and_wraps_to_the_next_page_to_check(qtbot, test_set):
+    # Regression: Approve and Next went to the next page in order, so after
+    # one re-opened page the user only saw already-approved pages.
+    ids = [record.id for record in test_set.records]
+    _approve_all_but(test_set, {ids[0], ids[3]})
+    win = _open(qtbot, test_set.root)
+    assert win.page_id == ids[0]
+    qtbot.keyClick(win, Qt.Key.Key_A)
+    assert win.page_id == ids[3]  # skipped the approved pages 1 and 2
+    qtbot.keyClick(win, Qt.Key.Key_A)
+    assert win.page_id == ids[3]  # nothing left to check: stays put
+    assert TestSet.load(test_set.root).counts()["approved"] == len(ids)
+
+
+def test_next_to_check_wraps_around_and_next_still_steps_in_order(qtbot, test_set):
+    ids = [record.id for record in test_set.records]
+    _approve_all_but(test_set, {ids[1]})
+    win = _open(qtbot, test_set.root, start_at_first_unapproved=False)
+    win.go(2)
+    qtbot.keyClick(win, Qt.Key.Key_U)
+    assert win.page_id == ids[1]  # wrapped past the end back to the start
+    qtbot.keyClick(win, Qt.Key.Key_N)
+    assert win.page_id == ids[2]  # N still steps to the next page in order
+    assert TestSet.load(test_set.root).reviews[ids[1]].status is not ReviewStatus.APPROVED
