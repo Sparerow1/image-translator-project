@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-20 (det-v1 mask check, D10 step 1).*
+*Last updated 2026-12-20 (det-v2 fine-tune code for missed text, D10).*
 
 - **Where we are:** roadmap steps 0–7 are done. The full upstream model
   chain is wired:
@@ -65,7 +65,14 @@ decided lives in `docs/DECISIONS.md`.
   letters). **CTD on full val done (2026-12-20):** ours wins boxes (F1
   0.954 vs 0.824) and erases half as much art; CTD leaves less ink behind
   (0.8 % vs 1.8 %, ours' misses sit on ~5 % of pages: big titles).
-  **Next:** the CTD comparison on the test pages and step 2 (score checkpoints by
+  **det-v2 code done and QA-passed (2026-12-20):** the user asked to focus
+  on missed text; the full set of fixes is in (D10 "det-v2", see
+  `docs/features/detector-training.md`). **Next: the det-v2 run on a new
+  pod** (user starts it): upload code, train/val, `det-v1/best.pt` and
+  `~/datasets/manga109-detector/hints-det-v1.jsonl`, then follow
+  `training/README.md` ("Fine-tune for missed text"). Then compare det-v2
+  with det-v1 and CTD (block recall, leftover ink, false alarms, gallery
+  pages incl. `PrismHeart__088_L`). After that: the CTD comparison on the test pages and step 2 (score checkpoints by
   edge-tolerant mask + erase recall), after the user settles the test-set
   flaws (D10 "Open"), which now visibly distort test mask scores. Ask before deleting the Manga109 data on the pod. Still open: how users get the weights (deferred).
 - **Open question for the user:** commercial use later? (Manga109 terms).
@@ -86,7 +93,7 @@ decided lives in `docs/DECISIONS.md`.
   erases only CTD's pixel text mask inside translated regions and redraws it
   with big-LaMa (both since 2026-12-14). Translation is page-level (one
   JSON call per page + optional review, since 2026-12-14). The glossary
-  has a review window and banner (since 2026-12-15). **280 tests pass**
+  has a review window and banner (since 2026-12-15). **474 tests pass**
   (unit + integration + e2e), `ruff` clean.
 - **Archived, then deleted:** training code, datasets, checkpoints,
   training tests/docs, Korean samples/fixtures, the KO grammar skill, and the
@@ -262,9 +269,9 @@ build-and-test → independent QA → docs.
      IoU (0.5) on val; choose `best.pt` by box F1 + edge-tolerant mask score
      instead of the strict pixel score.
   3. **Short fine-tunes from det-v1** (~8–12 epochs, lower LR, ~25–35 min
-     each with the batched loss). Needs a `train --init-from <ckpt>` option
-     (weights only, fresh optimiser/schedule); `train` can only resume the
-     same run today. Pick by what step 1 shows:
+     each with the batched loss). `train --init-from <ckpt>` exists since
+     2026-12-20 (weights only, fresh optimiser/schedule); the first such
+     fine-tune is det-v2 (missed text, see "Start here"). Pick by what step 1 shows:
      - mask misses edges / leaves ink → weight mask loss toward synthetic
        pages (exact masks) over auto masks; a recall-leaning mask loss
        (e.g. Tversky), since erasing cares more about missed ink;
@@ -394,6 +401,30 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-20 — det-v2: fine-tune code for missed text (D10)
+
+- Why: det-v1's mask skips handwritten notes, titles and decorated letters
+  (e.g. `PrismHeart__088_L`: boxes found, mask ≈ 0 although the auto mask
+  had the ink). Manga109 leaves such text unboxed on other pages, and the
+  labels called it background. In 500 training pages det-v1 alone found 96
+  confident unboxed blocks, mostly handwriting.
+- Built (user chose the full set): `hints` command + `hints.py` (ignore
+  regions and hard pages from det-v1), `sfx.py` (COO sound effects stay
+  background), ignore regions in data/targets/loss, hard-page repeat,
+  style-weighted fonts + big titles + 2 decorated OFL fonts + hints-aware
+  synthetic pages, `mask_pos_weight` / Tversky, `--init-from`,
+  `block_recall`, `mask_f1_1px`, `score_v2`, `--select-by`; RunPod setup
+  and README steps. Defaults reproduce det-v1.
+- QA round 1 failed: one new test never checked a region (it fell outside
+  the crop); fixed, plus a resume-ignores-`init_from` test and a setup.sh
+  guard against reusing old synthetic pages. QA round 2 passed. Suite:
+  474 passed, `ruff` clean.
+- Hints for all 16,734 training pages are generated locally with det-v1
+  (`~/datasets/manga109-detector/hints-det-v1.jsonl`, never committed).
+  Sample of 300 pages: ignore regions on 90 pages, 4 hard pages.
+- The val-comparison pod was a fresh one; the user will start another for
+  det-v2 and set it up again.
 
 ### 2026-12-20 — det-v1 vs CTD on the full val split (D10 step 1, part)
 

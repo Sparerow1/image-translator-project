@@ -90,6 +90,23 @@ art or screentone.
   slower in real training.
 - **`train` extra pins `onnx<1.18`:** newer onnx needs protobuf 6+, which
   breaks the Google libraries the app's cloud providers use.
+- **det-v2: fine-tune for missed text, full set of fixes (2026-12-20).**
+  The user saw det-v1 skip text that should be masked (e.g.
+  `PrismHeart__088_L`) and asked to focus on missed text. Cause found:
+  Manga109 leaves much handwriting and many titles unboxed, and the labels
+  called them background. The user chose the full set of fixes over the
+  "don't know" change alone:
+  - text det-v1 finds outside Manga109 boxes becomes **"don't know"**
+    (ignored by the mask and box-score losses), never a text label; COO
+    sound effects stay background; made with our own checkpoint, not CTD
+    (so the "no CTD pseudo-labels" rule holds);
+  - hard pages repeated; more handwriting, big titles and decorated fonts
+    in synthetic pages; recall-leaning mask loss; fine-tune from det-v1
+    (`--init-from`); `best.pt` picked by `score_v2` (box F1, 1-px-tolerant
+    mask F1, block recall).
+  Hints are made locally (no Manga109 page leaves the machine for this);
+  only the hints file goes to the pod with the train/val data. The user
+  starts a new pod for the run; the old one is not reused.
 
 ### Open
 
