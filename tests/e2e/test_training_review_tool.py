@@ -192,3 +192,22 @@ def test_next_to_check_wraps_around_and_next_still_steps_in_order(qtbot, test_se
     qtbot.keyClick(win, Qt.Key.Key_N)
     assert win.page_id == ids[2]  # N still steps to the next page in order
     assert TestSet.load(test_set.root).reviews[ids[1]].status is not ReviewStatus.APPROVED
+
+
+def test_eraser_mode_makes_the_left_button_erase(qtbot, window, test_set):
+    # The user's touchpad can't right-drag, so erasing must work with the
+    # left button alone.
+    left = Qt.MouseButton.LeftButton
+    _drag(qtbot, window, _view_point(window, 5, 185), _view_point(window, 60, 185), left)
+    assert (window.canvas.mask[185, 10:55] == TEXT).all()
+    qtbot.keyClick(window, Qt.Key.Key_E)
+    assert window.eraser_action.isChecked() and "ERASING" in window.status_label.text()
+    _drag(qtbot, window, _view_point(window, 40, 185), _view_point(window, 60, 185), left)
+    assert (window.canvas.mask[185, 45:55] == BACKGROUND).all()
+    assert (window.canvas.mask[185, 10:30] == TEXT).all()
+    qtbot.keyClick(window, Qt.Key.Key_N)
+    assert window.canvas.erase_mode  # stays on when changing pages
+    window.eraser_action.trigger()  # the toolbar button switches it back
+    assert not window.canvas.erase_mode and "painting" in window.status_label.text()
+    _drag(qtbot, window, _view_point(window, 5, 185), _view_point(window, 60, 185), left)
+    assert (window.canvas.mask[185, 10:55] == TEXT).all()

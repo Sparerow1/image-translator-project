@@ -4,7 +4,9 @@ A small PySide6 window to check and correct test-page masks:
 
 - the page is shown with the mask on top (red = text, yellow = ignore);
   boxes still flagged for checking have an orange frame;
-- left-drag paints text, right-drag erases, ``[``/``]`` change brush size;
+- left-drag paints text, right-drag erases; ``E`` (or the Eraser button)
+  makes left-drag erase too, for touchpads that can't right-drag;
+  ``[``/``]`` change brush size;
 - mouse wheel zooms, middle-drag pans, ``M`` hides/shows the mask;
 - ``A`` approves the page (saves it) and jumps to the next page that is not
   approved yet; ``U`` jumps there without approving; ``N``/``P`` step to the
@@ -74,6 +76,8 @@ class MaskCanvas(QGraphicsView):
         self._frames: list[QGraphicsRectItem] = []
         self.mask: np.ndarray | None = None
         self.brush = 4
+        self.erase_mode = False
+        """When on, left-drag erases instead of painting (right-drag always erases)."""
         self.dirty = False
         self._undo: list[np.ndarray] = []
         self._painting: int | None = None
@@ -134,8 +138,8 @@ class MaskCanvas(QGraphicsView):
                 and self.mask is not None:
             self._undo.append(self.mask.copy())
             del self._undo[:-_UNDO_LIMIT]
-            self._painting = TEXT if event.button() == Qt.MouseButton.LeftButton \
-                else BACKGROUND
+            paints = event.button() == Qt.MouseButton.LeftButton and not self.erase_mode
+            self._painting = TEXT if paints else BACKGROUND
             self._last = self.mapToScene(event.position().toPoint())
             self.paint_line(self._last, self._last, self._painting)
             return
@@ -177,6 +181,11 @@ class ReviewWindow(QMainWindow):
         self.statusBar().addWidget(self.status_label)
         toolbar = QToolBar("Review", self)
         self.addToolBar(toolbar)
+        self.eraser_action = QAction("Eraser (E)", self)
+        self.eraser_action.setCheckable(True)
+        self.eraser_action.setShortcut(QKeySequence("E"))
+        self.eraser_action.toggled.connect(self.set_erase_mode)
+        toolbar.addAction(self.eraser_action)
         for text, keys, slot in (
             ("Previous (P)", "P", lambda: self.go(self.index - 1)),
             ("Next (N)", "N", lambda: self.go(self.index + 1)),
@@ -260,6 +269,13 @@ class ReviewWindow(QMainWindow):
         # Reload this page when nothing is left, so its old frames disappear.
         self.go(self.index if index is None else index)
 
+    def set_erase_mode(self, on: bool) -> None:
+        """Make left-drag erase (``on``) or paint; kept when changing pages."""
+        self.canvas.erase_mode = on
+        if self.eraser_action.isChecked() != on:
+            self.eraser_action.setChecked(on)
+        self._update_status()
+
     def set_brush(self, size: int) -> None:
         self.canvas.brush = min(MAX_BRUSH, max(MIN_BRUSH, size))
         self._update_status()
@@ -276,6 +292,7 @@ class ReviewWindow(QMainWindow):
         self.status_label.setText(
             f"{self.index + 1}/{len(self.ids)}  {self.page_id}  [{review.status.value}]"
             f"  flagged boxes: {len(review.flagged)}  brush: {self.canvas.brush}px"
+            f"  {'ERASING' if self.canvas.erase_mode else 'painting'}"
             f"  |  approved {counts['approved']}, checked {counts['checked']},"
             f" draft {counts['draft']}")
         self.setWindowTitle(f"Test-set review — {self.page_id}")
