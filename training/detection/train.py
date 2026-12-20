@@ -102,12 +102,29 @@ def validate(model: TextDetector, config: TrainConfig) -> dict:
     return scores_as_dict(scores)
 
 
+def raise_open_file_limit(target: int = 65536) -> None:
+    """Raise this process's open-file limit towards ``target`` (Linux/macOS).
+
+    DataLoader workers pass batches as file descriptors; with many workers
+    the common default of 1024 runs out ("received 0 items of ancdata").
+    """
+    try:
+        import resource
+    except ImportError:  # Windows: no such limit
+        return
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = target if hard == resource.RLIM_INFINITY else min(target, hard)
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+
+
 def train(config: TrainConfig) -> dict:
     """Run (or resume) training; returns the last validation scores.
 
     Raises:
         ValueError: if there are no training pages.
     """
+    raise_open_file_limit()
     run = Path(config.run_dir)
     run.mkdir(parents=True, exist_ok=True)
     (run / "config.json").write_text(json.dumps(asdict(config), indent=2), encoding="utf-8")
@@ -129,6 +146,9 @@ def train(config: TrainConfig) -> dict:
     if len(loader) == 0:
         raise ValueError(f"{len(items)} pages is fewer than one batch of {config.batch_size}")
     model = TextDetector(config.model, pretrained=config.pretrained).to(device)
+    if device.type == "cuda":
+        # NHWC is several times faster for convolutions on recent GPUs.
+        model = model.to(memory_format=torch.channels_last)
     optimizer = torch.optim.AdamW(model.parameters(), lr=config.lr,
                                   weight_decay=config.weight_decay)
     start_epoch, step, best = 0, 0, -1.0
@@ -152,7 +172,8 @@ def train(config: TrainConfig) -> dict:
         for images, masks, boxes in loader:
             for group in optimizer.param_groups:
                 group["lr"] = config.lr * lr_factor(step, total, config.warmup_steps)
-            images = images.to(device, non_blocking=True)
+            images = images.to(device, non_blocking=True,
+                               memory_format=torch.channels_last)
             masks = masks.to(device, non_blocking=True)
             boxes = [b.to(device) for b in boxes]
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_bf16):

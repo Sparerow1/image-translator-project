@@ -26,7 +26,7 @@ from training.detection.model import (
     TextDetector,
     output_names,
 )
-from training.detection.train import lr_factor
+from training.detection.train import lr_factor, raise_open_file_limit
 
 SMALL = DetectorConfig(pyramid_channels=16, head_convs=1, mask_channels=8)
 
@@ -213,3 +213,17 @@ def test_lr_warms_up_then_decays_to_one_percent():
     assert lr_factor(99, 1000, 100) == pytest.approx(1.0)
     assert lr_factor(1000, 1000, 100) == pytest.approx(0.01)
     assert lr_factor(550, 1000, 100) == pytest.approx(0.505)
+
+
+def test_raise_open_file_limit_raises_the_soft_limit_only():
+    resource = pytest.importorskip("resource")  # not on Windows
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    try:
+        low = 256 if hard == resource.RLIM_INFINITY else min(256, hard)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (low, hard))
+        raise_open_file_limit(4096)
+        new_soft, new_hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        assert new_hard == hard
+        assert new_soft == (4096 if hard == resource.RLIM_INFINITY else min(4096, hard))
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
