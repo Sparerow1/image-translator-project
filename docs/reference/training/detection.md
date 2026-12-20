@@ -15,7 +15,9 @@ Flow: `manga109` (read) → `splits` (books per split) → `pages` (cut spreads)
 hand-checked test set). Training: `model` (network) + `losses` (targets,
 losses) + `data` (training crops) → `train` (loop, checkpoints) →
 `evaluate` (scores) and `inference` (one page) → `onnx_export` (file for
-`cv2.dnn`). `__main__` is the command line; the extra `train` (torch,
+`cv2.dnn`). Fine-tuning for missed text (det-v2): `hints` (ignore regions
+and hard pages from a checkpoint, sound effects from `sfx`) feeds `data`,
+`synthetic` and `train`. `__main__` is the command line; the extra `train` (torch,
 torchvision, onnx<1.18) is needed for training. Feature overviews:
 `docs/features/detector-training-data.md`,
 `docs/features/detector-training.md`.
@@ -108,8 +110,11 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 
 ## `fonts.py`
 
-- `FONT_SOURCES`: 13 OFL fonts from Google Fonts `ofl/`, covering gothic,
-  mincho, rounded, display and five handwriting styles.
+- `FONT_SOURCES`: 15 OFL fonts from Google Fonts `ofl/`, covering gothic,
+  mincho, rounded, display, five handwriting styles and two `decorated`
+  (outlined/layered: Rampart One, Train One).
+- `FONT_STYLES` (file name → style) and `font_style(path) -> str`
+  (`"other"` for unknown files).
 - `download_fonts(font_dir=~/.cache/image-translator-training/fonts,
   sources=FONT_SOURCES, *, timeout=60) -> list[Path]`:
   - downloads only the fonts that are missing;
@@ -122,7 +127,11 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `SyntheticConfig`: blocks per page, font size, characters per line, lines,
   `vertical_prob=0.8`, `style_weights` (`plain`, `outlined`, `inverted`,
   `hollow`), `bubble_prob`, `furigana_prob`, rotation, blur, JPEG quality,
-  `placement_tries`, `margin_px`, `min_contrast=80`.
+  `placement_tries`, `margin_px`, `min_contrast=80`; det-v2 options (all
+  off by default): `font_style_weights` (`(style, weight)` pairs, unlisted
+  styles weigh 1), `big_text_prob` with `big_font_px=(72, 160)` and
+  `big_chars=(2, 6)` (one short line of large letters).
+- `pick_font(fonts, rng, config)`: uniform, or weighted by `font_style`.
 - `font_charset(path)` (cached), `usable_text(text, charset)`,
   `wrap(text, per_line, max_lines)`.
 - `render_block(lines, font_path, font_px, *, vertical, style, rng,
@@ -139,11 +148,13 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   (white outline) is only placed on darker areas.
 - `draw_bubble`, `find_free_spot(occupied, size, rng, tries)`, `degrade`
   (blur + JPEG round trip).
-- `make_synthetic_page(base, base_dir, corpus, fonts, rng, config) ->
-  (gray, mask, new_boxes, new_texts)`: keeps the page's real labels and adds
-  blocks only where the page has no labels.
+- `make_synthetic_page(base, base_dir, corpus, fonts, rng, config,
+  avoid=None) -> (gray, mask, new_boxes, new_texts)`: keeps the page's real
+  labels and adds blocks only where the page has no labels and outside the
+  `avoid` regions.
 - `make_synthetic_set(export_dir, out, count, fonts, *, split="train",
-  seed=0, config=None, workers=1) -> int` (blocks drawn):
+  seed=0, config=None, workers=1, hints=None) -> int` (blocks drawn):
+  - with `hints`, each base page's ignore regions are passed as `avoid`;
   - writes `out/synthetic/<split>/` with records `syn_<n>`;
   - text comes from the same split's transcriptions;
   - page `n` uses seed `seed * 1_000_003 + n`, so the set is reproducible
@@ -244,14 +255,21 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 
 - `export --manga109 DIR [--workers N] [--books ...]`
 - `fonts [--font-dir]`
-- `synthetic [--count 20000] [--split train] [--seed 0] [--workers N]`
-  (default: CPUs − 1): exits with 1 if no fonts are found
+- `synthetic [--count 20000] [--split train] [--seed 0] [--workers N]
+  [--hints FILE] [--style-weight STYLE=W ...] [--big-text-prob P]`
+  (workers default: CPUs − 1): exits with 1 if no fonts are found, 2 on a
+  malformed `--style-weight`
+- `hints --checkpoint PT --hints FILE [--data DIR] [--split train]
+  [--manga109 RELEASE_DIR_OR_ZIP] [--score-threshold 0.2] [--hard-recall 0.6]
+  [--limit N] [--device cpu]`: writes page hints and prints counts as JSON
 - `testset [--count 200] [--seed 0]`
 - `review`: opens the tool on `<out>/testset`
 - `train --run RUN [--data DIR] [--epochs 30] [--batch-size 16] [--lr 1e-3]
   [--crop 768] [--workers 8] [--limit-train N] [--val-pages 300]
-  [--log-every 50] [--no-pretrained] [--no-synthetic] [--device]`: prints the
-  last validation scores as JSON; resumes `RUN/last.pt` if present
+  [--log-every 50] [--no-pretrained] [--no-synthetic] [--device]
+  [--warmup-steps 500] [--init-from PT] [--hints FILE] [--hard-repeat 1]
+  [--mask-pos-weight 1] [--tversky-beta 0.5] [--select-by score|score_v2]`:
+  prints the last validation scores as JSON; resumes `RUN/last.pt` if present
 - `evaluate --checkpoint PT [--data DIR] [--split val|train|test|testset]
   [--limit N] [--device cpu]`: prints scores as JSON
 - `export-onnx --checkpoint PT --onnx OUT`: writes the ONNX file and checks
@@ -288,7 +306,8 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   is ≤ 40 px, stride 16 if ≤ 96 px, else stride 32 (`box_level`). The short
   side is used because manga text columns are thin and tall.
 - `LossConfig(center_radius=1.5, box_weight, centerness_weight, mask_weight,
-  dice_weight)` (all weights 1).
+  dice_weight, mask_pos_weight=1.0, tversky_beta=0.5)` (weights 1; the two
+  last defaults give plain BCE + Dice, as det-v1).
 - `grid_points(h, w, stride, device)`: cell centres `(i + 0.5) * stride`,
   row by row.
 - `LevelTargets(labels, boxes, points, strides, fallback)`: all levels
@@ -300,17 +319,24 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   point, marked in `fallback`.
 - `level_sizes(height, width)`: feature-map sizes per stride;
   `all_points(sizes, device)`: grid points of all levels.
-- `image_targets(boxes, height, width, config) -> (labels, boxes,
-  fallback)`: one input's targets; `PageDataset` calls it in the DataLoader
-  workers so the training loop doesn't assign targets.
-- `BatchTargets(labels, boxes, fallback)`: `(N, P)` / `(N, P, 4)` targets;
-  `stack(items)`, `to(device)`.
+- `image_targets(boxes, height, width, config, ignore_boxes=None) ->
+  (labels, boxes, fallback, ignore)` (`ImageTargets`): one input's targets;
+  `ignore` marks points inside an ignore box that are not positive.
+  `PageDataset` calls it in the DataLoader workers so the training loop
+  doesn't assign targets.
+- `ignore_points(points, regions) -> (P,) bool`: points inside any region.
+- `BatchTargets(labels, boxes, fallback, ignore=None)`: `(N, P)` /
+  `(N, P, 4)` targets (`ignore` defaults to all false); `stack(items)`,
+  `to(device)`.
 - `centerness_target(points, boxes)`: FCOS centerness, 0..1.
 - `decode(points, distances)`: distances → x0,y0,x1,y1.
-- `mask_loss(logits, masks) -> (bce, dice)`: both skip `IGNORE` pixels.
+- `mask_loss(logits, masks, config=None) -> (bce, overlap)`: both skip
+  `IGNORE` pixels. BCE weighs `TEXT` pixels by `mask_pos_weight`; the
+  overlap loss is `1 - (2TP+1)/(2TP + 2(1-β)FP + 2βFN + 1)` per image with
+  β = `tversky_beta` (β = 0.5 is exactly the old Dice).
 - `detector_loss(out, boxes, masks, config, targets=None) -> dict`:
-  `total` (to back-propagate) plus detached `score` (focal loss / positives
-  in the batch), `box` (GIoU weighted by the centerness target, weight 1
+  `total` (to back-propagate) plus detached `score` (focal loss over
+  non-ignored points / positives in the batch), `box` (GIoU weighted by the centerness target, weight 1
   for fallback points, divided by the weight sum), `centerness` (BCE /
   positives), `mask_bce`, `mask_dice`. Computed in float32, for the whole
   batch at once; targets are assigned from `boxes` only when `targets` is
@@ -340,7 +366,10 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `training_records(data_dir, split="train", *, synthetic=True)`:
   `(folder, record)` pairs from `manga109/<split>` and, if present,
   `synthetic/<split>`.
-- `PageDataset(items, config, seed, loss_config=None)`: returns `(image
+- `PageDataset(items, config, seed, loss_config=None, hints=None)`: with
+  `hints`, a page's ignore regions (of `base_page_id`, so synthetic pages
+  use their base page's) are painted `IGNORE` into the mask and passed to
+  `image_targets` after the crop. Returns `(image
   (1,crop,crop) float, mask (crop,crop) uint8, boxes (K,4), box targets)`
   (targets from `image_targets`); raises `ValueError` if `crop` is not a
   multiple of 32. Each sample's randomness comes from
@@ -350,6 +379,11 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   scale`, crop (usually around a random box; white/background padding for
   small pages), keep boxes at least `min_visible` inside, then
   contrast/brightness/gamma jitter and sometimes blur. Never flips.
+- `augment_page(gray, mask, boxes, regions, config, rng) -> (image, mask,
+  boxes, regions)`: `augment` that also scales/moves `(J, 4)` regions,
+  keeping any part inside the crop; same random draws and crop as `augment`.
+- `with_hard_pages(items, hints, repeat)`: real pages whose hint is `hard`
+  listed `repeat` times (synthetic pages never repeated).
 - `worker_init(worker_id)`: one OpenCV thread per DataLoader worker.
 - `collate(batch)`: stacked images and masks, boxes as a list, and a
   `BatchTargets`.
@@ -361,7 +395,11 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `Scores`: running totals over pages; `add(page_id, detections,
   truth_boxes, truth_mask, iou)`; `summary()` gives box precision/recall/F1,
   mask precision/recall/F1/IoU (pixels with mask > 0.5, `IGNORE` skipped,
-  summed over pages) and `score` = mean of box F1 and mask F1.
+  summed over pages), `mask_f1_1px` (a pixel within one up/down/left/right
+  step of the other mask counts), `block_recall` (labelled boxes with ≥
+  `MIN_BLOCK_INK` = 30 text px whose text is ≥ 50 % marked), `score` = mean
+  of box F1 and mask F1 (det-v1) and `score_v2` = mean of box F1,
+  `mask_f1_1px` and `block_recall`.
 - `evaluate_pages(detect, base_dir, records, *, iou)`.
 - `split_records(data_dir, split, limit=None)`: `train`/`val`/`test` from
   the export, or `testset` = the hand-checked pages with status `approved`
@@ -373,7 +411,11 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `TrainConfig`: paths, `epochs=30`, `batch_size=16`, `lr=1e-3`,
   `weight_decay=1e-4`, `warmup_steps=500`, `workers=8`, `pretrained`,
   `synthetic`, `limit_train`, `val_pages=300`, `log_every=50`, `seed=109`,
-  `device`, plus `augment`, `model`, `loss` configs.
+  `device`, `init_from`, `hints`, `hard_repeat=1`, `select_by="score"`,
+  plus `augment`, `model`, `loss` configs.
+- `SELECT_KEYS = ("score", "score_v2")`.
+- `init_weights(model, path, device)`: loads a checkpoint's weights only;
+  raises `ValueError` if its network settings differ.
 - `lr_factor(step, total, warmup)`: linear warm-up, then cosine to 1 %.
 - `raise_open_file_limit(target=65536)`: raises the soft open-file limit
   (Linux/macOS); DataLoader workers ran out of descriptors at 1024.
@@ -382,7 +424,10 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `validate(model, config)`: scores `val_pages` validation pages.
 - `train(config) -> dict`: writes `config.json`, `metrics.jsonl`, `last.pt`
   and `best.pt` (best validation `score`) in `run_dir`; resumes from
-  `last.pt` (with a fresh seed so epoch 0 isn't replayed). AdamW, bf16
+  `last.pt` (with a fresh seed so epoch 0 isn't replayed), otherwise starts
+  from `init_from`'s weights if set (fresh optimiser and schedule). With
+  `hints`, hard pages are repeated and ignore regions used. `best.pt`
+  follows the validation key `select_by` (`ValueError` for an unknown one). AdamW, bf16
   autocast and channels-last on CUDA, gradient clipping at 10. Raises
   `ValueError` without training pages or with fewer than one batch, and
   `FloatingPointError` on a non-finite loss (before the step is applied).
@@ -397,3 +442,40 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `check_onnx(model, path, sizes, atol=1e-3) -> float`: compares `cv2.dnn`
   with PyTorch on random pages of each size (distances relative to their
   size); raises `OnnxCheckError` on a load failure or a larger difference.
+
+## `hints.py`
+
+Page hints from a trained checkpoint (D10, det-v2). Stored as JSON lines in
+their own file; `labels.jsonl` is never changed.
+
+- `PageHint(id, ignore=[], ink_recall=None, hard=False)`.
+- `unboxed_regions(found, label_boxes, shape, *, sfx_boxes=(),
+  max_label_share=0.3, max_sfx_share=0.5, min_area=100, pad=4)`: found
+  boxes that lie mostly outside the (4-px-grown) labels and are not mostly a
+  sound effect, padded and clipped → ignore regions.
+- `boxed_ink_recall(gray, mask, label_boxes, predicted) -> (recall, ink)`:
+  share of dark (≤ `DARK_INK` = 170) `TEXT` pixels inside label boxes that
+  `predicted` marks.
+- `page_hint(record, gray, mask, detections, *, sfx_boxes, hard_recall=0.6,
+  min_ink=200, mask_threshold=0.5)`: `hard` when the page has ≥ `min_ink`
+  such pixels and recall < `hard_recall`; `ink_recall` is `None` below
+  `min_ink`.
+- `make_hints(detect, base_dir, records, *, sfx, hard_recall, min_ink)`.
+- `write_hints(path, hints)` (atomic), `read_hints(path) -> dict`,
+  `summarize(hints)` (counts for logs).
+- `base_page_id(record)`: the record's id, or for a synthetic page its base
+  page id `<book>__<index:03d>_<side>`.
+- `paint_ignore(mask, regions)`: copy with `BACKGROUND` pixels in the
+  regions set to `IGNORE` (labelled `TEXT` kept).
+
+## `sfx.py`
+
+Manga109 COO sound-effect outlines (`annotations_COO/<book>.xml`) as boxes
+per exported page.
+
+- `parse_coo(xml, book) -> {page_id: [Box]}`: polygon → bounding box;
+  spreads wider than tall are cut at `width // 2` into `R` and `L` pages
+  (clipped, as `pages.cut_spread`), others are `F`. Raises `Manga109Error`
+  on bad XML.
+- `read_sfx_boxes(release, books=None)`: reads a release folder or its
+  `.zip`; raises `Manga109Error` if no COO annotations are found.

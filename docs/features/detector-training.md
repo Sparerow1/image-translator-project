@@ -52,6 +52,40 @@ the fonts and the 20,000 synthetic pages.
 
 Reference: `docs/reference/training/detection.md`.
 
+## Fine-tuning for missed text (det-v2)
+
+det-v1 boxes text well but its mask skips handwritten notes, big titles and
+decorated letters (e.g. `PrismHeart__088_L`: boxes found, mask ≈ 0). Cause:
+Manga109 often leaves such text unboxed, the auto masks call everything
+outside a box background, so training punished marking it. The fix set
+(all options off by default, so det-v1 still reproduces):
+
+1. **"Don't know" regions** (`hints.py`, `python -m training.detection
+   hints`): det-v1 runs over the training pages; blocks it finds where
+   Manga109 has no box become ignore regions: `IGNORE` in the mask and no
+   score loss for the box head (positives never ignored). Blocks that are
+   mostly a COO sound effect (`sfx.py`) stay background (dialogue only).
+   They are not made into text labels, and CTD is not used (D10). Synthetic
+   pages use their base page's regions.
+2. **Hard pages**: pages where det-v1 marks < 60 % of the dark labelled ink
+   are shown `--hard-repeat` times per epoch.
+3. **Synthetic pages**: `--style-weight handwriting=3 --style-weight
+   decorated=2 --big-text-prob 0.15`, two outlined OFL fonts, and drawn
+   text kept off the ignore regions (`--hints`).
+4. **Recall-leaning mask loss**: `--mask-pos-weight 2 --tversky-beta 0.7`
+   (missed ink costs more than a slightly fat mask; the app grows the mask
+   by 6–8 px before erasing anyway).
+5. **Fine-tune**: `--init-from det-v1/best.pt` (weights only; resuming
+   `last.pt` wins over it), ~10 epochs at a lower LR.
+6. **Judged by missed text**: validation also logs `block_recall` and
+   `mask_f1_1px`; `--select-by score_v2` picks `best.pt` by them.
+
+On 300 real training pages, det-v1 hints gave ignore regions on 90 pages
+(155 regions) and 4 hard pages. A sample of 40 regions was mostly real
+unlabelled text (handwriting, titles, signs, chapter headings) with ~6 art
+patches (rope, lace, crowds); for those the model is only no longer
+punished. Commands: `training/README.md` ("Fine-tune for missed text").
+
 ## Status (2026-12-20)
 
 - Code done and QA-passed (two QA rounds: per-epoch crops and thin-box
@@ -68,6 +102,11 @@ Reference: `docs/reference/training/detection.md`.
 - Since then the loss runs per batch with targets made in the DataLoader
   workers: ~1.6× faster steps for the next run (the GPU was waiting on the
   per-image loss).
+- det-v1 vs CTD on the full val split: see `docs/PROGRESS.md` (ours wins
+  boxes and erases less art; CTD leaves less ink behind).
+- det-v2 code (fixes above) done and QA-passed (second round, after a test
+  that never checked a region was fixed). The run itself is next, on a new
+  pod.
 
 ## Tests
 
@@ -80,7 +119,18 @@ Reference: `docs/reference/training/detection.md`.
 - `tests/integration/test_training_detector_train.py`: tiny CPU training on
   the fake Manga109 export with resume; synthetic pages used; synthetic
   output identical with several workers; CLI train → evaluate (val and
-  approved test pages) → export-onnx with the `cv2.dnn` check.
+  approved test pages) → export-onnx with the `cv2.dnn` check; det-v2 path
+  through the CLI (hints with a COO file → hints-aware synthetic pages →
+  fine-tune with every new option); `init_from` loads/refuses weights and
+  is ignored on resume; `select_by score_v2`.
+- `tests/unit/test_training_hints.py`: ignore regions (labels, sound
+  effects, tiny boxes, padding), ink recall and hard pages, hints file,
+  `paint_ignore`, base page ids, hard-page repeat, regions moved with the
+  crop, dataset ignore mask/points, COO parsing from folder and zip.
+- `tests/unit/test_training_missed_text.py`: ignore points and their
+  score loss, default mask loss = old BCE + Dice, recall-leaning losses,
+  `mask_f1_1px`, `block_recall`, `score_v2`, font styles and weights,
+  avoid regions, big text.
 
 ## Known limits
 
@@ -90,3 +140,6 @@ Reference: `docs/reference/training/detection.md`.
   (distances are never negative); it trains toward the nearest it can.
 - The app does not load this detector yet (a `cv2.dnn` provider is a later
   step).
+- Ignore regions come from det-v1, which still misses some handwriting:
+  that text stays "background" in training. A det-v2 hints pass could
+  find more.

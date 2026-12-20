@@ -136,6 +136,15 @@ All code is in `training/detection/`, documented in
   with pytest-qt: paint, erase, undo, approve, navigation, and a reopened
   page shown first with its boxes framed.
 
+## det-v2 additions (2026-12-20)
+
+`synthetic` can weight fonts by style (`--style-weight`), draw big title
+blocks (`--big-text-prob`), uses two more OFL fonts (Rampart One, Train
+One: outlined letters) and, with `--hints`, keeps drawn text off a base
+page's unlabelled text. Page hints (`hints` command, `hints.py`) live in
+their own file; exported labels are unchanged. See
+`docs/features/detector-training.md` ("Fine-tuning for missed text").
+
 ## Known limits
 
 - The `outlined` synthetic style (white outline) is only placed on darker
