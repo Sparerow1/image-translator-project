@@ -40,14 +40,12 @@ decided lives in `docs/DECISIONS.md`.
   - full Manga109 export in `~/datasets/manga109-detector`, 96% of boxes
     with an auto mask;
   - the synthetic page maker and its 13 OFL fonts;
-  - a 200-page test set, all 200 `approved`, but **10 pages still need
-    fixing**. They were sent back after the tone clean-up, and the user
-    approved them without erasing anything; paint went over the areas
-    meant to be erased. Possible cause: right-drag erase doesn't work on
-    the user's touchpad. **Waiting on the user:** whether right-drag works.
-    Proposed: an eraser toggle (E), a dot eraser and an ink-only brush; then
-    reset the 10 pages to the post-clean-up masks and send them back.
-    Doesn't block step 4.
+  - a 200-page test set: 190 `approved`, **10 sent back to the user**.
+    Right-drag erasing doesn't work on the user's touchpad, so the review
+    tool now has an Eraser toggle (`E`). The 10 pages were reset to the
+    post-tone-pass masks with notes. **Next for the user:** fix and approve
+    them (`python -m training.detection review` opens on them). Offered if
+    still too slow: a dot eraser. Doesn't block step 4.
   - Still in approved pages, left as they are by the user's choice: broad
     paint over whole text areas on 5 pages, and painted text that has no
     Manga109 box on 15 pages. Decide before scoring: shrink the paint to
@@ -329,6 +327,16 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-20 — Review tool: Eraser toggle (D10)
+
+- The user confirmed that right-drag doesn't erase on their touchpad.
+  Added `E` / the Eraser button, which makes left-drag erase. QA PASSED:
+  404 tests, and the new e2e test fails on the old code.
+- The 10 pages were reset to the post-tone-pass masks and sent back with
+  notes explaining E. The previous state is backed up in
+  `testset-backup-2026-12-20b-*`.
+- Commit: 198bb52, plus docs.
 
 ### 2026-12-20 — Review tool: navigation fix (D10)
 

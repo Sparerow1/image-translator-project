@@ -206,13 +206,15 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `MaskCanvas(QGraphicsView)`:
   - shows the page, the mask overlay (text red, ignore yellow) and orange
     frames around flagged boxes;
-  - left-drag paints `TEXT`, right-drag erases, the wheel zooms and
+  - left-drag paints `TEXT` (or erases when `erase_mode` is on), right-drag
+    always erases, the wheel zooms and
     middle-drag pans;
   - has an undo stack (30 strokes), `paint_line`, `toggle_mask` and
     `undo`.
 - `ReviewWindow(QMainWindow)`:
   - keys: `P`/`N` previous/next in order (saves edits first), `A` approve,
-    `U` next page to check, `M` mask on/off, `[`/`]` brush size (1–60),
+    `U` next page to check, `E` eraser toggle (`eraser_action`,
+    `set_erase_mode(on)`; kept across pages), `M` mask on/off, `[`/`]` brush size (1–60),
     Ctrl+Z, Ctrl+S;
   - `next_pending()` returns the index of the next page after the current
     one that isn't approved (wrapping), or `None`. `go_to_next_pending()`

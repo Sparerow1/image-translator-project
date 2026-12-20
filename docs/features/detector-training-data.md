@@ -44,7 +44,9 @@ OneDrive): `splits.json`, `manga109/<split>/`, `synthetic/<split>/` and
 `testset/`.
 
 **Review tool keys:**
-- left-drag paints letters, right-drag erases;
+- left-drag paints letters, right-drag erases; `E` (or the Eraser button)
+  makes left-drag erase until pressed again, for touchpads that can't
+  right-drag. The status bar shows `ERASING` or `painting`;
 - `[` / `]` change the brush size, the wheel zooms, middle-drag pans;
 - `M` turns the mask on and off;
 - `A` approves the page and jumps to the next page that isn't approved
@@ -105,8 +107,11 @@ All code is in `training/detection/`, documented in
     the user never reached the 10; it now jumps to the next page to check.
     The user then approved all 10, but erased nothing and painted over the
     areas the notes said to erase, possibly because right-drag (erase)
-    doesn't work on their touchpad. Status: 200 `approved`, with the 10
-    pages still needing fixes; see `docs/PROGRESS.md`.
+    doesn't work on their touchpad. The user confirmed that right-drag
+    doesn't erase. Claude added the Eraser toggle (E), reset the 10 pages
+    to the post-tone-pass masks and sent them back. The state before the
+    reset (with the user's paint) is in `testset-backup-2026-12-20b-*`.
+    Status: 190 `approved`, 10 `checked`.
   - **Not fixed, by the user's choice:** on 5 pages the user's paint covers
     whole areas, not just the ink (BurariTessen 099, HealingPlanet 007,
     MemorySeijin 057, ParaisoRoad 035, PrismHeart 035). On 15 pages, text
