@@ -15,7 +15,10 @@ DATA="${DATA:-$HOME/datasets/manga109-detector}"
 SYNTHETIC="${SYNTHETIC:-20000}"
 WORKERS="${WORKERS:-$(( $(nproc) > 2 ? $(nproc) - 2 : 1 ))}"
 
-python3 -m pip install -q "opencv-python-headless>=4.9" "fonttools>=4.40" "onnx>=1.16,<1.18"
+# The pod image's Python is "externally managed" (PEP 668); inside a throwaway
+# container installing next to its PyTorch is fine.
+python3 -m pip install -q --break-system-packages \
+    "opencv-python-headless>=4.9" "fonttools>=4.40" "onnx>=1.16,<1.18"
 python3 -c "import torch; assert torch.cuda.is_available(), 'no CUDA GPU visible'; \
 print('GPU:', torch.cuda.get_device_name(0))"
 test -f "$DATA/manga109/train/labels.jsonl" || { echo "No exported data in $DATA" >&2; exit 1; }
