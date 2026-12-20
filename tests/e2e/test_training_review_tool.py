@@ -126,3 +126,20 @@ def test_reopening_skips_approved_pages(qtbot, test_set):
     win = ReviewWindow(TestSet.load(test_set.root))
     qtbot.addWidget(win)
     assert win.page_id == test_set.records[1].id
+
+
+def test_a_reopened_page_is_shown_first_with_its_boxes_framed(qtbot, test_set):
+    for record in test_set.records:
+        test_set.reviews[record.id].status = ReviewStatus.APPROVED
+        test_set.reviews[record.id].flagged = []
+    reopened = test_set.records[2]
+    test_set.reopen(reopened.id, list(range(len(reopened.boxes))), "check the tone")
+    test_set.save()
+    win = ReviewWindow(TestSet.load(test_set.root))
+    qtbot.addWidget(win)
+    win.show()
+    qtbot.waitExposed(win)
+    assert win.page_id == reopened.id
+    assert len(win.canvas._frames) == len(reopened.boxes)
+    win.approve()  # the A shortcut itself is covered by the paint/approve test
+    assert TestSet.load(test_set.root).counts()["approved"] == len(test_set.records)

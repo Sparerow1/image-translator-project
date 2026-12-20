@@ -69,6 +69,8 @@ class BoxFix(str, Enum):
     """Light letters on a dark background."""
     LOCAL = "local"
     """Local (adaptive) threshold, for uneven or grey backgrounds."""
+    TONE = "tone"
+    """Remove screentone dots and solid blobs from the current mask (see :func:`remove_tone`)."""
     MANUAL = "manual"
     """Needs the brush in the review tool."""
 
@@ -131,6 +133,24 @@ class TestSet:
         for review in self.reviews.values():
             counts[review.status.value] += 1
         return counts
+
+    def reopen(self, page_id: str, flagged: list[int], note: str = "") -> None:
+        """Send a page back for checking: ``CHECKED``, with ``flagged`` boxes framed.
+
+        An approved page stops counting in evaluation until it is approved
+        again. Call :meth:`save` afterwards.
+
+        Raises:
+            KeyError: if ``page_id`` is not in the test set.
+            IndexError: if a flagged box index does not exist on the page.
+        """
+        review = self.reviews[page_id]
+        boxes = len(self.record(page_id).boxes)
+        if any(not 0 <= index < boxes for index in flagged):
+            raise IndexError(f"{page_id} has {boxes} boxes; flagged {flagged}")
+        review.status = ReviewStatus.CHECKED
+        review.flagged = sorted(set(flagged))
+        review.notes = note
 
 
 def select_pages(records: list[PageRecord], count: int = DEFAULT_COUNT,
@@ -224,11 +244,86 @@ def local_threshold_mask(gray: np.ndarray, box: Box,
     return out
 
 
+TONE_OPEN_PX = 3
+"""White gaps narrower than this (the paper between tone dots) don't count as paper."""
+TONE_RING_PX = 2
+"""Width of the ring around a shape that must be paper."""
+TONE_MIN_PAPER = 0.6
+"""Share of that ring that must be solid paper for the shape to stay."""
+TONE_MAX_THICKNESS = 3.5
+TONE_THICKNESS_RATIO = 2.5
+"""A shape is a solid blob, not a letter, if it is thicker than both
+``TONE_MAX_THICKNESS`` px and ``TONE_THICKNESS_RATIO`` x the box's typical letter."""
+
+
+def remove_tone(gray: np.ndarray, mask: np.ndarray, box: Box,
+                other_boxes: list[Box] | None = None,
+                config: AutoMaskConfig | None = None) -> np.ndarray:
+    """Remove screentone dots and solid blobs that a draft marked as letters.
+
+    Letters printed on screentone almost always have a solid white halo, while
+    tone dots are separated only by thin white gaps. So the paper is first
+    "opened" (gaps narrower than ``TONE_OPEN_PX`` are closed) and each letter
+    shape of the mask near ``box`` is kept only if the ring around it is mostly
+    that solid paper. Shapes much thicker than the box's letters (filled black
+    areas of the drawing) are removed too. Shapes without a halo, such as
+    handwriting on spray tone, may keep some dots: the user still checks them.
+
+    Only pixels in ``box`` plus ``config.pad_px`` are changed, never pixels
+    inside ``other_boxes``; the mask is only ever cleared, never added to.
+
+    Args:
+        gray: The page, ``uint8`` grey.
+        mask: The page mask (``TEXT``/``BACKGROUND``/``IGNORE``); not modified.
+        box: The box to clean.
+        other_boxes: The page's other boxes, whose letters are protected.
+        config: For ``pad_px``.
+
+    Returns:
+        A cleaned copy of ``mask``.
+    """
+    config = config or AutoMaskConfig()
+    height, width = gray.shape
+    x0, y0 = max(0, box.x0 - config.pad_px), max(0, box.y0 - config.pad_px)
+    x1, y1 = min(width, box.x1 + config.pad_px), min(height, box.y1 + config.pad_px)
+    out = mask.copy()
+    crop = gray[y0:y1, x0:x1]
+    letters = (mask[y0:y1, x0:x1] == TEXT).astype(np.uint8)
+    if not letters.any():
+        return out
+    threshold, _ = cv2.threshold(crop, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    paper = cv2.morphologyEx((crop > threshold).astype(np.uint8), cv2.MORPH_OPEN,
+                             np.ones((TONE_OPEN_PX, TONE_OPEN_PX), np.uint8)).astype(bool)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(letters, connectivity=8)
+    thickness = cv2.distanceTransform(letters, cv2.DIST_L2, 3)
+    kernel = np.ones((3, 3), np.uint8)
+    keep = np.zeros(count, dtype=bool)
+    thick = np.zeros(count)
+    for label in range(1, count):
+        x, y, w, h, _ = stats[label]
+        m = TONE_RING_PX + 1
+        window = (slice(max(0, y - m), y + h + m), slice(max(0, x - m), x + w + m))
+        shape = labels[window] == label
+        ring = cv2.dilate(shape.astype(np.uint8), kernel, iterations=TONE_RING_PX).astype(bool)
+        ring &= ~shape
+        keep[label] = not ring.any() or paper[window][ring].mean() >= TONE_MIN_PAPER
+        thick[label] = thickness[window][shape].max()
+    if keep[1:].any():
+        typical = float(np.median(thick[1:][keep[1:]]))
+        limit = max(TONE_MAX_THICKNESS, TONE_THICKNESS_RATIO * typical)
+        keep[1:] &= thick[1:] <= limit
+    drop = (letters == 1) & ~keep[labels]
+    if other_boxes:
+        drop &= ~_inside_any(other_boxes, gray.shape)[y0:y1, x0:x1]
+    out[y0:y1, x0:x1][drop] = BACKGROUND
+    return out
+
+
 def apply_box_fix(test_set: TestSet, page_id: str, box_index: int, fix: BoxFix,
                   config: AutoMaskConfig | None = None) -> None:
     """Redo one box's mask in the editable mask and update its flag.
 
-    ``ACCEPT``/``INVERT``/``LOCAL`` clear the flag; ``MANUAL`` keeps it so the
+    ``ACCEPT``/``INVERT``/``LOCAL``/``TONE`` clear the flag; ``MANUAL`` keeps it so the
     review tool shows it. A page with no flags left becomes ``CHECKED``
     (unless already ``APPROVED``).
     """
@@ -252,6 +347,11 @@ def apply_box_fix(test_set: TestSet, page_id: str, box_index: int, fix: BoxFix,
             new = local_threshold_mask(gray, box, config)
         np.maximum(mask, np.where(new == TEXT, TEXT, BACKGROUND).astype(np.uint8), out=mask)
         write_image(test_set.mask_path(page_id), mask)
+    if fix is BoxFix.TONE:
+        gray = read_gray(test_set.image_path(page_id))
+        mask = read_gray(test_set.mask_path(page_id))
+        others = [Box(*b) for i, b in enumerate(record.boxes) if i != box_index]
+        write_image(test_set.mask_path(page_id), remove_tone(gray, mask, box, others, config))
     if fix is BoxFix.MANUAL:
         if box_index not in review.flagged:
             review.flagged.append(box_index)

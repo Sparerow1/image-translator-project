@@ -17,6 +17,7 @@ from training.detection.testset import (
     TestSet,
     apply_box_fix,
     local_threshold_mask,
+    remove_tone,
     select_pages,
 )
 
@@ -155,3 +156,108 @@ def test_build_test_set_keeps_letters_that_reach_into_a_gutter_sliver(tmp_path):
     mask = cv2.imread(str(test_set.mask_path("P")), cv2.IMREAD_GRAYSCALE)
     assert (mask[39:42, 12:15] == TEXT).any()
     assert (mask[100:120, 0:15] == 128).all()  # the rest of the sliver stays ignore
+
+
+def _toned_page():
+    """A page whose box has letters with a white halo on a dot screentone.
+
+    Returns the page, the box, a draft mask that marked every dark pixel in the
+    box (letters and dots) as text, and the letter pixels.
+    """
+    gray = np.full((160, 160), 250, np.uint8)
+    box = Box(20, 20, 140, 140)
+    tone = gray[box.y0:box.y1, box.x0:box.x1]
+    tone[::4, ::4] = 40
+    tone[1::4, ::4] = 40
+    tone[::4, 1::4] = 40
+    tone[1::4, 1::4] = 40
+    letters_box = (40, 40, 120, 120)
+    probe = np.full_like(gray, 250)
+    draw_letters(probe, letters_box, value=0)
+    letters = probe < 128
+    halo = cv2.dilate(letters.astype(np.uint8), np.ones((7, 7), np.uint8)) == 1
+    gray[halo] = 250
+    gray[letters] = 0
+    mask = np.zeros_like(gray)
+    inside = np.zeros_like(letters)
+    inside[box.y0:box.y1, box.x0:box.x1] = True
+    mask[(gray < 128) & inside] = TEXT
+    return gray, box, mask, letters
+
+
+def test_remove_tone_drops_dots_and_keeps_haloed_letters():
+    gray, box, mask, letters = _toned_page()
+    cleaned = remove_tone(gray, mask, box)
+    dots = (mask == TEXT) & ~letters
+    assert (cleaned[letters] == TEXT).mean() > 0.95
+    assert (cleaned[dots] == TEXT).mean() < 0.1
+    assert not ((cleaned == TEXT) & (mask != TEXT)).any()  # only ever clears
+
+
+def test_remove_tone_keeps_small_letter_parts_inside_the_halo():
+    gray, box, mask, _ = _toned_page()
+    gray[60:80, 128:136] = 250  # a halo patch with an ellipsis dot in it
+    gray[69:72, 131:134] = 0
+    mask[60:80, 128:136] = 0
+    mask[69:72, 131:134] = TEXT
+    cleaned = remove_tone(gray, mask, box)
+    assert (cleaned[69:72, 131:134] == TEXT).all()
+
+
+def test_remove_tone_drops_a_solid_blob_but_not_the_letters():
+    gray, box, mask, letters = _toned_page()
+    gray[122:138, 22:38] = 250
+    gray[124:136, 24:36] = 0  # a filled black area of the drawing, with paper around it
+    mask[124:136, 24:36] = TEXT
+    cleaned = remove_tone(gray, mask, box)
+    assert (cleaned[124:136, 24:36] != TEXT).all()
+    assert (cleaned[letters] == TEXT).mean() > 0.95
+
+
+def test_remove_tone_leaves_other_boxes_and_far_pixels_alone():
+    gray, box, mask, _ = _toned_page()
+    other = Box(20, 20, 40, 40)  # overlaps the toned corner of the box
+    mask[150:155, 150:155] = TEXT  # outside the padded box
+    cleaned = remove_tone(gray, mask, box, [other])
+    region = (slice(other.y0, other.y1), slice(other.x0, other.x1))
+    assert np.array_equal(cleaned[region], mask[region])
+    assert (cleaned[150:155, 150:155] == TEXT).all()
+
+
+def test_remove_tone_on_an_empty_box_changes_nothing():
+    gray = np.full((50, 50), 250, np.uint8)
+    mask = np.zeros_like(gray)
+    assert np.array_equal(remove_tone(gray, mask, Box(5, 5, 40, 40)), mask)
+
+
+def test_apply_box_fix_tone_cleans_the_saved_mask_and_clears_flag(tmp_path):
+    gray, box, mask, letters = _toned_page()
+    test_set = _test_set(tmp_path, gray, box)
+    write_image(test_set.mask_path("P"), mask)
+    apply_box_fix(test_set, "P", 0, BoxFix.TONE)
+    saved = cv2.imread(str(test_set.mask_path("P")), cv2.IMREAD_GRAYSCALE)
+    dots = (mask == TEXT) & ~letters
+    assert (saved[dots] == TEXT).mean() < 0.1
+    assert (saved[letters] == TEXT).mean() > 0.9  # JPEG page, PNG mask
+    assert test_set.reviews["P"].flagged == []
+
+
+def test_reopen_sends_an_approved_page_back_with_flags(tmp_path):
+    test_set = _test_set(tmp_path, np.full((50, 50), 250, np.uint8), Box(5, 5, 40, 40))
+    test_set.reviews["P"].status = ReviewStatus.APPROVED
+    test_set.reviews["P"].flagged = []
+    test_set.reopen("P", [0, 0], "check the dots")
+    test_set.save()
+    review = TestSet.load(test_set.root).reviews["P"]
+    assert review.status is ReviewStatus.CHECKED
+    assert review.flagged == [0]
+    assert review.notes == "check the dots"
+
+
+def test_reopen_rejects_unknown_pages_and_boxes(tmp_path):
+    test_set = _test_set(tmp_path, np.full((50, 50), 250, np.uint8), Box(5, 5, 40, 40))
+    with pytest.raises(KeyError):
+        test_set.reopen("missing", [0])
+    with pytest.raises(IndexError):
+        test_set.reopen("P", [1])
+    assert test_set.reviews["P"].flagged == [0]  # unchanged after the error
