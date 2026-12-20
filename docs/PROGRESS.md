@@ -67,8 +67,9 @@ decided lives in `docs/DECISIONS.md`.
   (0.8 % vs 1.8 %, ours' misses sit on ~5 % of pages: big titles).
   **det-v2 code done and QA-passed (2026-12-20):** the user asked to focus
   on missed text; the full set of fixes is in (D10 "det-v2", see
-  `docs/features/detector-training.md`). **Next: the det-v2 run on a new
-  pod** (user starts it): upload code, train/val, `det-v1/best.pt` and
+  `docs/features/detector-training.md`). **det-v2 run done (2026-12-20)**, see the session log; **next: check it on
+  the gallery pages and decide det-v1 vs det-v2.** Former next step: the det-v2 run on a new
+  pod: upload code, train/val, `det-v1/best.pt` and
   `~/datasets/manga109-detector/hints-det-v1.jsonl`, then follow
   `training/README.md` ("Fine-tune for missed text"). Then compare det-v2
   with det-v1 and CTD (block recall, leftover ink, false alarms, gallery
@@ -401,6 +402,25 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-20 — det-v2 run: finds more text, scores slightly lower (D10)
+
+- New B300 pod. PyTorch per build (training pages/s): image's 2.8 = 27,
+  2.14+cu130 = 317, 2.16+cu132 = 328 (used; venv `~/venv216`). Data
+  loading with 16 workers ≈ 1,090 pages/s, so the GPU was the limit (~96 %).
+  The first upload broke when the pod stopped answering; rsync resumed it.
+- Run `det-v2` (README settings): 10 epochs × 37,368 items in ~21 min.
+  `best.pt` = epoch 1 (`score_v2` 0.955); epoch 9 = 0.954. det-v1 on the
+  same 300 val pages: 0.960. Box P/R 0.910/0.987 (det-v1 0.934/0.983), mask
+  P/R 0.647/0.836 (0.707/0.765), blocks found 0.988 (0.975).
+- Labelled ink left unmarked on those pages: det-v1 23.5 %, det-v2 16.3 %.
+  Marks > 5 px from any labelled text doubled (129k → 257k px). Of the 40
+  largest new ones, 39 are real unboxed text (titles, signs, chapter
+  headings, a few sound effects) and 1 is art (a window lattice): the
+  validation labels miss that text too, so the precision drop is mostly
+  the labels' gap, not erased art.
+- Checkpoints copied to `~/datasets/manga109-detector/runs/det-v2/`
+  (never committed; best.pt sha256 `25aebe20…25c76ab`).
 
 ### 2026-12-20 — det-v2: fine-tune code for missed text (D10)
 
