@@ -12,6 +12,11 @@ photometric noise, so the model sees text at many sizes and conditions:
 - brightness/contrast/gamma jitter, sometimes a blur.
 
 Pages are never flipped: mirrored Japanese is not realistic text.
+
+Optional *hints* (:mod:`.hints`) add "don't know" regions per page: they
+are painted ``IGNORE`` into the mask and moved with the crop like boxes, so
+the box head gets no score loss there either. :func:`with_hard_pages`
+repeats the pages hints mark as hard.
 """
 
 from __future__ import annotations
@@ -27,7 +32,8 @@ from torch.utils.data import Dataset
 
 from .automask import BACKGROUND
 from .export import PageRecord, read_labels
-from .losses import BatchTargets, LossConfig, image_targets
+from .hints import PageHint, base_page_id, paint_ignore
+from .losses import BatchTargets, ImageTargets, LossConfig, image_targets
 from .model import SIZE_MULTIPLE
 
 
@@ -66,6 +72,10 @@ class PageDataset(Dataset):
         seed: Base seed; each sample's randomness also depends on the
             sample's draw from torch's random generator, so epochs differ.
 
+        loss_config: Target settings for :func:`~.losses.image_targets`.
+        hints: Page hints by page id; a page uses the ignore regions of
+            :func:`~.hints.base_page_id` (synthetic pages: their base page).
+
     Each item is ``(image (1, crop, crop) float32 0..1, mask (crop, crop)
     uint8, boxes (K, 4) float32 x0,y0,x1,y1, box targets)``; the targets
     (:func:`~.losses.image_targets`) are made here so the DataLoader
@@ -74,11 +84,13 @@ class PageDataset(Dataset):
 
     def __init__(self, items: list[tuple[Path, PageRecord]],
                  config: AugmentConfig | None = None, seed: int = 0,
-                 loss_config: LossConfig | None = None) -> None:
+                 loss_config: LossConfig | None = None,
+                 hints: dict[str, PageHint] | None = None) -> None:
         self.items = items
         self.config = config or AugmentConfig()
         self.seed = seed
         self.loss_config = loss_config
+        self.hints = hints or {}
         if self.config.crop % SIZE_MULTIPLE:
             raise ValueError(f"crop must be a multiple of {SIZE_MULTIPLE}, got "
                              f"{self.config.crop}")
@@ -87,7 +99,7 @@ class PageDataset(Dataset):
         return len(self.items)
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor,
-                                               tuple[torch.Tensor, ...]]:
+                                               ImageTargets]:
         # Drawn from torch's generator, which DataLoader seeds per worker and
         # epoch and which advances per sample, so every epoch sees new crops.
         rng = random.Random(int(torch.randint(2**62, ())) ^ hash((self.seed, index)))
@@ -97,16 +109,52 @@ class PageDataset(Dataset):
         if gray is None or mask is None:
             raise FileNotFoundError(f"Missing image or mask for {record.id} in {base}")
         boxes = np.asarray(record.boxes, dtype=np.float32).reshape(-1, 4)
-        image, mask, boxes = augment(gray, mask, boxes, self.config, rng)
+        hint = self.hints.get(base_page_id(record))
+        regions = np.asarray(hint.ignore if hint else [], dtype=np.float32).reshape(-1, 4)
+        if len(regions):
+            mask = paint_ignore(mask, regions.astype(int).tolist())
+        image, mask, boxes, regions = augment_page(gray, mask, boxes, regions, self.config, rng)
         box_tensor = torch.from_numpy(boxes)
         crop = self.config.crop
         return (torch.from_numpy(image)[None], torch.from_numpy(mask), box_tensor,
-                image_targets(box_tensor, crop, crop, self.loss_config))
+                image_targets(box_tensor, crop, crop, self.loss_config,
+                              torch.from_numpy(regions)))
+
+
+def with_hard_pages(items: list[tuple[Path, PageRecord]], hints: dict[str, PageHint],
+                    repeat: int) -> list[tuple[Path, PageRecord]]:
+    """``items`` with every real page that ``hints`` marks hard listed ``repeat`` times.
+
+    Synthetic pages are not repeated (their base page's hint describes the
+    real text only). ``repeat`` <= 1 returns ``items`` unchanged.
+    """
+    if repeat <= 1:
+        return items
+    out = []
+    for item in items:
+        record = item[1]
+        hint = hints.get(record.id) if record.source != "synthetic" else None
+        out.extend([item] * (repeat if hint is not None and hint.hard else 1))
+    return out
 
 
 def augment(gray: np.ndarray, mask: np.ndarray, boxes: np.ndarray, config: AugmentConfig,
             rng: random.Random) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Rescale, crop and add noise to one page (see the module docstring)."""
+    empty = np.zeros((0, 4), np.float32)
+    image, mask, boxes, _ = augment_page(gray, mask, boxes, empty, config, rng)
+    return image, mask, boxes
+
+
+def augment_page(gray: np.ndarray, mask: np.ndarray, boxes: np.ndarray, regions: np.ndarray,
+                 config: AugmentConfig, rng: random.Random
+                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """:func:`augment` that also moves ``(J, 4)`` ignore ``regions`` with the crop.
+
+    A region is kept, clipped to the crop, if any of it is inside. The crop
+    is chosen from the labelled ``boxes`` only, so the random draws (and
+    the crop) are the same as without regions.
+    """
     height, width = gray.shape
     scale = config.long_side / max(height, width) * rng.uniform(*config.scale_range)
     new_w, new_h = max(1, round(width * scale)), max(1, round(height * scale))
@@ -123,8 +171,9 @@ def augment(gray: np.ndarray, mask: np.ndarray, boxes: np.ndarray, config: Augme
     canvas[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = gray[sy0:sy1, sx0:sx1]
     canvas_mask[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = mask[sy0:sy1, sx0:sx1]
     boxes = _crop_boxes(boxes, x0, y0, crop, config.min_visible)
+    regions = _crop_regions(np.asarray(regions, np.float32).reshape(-1, 4) * scale, x0, y0, crop)
     image = _photometric(canvas, config, rng)
-    return image, canvas_mask, boxes
+    return image, canvas_mask, boxes, regions
 
 
 def _crop_origin(width: int, height: int, boxes: np.ndarray, crop: int, around_text: float,
@@ -153,6 +202,15 @@ def _crop_boxes(boxes: np.ndarray, x0: int, y0: int, crop: int,
     area = (moved[:, 2] - moved[:, 0]) * (moved[:, 3] - moved[:, 1])
     visible = (clipped[:, 2] - clipped[:, 0]) * (clipped[:, 3] - clipped[:, 1])
     keep = (visible >= min_visible * np.maximum(area, 1e-6)) & (visible >= 4)
+    return clipped[keep].astype(np.float32)
+
+
+def _crop_regions(regions: np.ndarray, x0: int, y0: int, crop: int) -> np.ndarray:
+    """Move regions into crop coordinates; keep any that overlap the crop."""
+    if len(regions) == 0:
+        return np.zeros((0, 4), np.float32)
+    clipped = (regions - np.array([x0, y0, x0, y0], dtype=np.float32)).clip(0, crop)
+    keep = (clipped[:, 2] > clipped[:, 0]) & (clipped[:, 3] > clipped[:, 1])
     return clipped[keep].astype(np.float32)
 
 
