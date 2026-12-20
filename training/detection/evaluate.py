@@ -4,7 +4,15 @@
   box with IoU >= ``iou`` (predictions are matched highest score first).
 - **Mask:** pixel precision/recall/F1/IoU of ``mask > 0.5`` against the
   true mask, skipping ``IGNORE`` pixels. Totals are summed over all pages,
-  so big pages count more than small ones.
+  so big pages count more than small ones. ``mask_f1_1px`` forgives a
+  1-pixel shift at letter edges: a predicted pixel counts as right if a
+  true text pixel is at most one step (up/down/left/right) away, and a
+  true pixel as found if a predicted pixel is.
+- **Blocks:** ``block_recall`` is the share of labelled boxes (with at
+  least :data:`MIN_BLOCK_INK` text pixels) whose text pixels are at least
+  half marked: it counts text the model skips entirely.
+- ``score`` is the mean of box F1 and mask F1 (used to pick ``det-v1``);
+  ``score_v2`` is the mean of box F1, ``mask_f1_1px`` and ``block_recall``.
 
 The same code scores the validation books during training, the
 hand-checked test set (approved pages only) and, later, CTD.
@@ -17,6 +25,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from .automask import IGNORE, TEXT
@@ -53,6 +62,16 @@ def match_boxes(pred: np.ndarray, truth: np.ndarray, iou: float = 0.5) -> int:
     return hits
 
 
+MIN_BLOCK_INK = 30
+"""Fewest labelled text pixels for a box to count in ``block_recall``."""
+
+_CROSS = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+
+
+def _grow(mask: np.ndarray) -> np.ndarray:
+    return cv2.dilate(mask.astype(np.uint8), _CROSS).astype(bool)
+
+
 def _ratio(a: float, b: float) -> float:
     return a / b if b else 0.0
 
@@ -68,6 +87,14 @@ class Scores:
     pixel_tp: int = 0
     pixel_fp: int = 0
     pixel_fn: int = 0
+    near_pred: int = 0
+    """Predicted pixels within 1 px of true text (1-px-tolerant precision)."""
+    pred_pixels: int = 0
+    near_true: int = 0
+    """True text pixels within 1 px of a predicted pixel (1-px-tolerant recall)."""
+    true_pixels: int = 0
+    blocks: int = 0
+    blocks_found: int = 0
     per_page: list[dict] = field(default_factory=list)
 
     def add(self, page_id: str, detections: Detections, truth_boxes: np.ndarray,
@@ -80,6 +107,17 @@ class Scores:
         tp = int((pred & true).sum())
         fp = int((pred & ~true).sum())
         fn = int((~pred & true).sum())
+        self.near_pred += int((pred & _grow(true)).sum())
+        self.pred_pixels += int(pred.sum())
+        self.near_true += int((true & _grow(pred)).sum())
+        self.true_pixels += int(true.sum())
+        for x0, y0, x1, y1 in np.asarray(truth_boxes, dtype=np.float32).reshape(-1, 4):
+            area = (slice(max(0, int(y0)), max(0, int(np.ceil(y1)))),
+                    slice(max(0, int(x0)), max(0, int(np.ceil(x1)))))
+            ink = int(true[area].sum())
+            if ink >= MIN_BLOCK_INK:
+                self.blocks += 1
+                self.blocks_found += int((true[area] & pred[area]).sum() >= 0.5 * ink)
         self.pages += 1
         self.box_hits += hits
         self.box_pred += len(detections.boxes)
@@ -98,12 +136,18 @@ class Scores:
         mr = _ratio(self.pixel_tp, self.pixel_tp + self.pixel_fn)
         box_f1 = _ratio(2 * bp * br, bp + br)
         mask_f1 = _ratio(2 * mp * mr, mp + mr)
+        tp1 = _ratio(self.near_pred, self.pred_pixels)
+        tr1 = _ratio(self.near_true, self.true_pixels)
+        mask_f1_1px = _ratio(2 * tp1 * tr1, tp1 + tr1)
+        block_recall = _ratio(self.blocks_found, self.blocks)
         return {
             "pages": self.pages,
             "box_precision": bp, "box_recall": br, "box_f1": box_f1,
             "mask_precision": mp, "mask_recall": mr, "mask_f1": mask_f1,
             "mask_iou": _ratio(self.pixel_tp, self.pixel_tp + self.pixel_fp + self.pixel_fn),
+            "mask_f1_1px": mask_f1_1px, "block_recall": block_recall,
             "score": (box_f1 + mask_f1) / 2,
+            "score_v2": (box_f1 + mask_f1_1px + block_recall) / 3,
         }
 
 
