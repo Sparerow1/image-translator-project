@@ -96,10 +96,11 @@ def test_dataset_items_carry_box_targets_for_the_crop(tmp_path):
                         book="B", index=0, side="")
     dataset = PageDataset([(tmp_path, record)], AugmentConfig(crop=128, long_side=400))
     image, _, item_boxes, targets = dataset[0]
-    labels, assigned, fallback = targets
+    labels, assigned, fallback, ignore = targets
     expected = image_targets(item_boxes, 128, 128)
     assert all(np.array_equal(a.numpy(), b.numpy()) for a, b in zip(targets, expected, strict=True))
-    assert labels.shape == fallback.shape == (16 * 16 + 8 * 8 + 4 * 4,)
+    assert labels.shape == fallback.shape == ignore.shape == (16 * 16 + 8 * 8 + 4 * 4,)
+    assert not ignore.any()  # no hints: nothing is "don't know"
     assert labels.any() and assigned.shape == (len(labels), 4)
     batch = collate([dataset[0], dataset[0]])
     assert batch[3].labels.shape == (2, len(labels))

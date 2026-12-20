@@ -11,8 +11,15 @@ the stride-32 level, where no grid point may fall inside them.
 - A box with no positive point (very small) gets the stride-8 point closest
   to its centre.
 
-Mask loss: binary cross-entropy plus soft Dice, both skipping ``IGNORE``
-pixels (boxes whose auto mask failed the quality check, gutter slivers).
+- Grid points inside an *ignore region* (text found on the page that has
+  no label, see :mod:`.hints`) that are not positive for any box get no
+  score loss: the model is neither rewarded nor punished there.
+
+Mask loss: binary cross-entropy plus a soft Dice/Tversky loss, both skipping
+``IGNORE`` pixels (boxes whose auto mask failed the quality check, gutter
+slivers, ignore regions). ``mask_pos_weight`` > 1 makes a missed text pixel
+cost more than a wrongly marked one in the BCE; ``tversky_beta`` > 0.5 does
+the same in the overlap loss (0.5 is plain Dice).
 
 Speed: target assignment is per image and runs best on the CPU in the
 DataLoader workers (:func:`image_targets`, :class:`BatchTargets`); the loss
@@ -43,6 +50,11 @@ class LossConfig:
     centerness_weight: float = 1.0
     mask_weight: float = 1.0
     dice_weight: float = 1.0
+    mask_pos_weight: float = 1.0
+    """BCE weight of ``TEXT`` pixels (1 = same as background)."""
+    tversky_beta: float = 0.5
+    """Weight of missed text in the overlap loss; false alarms get ``1 - beta``.
+    0.5 is the Dice loss."""
 
 
 def grid_points(height: int, width: int, stride: int, device: torch.device) -> torch.Tensor:
@@ -92,34 +104,59 @@ def all_points(sizes: list[tuple[int, int]], device: torch.device) -> torch.Tens
                       for (h, w), stride in zip(sizes, STRIDES, strict=True)])
 
 
+ImageTargets = tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+"""``(labels, boxes, fallback, ignore)`` of one image (see :func:`image_targets`)."""
+
+
 @dataclass
 class BatchTargets:
-    """Box targets of a batch: ``labels`` and ``fallback`` ``(N, P)`` bool,
-    ``boxes`` ``(N, P, 4)`` (see :class:`LevelTargets`)."""
+    """Box targets of a batch: ``labels``, ``fallback`` and ``ignore`` ``(N, P)``
+    bool, ``boxes`` ``(N, P, 4)`` (see :class:`LevelTargets`, :func:`ignore_points`)."""
 
     labels: torch.Tensor
     boxes: torch.Tensor
     fallback: torch.Tensor
+    ignore: torch.Tensor | None = None
+
+    def __post_init__(self) -> None:
+        if self.ignore is None:
+            self.ignore = torch.zeros_like(self.labels)
 
     @classmethod
-    def stack(cls, items: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]
-              ) -> BatchTargets:
+    def stack(cls, items: list[ImageTargets]) -> BatchTargets:
         """From per-image :func:`image_targets` results."""
-        labels, boxes, fallback = zip(*items, strict=True)
-        return cls(torch.stack(labels), torch.stack(boxes), torch.stack(fallback))
+        labels, boxes, fallback, ignore = zip(*items, strict=True)
+        return cls(torch.stack(labels), torch.stack(boxes), torch.stack(fallback),
+                   torch.stack(ignore))
 
     def to(self, device: torch.device | str) -> BatchTargets:
         """Copy to ``device``."""
         return BatchTargets(*(t.to(device, non_blocking=True)
-                              for t in (self.labels, self.boxes, self.fallback)))
+                              for t in (self.labels, self.boxes, self.fallback, self.ignore)))
 
 
 def image_targets(boxes: torch.Tensor, height: int, width: int,
-                  config: LossConfig | None = None
-                  ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """``(labels, boxes, fallback)`` of one ``height`` x ``width`` input."""
+                  config: LossConfig | None = None,
+                  ignore_boxes: torch.Tensor | None = None) -> ImageTargets:
+    """``(labels, boxes, fallback, ignore)`` of one ``height`` x ``width`` input.
+
+    ``ignore_boxes`` ``(J, 4)`` are regions whose grid points get no score
+    loss unless they are positive (see :func:`ignore_points`).
+    """
     targets = assign_targets(boxes, level_sizes(height, width), config)
-    return targets.labels, targets.boxes, targets.fallback
+    ignore = ignore_points(targets.points, ignore_boxes) & ~targets.labels
+    return targets.labels, targets.boxes, targets.fallback, ignore
+
+
+def ignore_points(points: torch.Tensor, regions: torch.Tensor | None) -> torch.Tensor:
+    """``(P,)`` bool: which ``points`` lie inside any of the ``(J, 4)`` x0,y0,x1,y1 ``regions``."""
+    if regions is None or len(regions) == 0:
+        return torch.zeros(len(points), dtype=torch.bool, device=points.device)
+    regions = regions.to(points.device, torch.float32)
+    px, py = points[:, 0:1], points[:, 1:2]
+    inside = ((px >= regions[None, :, 0]) & (px <= regions[None, :, 2])
+              & (py >= regions[None, :, 1]) & (py <= regions[None, :, 3]))
+    return inside.any(dim=1)
 
 
 def assign_targets(boxes: torch.Tensor, sizes: list[tuple[int, int]],
@@ -200,23 +237,36 @@ def decode(points: torch.Tensor, distances: torch.Tensor) -> torch.Tensor:
                         points[:, 0] + distances[:, 2], points[:, 1] + distances[:, 3]], dim=1)
 
 
-def mask_loss(logits: torch.Tensor, masks: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """BCE and soft-Dice losses over non-``IGNORE`` pixels.
+def mask_loss(logits: torch.Tensor, masks: torch.Tensor, config: LossConfig | None = None
+              ) -> tuple[torch.Tensor, torch.Tensor]:
+    """BCE and soft Dice/Tversky losses over non-``IGNORE`` pixels.
 
     Args:
         logits: ``(N, 1, H, W)`` mask logits.
         masks: ``(N, H, W)`` uint8 masks (``TEXT``/``BACKGROUND``/``IGNORE``).
+        config: For ``mask_pos_weight`` and ``tversky_beta`` (defaults: plain
+            BCE and Dice).
+
+    The overlap loss is ``1 - (2TP + 1) / (2TP + 2a*FP + 2b*FN + 1)`` per
+    image with soft counts, ``b = tversky_beta`` and ``a = 1 - b``; with
+    ``b = 0.5`` it is exactly the Dice loss.
     """
+    config = config or LossConfig()
     valid = (masks != IGNORE).unsqueeze(1).float()
     target = (masks == TEXT).unsqueeze(1).float()
     logits = logits.float()
     bce = F.binary_cross_entropy_with_logits(logits, target, reduction="none")
+    if config.mask_pos_weight != 1.0:
+        bce = bce * (1 + (config.mask_pos_weight - 1) * target)
     bce = (bce * valid).sum() / valid.sum().clamp(min=1)
     prob = torch.sigmoid(logits) * valid
     inter = (prob * target).sum(dim=(1, 2, 3))
-    union = prob.sum(dim=(1, 2, 3)) + (target * valid).sum(dim=(1, 2, 3))
-    dice = 1 - (2 * inter + 1) / (union + 1)
-    return bce, dice.mean()
+    false_pos = prob.sum(dim=(1, 2, 3)) - inter
+    false_neg = (target * valid).sum(dim=(1, 2, 3)) - inter
+    beta = config.tversky_beta
+    overlap = 1 - (2 * inter + 1) / (2 * inter + 2 * (1 - beta) * false_pos
+                                     + 2 * beta * false_neg + 1)
+    return bce, overlap.mean()
 
 
 def detector_loss(out: DetectorOutput, boxes: list[torch.Tensor], masks: torch.Tensor,
@@ -242,7 +292,7 @@ def detector_loss(out: DetectorOutput, boxes: list[torch.Tensor], masks: torch.T
     device = out.mask.device
     if targets is None:
         targets = BatchTargets.stack([
-            (t.labels, t.boxes, t.fallback)
+            (t.labels, t.boxes, t.fallback, torch.zeros_like(t.labels))
             for t in (assign_targets(b.to(device), sizes, config) for b in boxes)])
     targets = targets.to(device)
     points = all_points(sizes, device)                                       # (P, 2)
@@ -253,7 +303,8 @@ def detector_loss(out: DetectorOutput, boxes: list[torch.Tensor], masks: torch.T
     labels = targets.labels
     norm = labels.sum().clamp(min=1).float()
     score = flat(out.scores).squeeze(2)
-    score_loss = sigmoid_focal_loss(score, labels.float(), reduction="sum") / norm
+    score_loss = sigmoid_focal_loss(score, labels.float(), reduction="none")
+    score_loss = (score_loss * (~targets.ignore).float()).sum() / norm
     image_index, point_index = torch.nonzero(labels, as_tuple=True)
     dist = flat(out.distances)[image_index, point_index]
     ctr = flat(out.centerness).squeeze(2)[image_index, point_index]
@@ -264,7 +315,7 @@ def detector_loss(out: DetectorOutput, boxes: list[torch.Tensor], masks: torch.T
     giou = generalized_box_iou_loss(decode(pos_points, dist), gt, reduction="none")
     box_loss = (giou * ctr_target).sum() / ctr_target.sum().clamp(min=1e-6)
     ctr_loss = F.binary_cross_entropy_with_logits(ctr, ctr_target, reduction="sum") / norm
-    bce, dice = mask_loss(out.mask, masks)
+    bce, dice = mask_loss(out.mask, masks, config)
     total = (score_loss + config.box_weight * box_loss + config.centerness_weight * ctr_loss
              + config.mask_weight * bce + config.dice_weight * dice)
     return {"total": total, "score": score_loss.detach(), "box": box_loss.detach(),
