@@ -112,3 +112,27 @@ def test_scores_skip_ignore_pixels_and_summarise():
 
 def test_empty_scores_are_zero_not_errors():
     assert Scores().summary()["score"] == 0.0
+
+
+def _cv2_threads(_index):
+    import cv2
+
+    return cv2.getNumThreads()
+
+
+def test_training_workers_use_one_opencv_thread():
+    from torch.utils.data import DataLoader
+
+    from training.detection.data import worker_init
+
+    loader = DataLoader(_Indices(), num_workers=1, worker_init_fn=worker_init,
+                        collate_fn=lambda batch: [_cv2_threads(i) for i in batch])
+    assert next(iter(loader)) == [1]
+
+
+class _Indices:
+    def __len__(self):
+        return 1
+
+    def __getitem__(self, index):
+        return index

@@ -7,6 +7,7 @@ pretrained weights (no download), no real dataset.
 from __future__ import annotations
 
 import json
+import os
 
 import cv2
 import numpy as np
@@ -77,7 +78,9 @@ def test_synthetic_pages_are_the_same_with_several_workers(data_dir, tmp_path, m
     font = make_font(tmp_path / "fonts" / "T.ttf", "右左テキストです0123456789")
     config = SyntheticConfig(min_contrast=0, placement_tries=200)
     make_synthetic_set(data_dir, tmp_path / "one", 4, [font], seed=3, config=config)
+    before = os.environ.get("OPENBLAS_NUM_THREADS")
     make_synthetic_set(data_dir, tmp_path / "two", 4, [font], seed=3, config=config, workers=2)
+    assert os.environ.get("OPENBLAS_NUM_THREADS") == before  # restored afterwards
     one = tmp_path / "one" / "synthetic" / "train"
     two = tmp_path / "two" / "synthetic" / "train"
     assert (one / "labels.jsonl").read_text() == (two / "labels.jsonl").read_text()

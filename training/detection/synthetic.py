@@ -353,10 +353,20 @@ def make_synthetic_set(export_dir: Path, out: Path, count: int, fonts: list[Path
 
         # Spawned workers inherit these before NumPy/OpenCV start their thread
         # pools: 100+ workers x one thread per CPU exhausts the thread limit.
-        for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+        names = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+        saved = {name: os.environ.get(name) for name in names}
+        for name in names:
             os.environ.setdefault(name, "1")
-        with multiprocessing.get_context("spawn").Pool(workers, _init_worker, args) as pool:
-            results = pool.map(_make_one, range(count), chunksize=max(1, count // (workers * 8)))
+        try:
+            with multiprocessing.get_context("spawn").Pool(workers, _init_worker, args) as pool:
+                results = pool.map(_make_one, range(count),
+                                   chunksize=max(1, count // (workers * 8)))
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
     else:
         _init_worker(*args)
         results = [_make_one(n) for n in range(count)]
