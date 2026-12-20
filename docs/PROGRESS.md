@@ -428,6 +428,13 @@ are page-pixel masks at threshold 0.5 unless noted.
   erase recall; mask threshold ~0.4); settle the test-set flaws before
   the CTD comparison; for a fine-tune, more big/decorated/handwritten
   text in the synthetic pages rather than a mask-loss change.
+- **Picture gallery (local only, never commit):**
+  `~/datasets/manga109-detector/runs/det-v1/gallery/index.html` shows 32
+  `samples/ja` pages, 35 test pages and 13 val pages. Each page shows the
+  original, our boxes + mask, CTD's, ours vs labels, and both models' masks
+  run through the app's real erase step (big-LaMa). On these 35 test pages,
+  median 1-px-tolerant mask F1 is 0.984 for ours vs 0.785 for CTD (a sample,
+  not the formal comparison).
 
 ### 2026-12-20 — Detector model + training code; first RunPod run (D10 step 4)
 
