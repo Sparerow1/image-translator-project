@@ -53,9 +53,9 @@ decided lives in `docs/DECISIONS.md`.
   (`docs/features/detector-training.md`). The first full run `det-v1`
   (30 epochs, about 2 h) was started on the RunPod B300 on 2026-12-20.
   **Next:** copy `best.pt` + `metrics.jsonl` off the pod (it has no
-  persistent volume), score on the approved test pages, export ONNX, then
-  settle the test-set flaws and compare with CTD; later a `cv2.dnn`
-  provider in the app. Delete the Manga109 data on the pod when training
+  persistent volume), then follow the **Detector improvement plan** under
+  "Remaining work" (measure vs CTD on the test pages first, then free wins,
+  then short fine-tunes). Delete the Manga109 data on the pod when training
   is finished. Still open: how users get the weights (deferred).
 - **Open question for the user:** commercial use later? (Manga109 terms).
 
@@ -219,6 +219,47 @@ build-and-test → independent QA → docs.
   - Known gap (pre-existing): the review editor's SFX toggle only updates
     `page.regions`, not `page.translated`, so after translation it changes
     the canvas only, not what is erased or typeset.
+- **Detector improvement plan (D10, planned 2026-12-20, not started).**
+  Run `det-v1` levelled off: since epoch 9, validation scores stay at
+  0.834–0.844 (box F1 0.95–0.96, mask F1 0.72–0.735); best = epoch 12
+  (0.8441). Measure first, then retrain only where the numbers point.
+  1. **Find what is wrong (local, no GPU).** Copy `best.pt` off the pod.
+     - Score our model **and CTD** on the 200 approved test pages: box
+       P/R/F1 with matching that tolerates merged/split blocks, mask score
+       plus a **1-px edge-tolerant** mask score (strokes are 2–4 px, so a
+       1-px edge shift cuts the strict score a lot; val masks are imperfect
+       auto masks). Settle the test-set mask flaws (D10 "Open") before
+       trusting mask numbers; box numbers are unaffected.
+     - **Erase test:** our mask vs CTD's through the app's restore step on a
+       few pages; look for leftover ink.
+     - **Error review:** sort misses (tiny text? text on art?) and false
+       alarms (SFX? art lines? page numbers?).
+     - Side-by-side pictures on `samples/ja/` (modern pages never seen).
+       Local only, never committed.
+  2. **Free wins (no retraining):** tune the score threshold (0.3) and NMS
+     IoU (0.5) on val; choose `best.pt` by box F1 + edge-tolerant mask score
+     instead of the strict pixel score.
+  3. **Short fine-tunes from det-v1** (~8–12 epochs, lower LR, ~25–35 min
+     each with the batched loss). Needs a `train --init-from <ckpt>` option
+     (weights only, fresh optimiser/schedule); `train` can only resume the
+     same run today. Pick by what step 1 shows:
+     - mask misses edges / leaves ink → weight mask loss toward synthetic
+       pages (exact masks) over auto masks; a recall-leaning mask loss
+       (e.g. Tversky), since erasing cares more about missed ink;
+     - thin/small text missed → train and infer at long side 1280–1536;
+     - false alarms on SFX/art → hard-example sampling, text-free art pages;
+     - weak on modern pages → scan-like noise (screentone, JPEG, resolution),
+       more synthetic fonts;
+     - always: weight averaging (EMA).
+  4. **Bigger changes only if gaps remain:** larger backbone (ResNet-50),
+     finer mask head. Never train on the hand-checked test pages (they keep
+     the CTD comparison fair).
+  - **Practical:** the pod has no persistent volume. Stopping it loses
+    the 14 GB of data (re-upload ~30 min; synthetic regenerates in ~3 min).
+    For cheaper runs: batch 64 and `torch.compile` on top of the batched
+    loss. Next run can be ~12–15 epochs (det-v1 plateaued by ~epoch 9–12).
+  - **Then:** a `cv2.dnn` detector provider in the app, CTD kept as
+    fallback, only if it matches or beats CTD (D10 promotion rule).
 - **Open:** commercial use later? (Manga109 training-data terms restrict
   commercial use; noted in `THIRD_PARTY_MODELS.md`.)
 - **OCR has no fallback**: MangaOCR (`ocr-manga` extra, in `app-all`) is
