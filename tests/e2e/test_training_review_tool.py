@@ -169,12 +169,16 @@ def test_approve_skips_approved_pages_and_wraps_to_the_next_page_to_check(qtbot,
     # one re-opened page the user only saw already-approved pages.
     ids = [record.id for record in test_set.records]
     _approve_all_but(test_set, {ids[0], ids[3]})
+    test_set.reopen(ids[3], [0], "framed")
+    test_set.save()
     win = _open(qtbot, test_set.root)
     assert win.page_id == ids[0]
     qtbot.keyClick(win, Qt.Key.Key_A)
     assert win.page_id == ids[3]  # skipped the approved pages 1 and 2
+    assert len(win.canvas._frames) == 1
     qtbot.keyClick(win, Qt.Key.Key_A)
     assert win.page_id == ids[3]  # nothing left to check: stays put
+    assert win.canvas._frames == []  # the approved page's frames are gone
     assert TestSet.load(test_set.root).counts()["approved"] == len(ids)
 
 

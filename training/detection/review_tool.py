@@ -256,7 +256,9 @@ class ReviewWindow(QMainWindow):
         review.flagged = []
         self.canvas.dirty = True  # always write the approved mask
         self.save()
-        self.go_to_next_pending()
+        index = self.next_pending()
+        # Reload this page when nothing is left, so its old frames disappear.
+        self.go(self.index if index is None else index)
 
     def set_brush(self, size: int) -> None:
         self.canvas.brush = min(MAX_BRUSH, max(MIN_BRUSH, size))
