@@ -140,6 +140,11 @@ art or screentone.
   Manga109 train/val pages, masks, training-book COO files and hints, and
   will remove the Manga109 part themselves later. Test books are not on
   the pod and stay local.
+- **`training/detection/` grouped into folders by function (2026-12-21).**
+  The user asked for it: `dataset/`, `synthetic/`, `testset/`, `model/`,
+  `train/`, `evaluate/`. Rule it sets: put new detection modules in the
+  folder that matches what they do, and keep the command line
+  (`python -m training.detection …`) stable across such moves.
 
 ### Open
 
