@@ -224,3 +224,52 @@ def test_resuming_a_run_ignores_init_from(data_dir, tmp_path):
     lines = (first / "metrics.jsonl").read_text().splitlines()
     epochs = [json.loads(line)["validation"]["epoch"] for line in lines if "validation" in line]
     assert epochs == [0, 1]
+
+
+def test_det_v3_tools_end_to_end(data_dir, tmp_path, capsys, make_font):
+    """det-v3 path: hints with several workers (same file), synthetic pages with
+    shouts, titles and the new letter styles, a fine-tune, and the erase check
+    (same numbers with several workers)."""
+    first = tmp_path / "v2"
+    common = ["--data", str(data_dir), "--epochs", "1", "--batch-size", "2", "--crop", "128",
+              "--workers", "0", "--limit-train", "4", "--val-pages", "2", "--log-every", "1",
+              "--no-pretrained", "--device", "cpu", "--warmup-steps", "2"]
+    assert cli_main(["train", "--run", str(first), *common]) == 0
+    checkpoint = str(first / "best.pt")
+    one, two = tmp_path / "h1.jsonl", tmp_path / "h2.jsonl"
+    for path, workers in ((one, "1"), (two, "2")):
+        assert cli_main(["hints", "--checkpoint", checkpoint, "--data", str(data_dir),
+                         "--hints", str(path), "--score-threshold", "0.05",
+                         "--hard-recall", "0.75", "--workers", workers]) == 0
+    assert one.read_text() == two.read_text() and one.read_text()
+    capsys.readouterr()
+
+    font = make_font(tmp_path / "fonts" / "T.ttf", "右左テキストです0123456789!?ーっ")
+    assert cli_main(["synthetic", "--out", str(data_dir), "--count", "4", "--workers", "1",
+                     "--font-dir", str(font.parent), "--hints", str(one),
+                     "--shout-prob", "0.3", "--title-prob", "0.3",
+                     "--fill-weight", "screentone=0.2", "--fill-weight", "crosshatch=0.2",
+                     "--fill-weight", "panel=0.2"]) == 0
+    assert capsys.readouterr().out.startswith("4 pages")
+    labels = (data_dir / "synthetic" / "train" / "labels.jsonl").read_text().splitlines()
+    assert len(labels) == 4
+    assert cli_main(["synthetic", "--out", str(data_dir), "--count", "1", "--font-dir",
+                     str(font.parent), "--fill-weight", "neon=1"]) == 2
+
+    second = tmp_path / "v3"
+    assert cli_main(["train", "--run", str(second), *common, "--init-from", checkpoint,
+                     "--hints", str(one), "--hard-repeat", "3", "--select-by", "score_v2"]) == 0
+    capsys.readouterr()
+    results = []
+    for workers in ("1", "2"):
+        assert cli_main(["erase-check", "--checkpoint", str(second / "best.pt"), "--data",
+                         str(data_dir), "--split", "val", "--box-threshold", "0.05",
+                         "--workers", workers]) == 0
+        results.append(json.loads(capsys.readouterr().out))
+    assert results[0] == results[1]
+    result = results[0]
+    val_pages = sum(1 for _ in (data_dir / "manga109" / "val" / "labels.jsonl").open())
+    assert result["pages"] == val_pages and result["box_threshold"] == 0.05
+    assert 0 <= result["ink_left_pct"] <= 100
+    assert result["ink_left_pct"] == pytest.approx(
+        result["left_outside_box_pct"] + result["left_inside_box_pct"], abs=0.002)

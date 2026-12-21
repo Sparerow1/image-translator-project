@@ -152,6 +152,67 @@ def make_hints(detect: Callable[[np.ndarray], Detections], base_dir: Path,
     return hints
 
 
+_WORKER: dict = {}
+
+
+def _init_worker(checkpoint: Path, device: str, score_threshold: float, base_dir: Path,
+                 sfx: dict[str, list[Box]], hard_recall: float, min_ink: int) -> None:
+    import cv2
+    import torch
+
+    from .inference import predict
+    from .train import load_model
+
+    cv2.setNumThreads(1)  # one process per worker already
+    torch.set_num_threads(1)
+    model = load_model(checkpoint, device)
+    _WORKER.update(base_dir=base_dir, sfx=sfx, hard_recall=hard_recall, min_ink=min_ink,
+                   detect=lambda gray: predict(model, gray, score_threshold=score_threshold,
+                                               device=device))
+
+
+def _hint_one(record: PageRecord) -> PageHint:
+    w = _WORKER
+    gray = read_gray(w["base_dir"] / record.image)
+    mask = read_gray(w["base_dir"] / record.mask)
+    return page_hint(record, gray, mask, w["detect"](gray), sfx_boxes=w["sfx"].get(record.id, ()),
+                     hard_recall=w["hard_recall"], min_ink=w["min_ink"])
+
+
+def make_hints_parallel(checkpoint: Path, base_dir: Path, records: list[PageRecord], *,
+                        workers: int, device: str = "cpu", score_threshold: float = 0.2,
+                        sfx: dict[str, list[Box]] | None = None, hard_recall: float = 0.6,
+                        min_ink: int = 200) -> list[PageHint]:
+    """:func:`make_hints` with ``workers`` processes, each with its own model copy.
+
+    The per-page work (decoding boxes, comparing masks) runs on the CPU, so
+    one process can't keep a GPU busy. Results come back in ``records``
+    order and equal a single-process run.
+    """
+    import multiprocessing
+    import os
+
+    args = (checkpoint, device, score_threshold, base_dir, sfx or {}, hard_recall, min_ink)
+    names = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+    saved = {name: os.environ.get(name) for name in names}
+    for name in names:
+        os.environ.setdefault(name, "1")
+    hints = []
+    try:
+        with multiprocessing.get_context("spawn").Pool(workers, _init_worker, args) as pool:
+            for n, hint in enumerate(pool.imap(_hint_one, records, chunksize=4), 1):
+                hints.append(hint)
+                if n % 500 == 0:
+                    logger.info("Hints for %d / %d pages", n, len(records))
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    return hints
+
+
 def write_hints(path: Path, hints: Iterable[PageHint]) -> None:
     """Write ``hints`` as JSON lines (atomically)."""
     path.parent.mkdir(parents=True, exist_ok=True)

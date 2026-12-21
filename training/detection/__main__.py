@@ -10,6 +10,7 @@ Usage (from the repo root)::
     python -m training.detection review   [--out DIR]
     python -m training.detection train    --run RUN [--data DIR] [--epochs 30] ...
     python -m training.detection evaluate --checkpoint RUN/best.pt [--split val]
+    python -m training.detection erase-check --checkpoint RUN/best.pt [--split val] ...
     python -m training.detection export-onnx --checkpoint RUN/best.pt --onnx OUT.onnx
 
 ``--out`` defaults to ``~/datasets/manga109-detector``: keep generated data
@@ -78,6 +79,8 @@ def _parser() -> argparse.ArgumentParser:
     hints.add_argument("--hard-recall", type=float, default=0.6)
     hints.add_argument("--limit", type=int, help="only this many pages (quick try)")
     hints.add_argument("--device", default="cpu")
+    hints.add_argument("--workers", type=int, default=1,
+                       help="processes, each with its own model copy (same result)")
 
     testset = commands.add_parser("testset", help="draft the hand-checked test set")
     testset.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -119,6 +122,16 @@ def _parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--split", default="val", choices=["train", "val", "test", "testset"])
     evaluate.add_argument("--limit", type=int, help="score only this many pages")
     evaluate.add_argument("--device", default="cpu")
+
+    erase = commands.add_parser("erase-check", help="ink left / art erased by the app's erase")
+    erase.add_argument("--checkpoint", type=Path, required=True)
+    erase.add_argument("--data", type=Path, default=DEFAULT_OUT)
+    erase.add_argument("--split", default="val", choices=["train", "val", "test", "testset"])
+    erase.add_argument("--box-threshold", type=float, default=0.3)
+    erase.add_argument("--mask-threshold", type=float, default=0.5)
+    erase.add_argument("--limit", type=int, help="score only this many pages")
+    erase.add_argument("--device", default="cpu")
+    erase.add_argument("--workers", type=int, default=1, help="scoring processes")
 
     onnx = commands.add_parser("export-onnx", help="export a checkpoint for cv2.dnn")
     onnx.add_argument("--checkpoint", type=Path, required=True)
@@ -194,21 +207,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{args.count} pages, {blocks} synthetic text blocks")
     elif args.command == "hints":
         from .evaluate import split_records
-        from .hints import make_hints, summarize, write_hints
+        from .hints import make_hints, make_hints_parallel, summarize, write_hints
         from .inference import predict
         from .train import load_model
 
-        model = load_model(args.checkpoint, args.device)
         base, records = split_records(args.data, args.split, args.limit)
         sfx = None
         if args.manga109:
             from .sfx import read_sfx_boxes
 
             sfx = read_sfx_boxes(args.manga109, {r.book for r in records})
-        page_hints = make_hints(
-            lambda g: predict(model, g, score_threshold=args.score_threshold,
-                              device=args.device),
-            base, records, sfx=sfx, hard_recall=args.hard_recall)
+        if args.workers > 1:
+            page_hints = make_hints_parallel(
+                args.checkpoint, base, records, workers=args.workers, device=args.device,
+                score_threshold=args.score_threshold, sfx=sfx, hard_recall=args.hard_recall)
+        else:
+            model = load_model(args.checkpoint, args.device)
+            page_hints = make_hints(
+                lambda g: predict(model, g, score_threshold=args.score_threshold,
+                                  device=args.device),
+                base, records, sfx=sfx, hard_recall=args.hard_recall)
         write_hints(args.hints, page_hints)
         print(json.dumps(summarize(page_hints), indent=2))
     elif args.command == "testset":
@@ -252,6 +270,14 @@ def main(argv: list[str] | None = None) -> int:
         base, records = split_records(args.data, args.split, args.limit)
         scores = evaluate_pages(lambda g: predict(model, g, device=args.device), base, records)
         print(json.dumps(scores_as_dict(scores), indent=2))
+    elif args.command == "erase-check":
+        from .erase_check import erase_check
+
+        result = erase_check(args.checkpoint, args.data, args.split,
+                             box_threshold=args.box_threshold,
+                             mask_threshold=args.mask_threshold, limit=args.limit,
+                             device=args.device, workers=args.workers)
+        print(json.dumps(result, indent=2))
     elif args.command == "export-onnx":
         from .onnx_export import check_onnx, export_onnx
         from .train import load_model
