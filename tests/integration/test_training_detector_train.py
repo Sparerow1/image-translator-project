@@ -238,11 +238,16 @@ def test_det_v3_tools_end_to_end(data_dir, tmp_path, capsys, make_font):
     assert cli_main(["train", "--run", str(first), *common]) == 0
     checkpoint = str(first / "best.pt")
     one, two = tmp_path / "h1.jsonl", tmp_path / "h2.jsonl"
+    # The tiny model only finds boxes at score 0, and marks all labelled ink,
+    # so a cut-off above 1 is what makes pages hard: the hints then carry
+    # regions and hard pages, and 1 vs 2 workers compares real content.
     for path, workers in ((one, "1"), (two, "2")):
         assert cli_main(["hints", "--checkpoint", checkpoint, "--data", str(data_dir),
-                         "--hints", str(path), "--score-threshold", "0.05",
-                         "--hard-recall", "0.75", "--workers", workers]) == 0
-    assert one.read_text() == two.read_text() and one.read_text()
+                         "--hints", str(path), "--score-threshold", "0.0",
+                         "--hard-recall", "1.01", "--workers", workers]) == 0
+    assert one.read_text() == two.read_text()
+    hints = [json.loads(line) for line in one.read_text().splitlines()]
+    assert hints and any(h["ignore"] for h in hints) and any(h["hard"] for h in hints)
     capsys.readouterr()
 
     font = make_font(tmp_path / "fonts" / "T.ttf", "右左テキストです0123456789!?ーっ")
@@ -260,13 +265,16 @@ def test_det_v3_tools_end_to_end(data_dir, tmp_path, capsys, make_font):
     results = []
     for workers in ("1", "2"):
         assert cli_main(["erase-check", "--checkpoint", checkpoint, "--data",
-                         str(data_dir), "--split", "val", "--box-threshold", "0.05",
+                         str(data_dir), "--split", "val", "--box-threshold", "0.0",
                          "--workers", workers]) == 0
         results.append(json.loads(capsys.readouterr().out))
     assert results[0] == results[1]
     result = results[0]
     val_pages = sum(1 for _ in (data_dir / "manga109" / "val" / "labels.jsonl").open())
-    assert result["pages"] == val_pages and result["box_threshold"] == 0.05
+    assert result["pages"] == val_pages and result["box_threshold"] == 0.0
+    # Non-trivial numbers, so the 1 vs 2 workers comparison means something.
+    assert result["boxes"] > 0 and result["stray_px_per_page"] > 0
+    assert result["ink_left_pct"] > 0
     assert 0 <= result["ink_left_pct"] <= 100
     assert result["ink_left_pct"] == pytest.approx(
         result["left_outside_box_pct"] + result["left_inside_box_pct"], abs=0.002)

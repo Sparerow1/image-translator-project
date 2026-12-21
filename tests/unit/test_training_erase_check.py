@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from training.detection.automask import BACKGROUND, IGNORE, TEXT
-from training.detection.erase_check import GROW_PX, page_counts, summarize
+from training.detection.erase_check import GROW_PX, LABEL_PAD, page_counts, summarize
 
 LABEL = np.array([[20, 20, 40, 60]], np.float32)
 
@@ -43,10 +43,32 @@ def test_ink_of_a_block_with_no_box_is_left_outside_boxes():
 
 def test_ink_the_mask_misses_inside_a_box_is_left_inside():
     gray, truth = _page()
-    # mask covers rows 25-29 only: ink rows more than GROW_PX below row 29 stay
+    # mask covers rows 25-29 only: ink rows 36-54 (more than 6 px below) stay
     counts = page_counts(gray, truth, LABEL, LABEL, _mask((25, 25, 35, 30)))
     assert counts["left_outside"] == 0
-    assert counts["left_inside"] == 10 * (55 - (29 + GROW_PX + 1))
+    assert counts["left_inside"] == 190
+
+
+def test_growth_and_label_padding_match_the_det_v2_comparison():
+    # The det-v1/det-v2/CTD numbers in docs/PROGRESS.md were measured with these.
+    assert (GROW_PX, LABEL_PAD) == (6, 4)
+
+
+def test_erasing_7_px_or_more_from_any_label_is_stray():
+    gray, truth = _page()
+    # Columns 41-47 sit 7-13 px right of the ink (last ink column 34), outside
+    # the labelled box (columns 20-39): all 7 x 10 erased pixels are stray.
+    box = np.array([[41, 30, 48, 40]], np.float32)
+    counts = page_counts(gray, truth, LABEL, box, _mask((41, 30, 48, 40)))
+    assert counts["stray"] == 70
+
+
+def test_erasing_inside_a_labelled_box_is_never_stray():
+    gray, truth = _page()
+    empty_label = np.array([[60, 10, 95, 50]], np.float32)     # a label with no ink
+    labels = np.vstack([LABEL, empty_label])
+    counts = page_counts(gray, truth, labels, empty_label, _mask((65, 15, 90, 45)))
+    assert counts["stray"] == 0
 
 
 def test_light_text_does_not_count_as_ink():
