@@ -131,11 +131,31 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   off by default): `font_style_weights` (`(style, weight)` pairs, unlisted
   styles weigh 1), `big_text_prob` with `big_font_px=(72, 160)` and
   `big_chars=(2, 6)` (one short line of large letters).
+  det-v3 options (also off by default; old settings give byte-identical
+  pages): `style_weights` may be shorter or longer than four and weights
+  the first `len()` of `STYLES` (`plain`, `outlined`, `inverted`,
+  `hollow`, `screentone`, `crosshatch`, `panel`; more weights than styles
+  → `ValueError`); `shout_prob` (big slanted shouts, `shout_font_px=(56,
+  140)`, `shout_chars=(2, 5)`, `shout_rotation_deg=20`, handwriting/display
+  fonts, an ending from `SHOUT_ENDINGS`, and with `shout_mark_prob=0.4` a
+  loose mark from `LOOSE_MARKS` beside it); `title_prob` (a heading line,
+  `title_font_px=(36, 96)`, `title_chars=(2, 8)`, `title_vertical_prob=0.3`,
+  decorated/display/mincho/gothic fonts, furigana above with
+  `title_furigana_prob=0.5`, a frame with `title_frame_prob=0.4`).
+- Styles: `screentone`/`crosshatch` (`PATTERN_STYLES`) draw a thin dark
+  outline and fill the letters with a dot or 45° line pattern
+  (`fill_pattern(style, shape, rng)`, `RenderedBlock.pattern`); letters
+  smaller than `MIN_PATTERN_PX=32` are drawn hollow instead. `panel` draws
+  light letters (225–255) on a dark panel (`draw_panel`): only the letters
+  are `TEXT`, the panel stays background.
 - `pick_font(fonts, rng, config)`: uniform, or weighted by `font_style`.
 - `font_charset(path)` (cached), `usable_text(text, charset)`,
   `wrap(text, per_line, max_lines)`.
 - `render_block(lines, font_path, font_px, *, vertical, style, rng,
-  furigana_prob=0, rotation=0) -> RenderedBlock`:
+  furigana_prob=0, rotation=0, mark="", mark_gap=0.0, furigana_above=False)
+  -> RenderedBlock`: `mark` draws a loose mark (e.g. `!!`) `mark_gap` × size
+  beside the text; `furigana_above` puts furigana over a horizontal line
+  (titles);
   - vertical text uses raqm `ttb`, with columns right to left;
   - `fill` / `stroke` coverage maps are cropped tightly to the drawn text.
 
@@ -146,8 +166,9 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   differ from the mean background under it by `min_contrast`. This keeps
   invisible text out of the labels. Known limit: the `outlined` style
   (white outline) is only placed on darker areas.
-- `draw_bubble`, `find_free_spot(occupied, size, rng, tries)`, `degrade`
-  (blur + JPEG round trip).
+- `draw_bubble`, `draw_panel`, `draw_frame` (title frame),
+  `find_free_spot(occupied, size, rng, tries)`, `degrade` (blur + JPEG
+  round trip). Blocks on a bubble, panel or frame skip `is_visible`.
 - `make_synthetic_page(base, base_dir, corpus, fonts, rng, config,
   avoid=None) -> (gray, mask, new_boxes, new_texts)`: keeps the page's real
   labels and adds blocks only where the page has no labels and outside the
@@ -256,12 +277,20 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `export --manga109 DIR [--workers N] [--books ...]`
 - `fonts [--font-dir]`
 - `synthetic [--count 20000] [--split train] [--seed 0] [--workers N]
-  [--hints FILE] [--style-weight STYLE=W ...] [--big-text-prob P]`
+  [--hints FILE] [--style-weight STYLE=W ...] [--big-text-prob P]
+  [--fill-weight STYLE=W ...] [--shout-prob P] [--title-prob P]`
   (workers default: CPUs − 1): exits with 1 if no fonts are found, 2 on a
-  malformed `--style-weight`
+  malformed `--style-weight` or `--fill-weight` (`fill_weights(items)`
+  turns the `--fill-weight` items into a 7-weight tuple: the default
+  weights for the first four styles, 0 for the new ones unless given)
 - `hints --checkpoint PT --hints FILE [--data DIR] [--split train]
   [--manga109 RELEASE_DIR_OR_ZIP] [--score-threshold 0.2] [--hard-recall 0.6]
-  [--limit N] [--device cpu]`: writes page hints and prints counts as JSON
+  [--limit N] [--device cpu] [--workers 1]`: writes page hints and prints
+  counts as JSON; `--workers > 1` uses `make_hints_parallel` (same file)
+- `erase-check --checkpoint PT [--data DIR] [--split val] [--box-threshold
+  0.3] [--mask-threshold 0.5] [--limit N] [--device cpu] [--workers 1]`:
+  scores the app's erase step with the checkpoint (`erase_check.py`) and
+  prints JSON
 - `testset [--count 200] [--seed 0]`
 - `review`: opens the tool on `<out>/testset`
 - `train --run RUN [--data DIR] [--epochs 30] [--batch-size 16] [--lr 1e-3]
@@ -461,6 +490,13 @@ their own file; `labels.jsonl` is never changed.
   such pixels and recall < `hard_recall`; `ink_recall` is `None` below
   `min_ink`.
 - `make_hints(detect, base_dir, records, *, sfx, hard_recall, min_ink)`.
+- `make_hints_parallel(checkpoint, base_dir, records, *, workers, device,
+  score_threshold, sfx, hard_recall, min_ink)`: the same hints from a spawn
+  pool, one model copy per worker (`_init_worker` loads it with one torch
+  thread; `_hint_one` per page; `imap`, `chunksize=4`, page order kept).
+  `OMP/OPENBLAS/MKL_NUM_THREADS` are set to 1 for the pool and restored.
+  The file is identical to one worker's. On the B300 pod, 6 workers did
+  16,734 pages in 1 min 40 s.
 - `write_hints(path, hints)` (atomic), `read_hints(path) -> dict`,
   `summarize(hints)` (counts for logs).
 - `base_page_id(record)`: the record's id, or for a synthetic page its base
@@ -479,3 +515,35 @@ per exported page.
   on bad XML.
 - `read_sfx_boxes(release, books=None)`: reads a release folder or its
   `.zip`; raises `Manga109Error` if no COO annotations are found.
+
+## `erase_check.py`
+
+How clean the app's erase step is with a checkpoint (D10, det-v3). It
+replaced the one-off det-v1/det-v2 vs CTD comparison scripts and uses the
+same definitions, so checkpoints are judged the same way (det-v2 re-scored
+1.064 % / 3,188, exactly the earlier numbers).
+
+- `GROW_PX = 6` (erase-area growth assumed; the app's restorer grows its
+  mask 6–8 px), `LABEL_PAD = 4`, `COUNT_KEYS`. Both constants are pinned
+  by a unit test: changing them breaks comparability with recorded numbers.
+- `app_erase_mask(shape, boxes, mask) -> bool array`: the area the app
+  would erase, built with the app's own
+  `image_translator.pipeline.cropper.build_restoration_mask` (mask ∩ box;
+  a box with < 8 mask pixels is erased whole). Needs the app's base deps
+  (`pydantic`, `platformdirs`).
+- `page_counts(gray, truth, label_boxes, boxes, mask) -> dict`: `ink` =
+  dark (≤ `DARK_INK`) `TEXT` pixels inside the labelled boxes grown by
+  `LABEL_PAD`; ink more than `GROW_PX` from the erase area is left, split
+  into `left_outside` (outside every predicted box: a block never found)
+  and `left_inside` (the mask missed it); `stray` = erased pixels more than
+  `GROW_PX` from any `TEXT`/`IGNORE` pixel and outside every labelled box;
+  `pred`, `true`, `hits` (IoU-0.5 box matches).
+- `summarize(counts) -> dict`: `pages`, `ink_left_pct`,
+  `left_outside_box_pct`, `left_inside_box_pct`, `stray_px_per_page`,
+  `boxes`, `box_precision`, `box_recall`.
+- `erase_check(checkpoint, data_dir, split="val", *, box_threshold=0.3,
+  mask_threshold=0.5, limit=None, device="cpu", workers=1) -> dict`:
+  predicts each page in this process and scores in `workers` spawned
+  processes (same result for any `workers`); returns `summarize(...)` plus
+  `split`, `box_threshold`, `mask_threshold`. 2,384 val pages take about
+  25 s on the B300 pod with 12 workers.
