@@ -26,7 +26,7 @@ import os
 import sys
 from pathlib import Path
 
-from .fonts import DEFAULT_FONT_DIR, download_fonts, find_fonts
+from .synthetic.fonts import DEFAULT_FONT_DIR, download_fonts, find_fonts
 
 DEFAULT_OUT = Path.home() / "datasets" / "manga109-detector"
 
@@ -148,7 +148,7 @@ def fill_weights(items: list[str]) -> tuple[float, ...] | None:
     Raises:
         ValueError: for a malformed item or an unknown style.
     """
-    from .synthetic import STYLES, SyntheticConfig
+    from .synthetic.generate import STYLES, SyntheticConfig
 
     if not items:
         return None
@@ -170,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(message)s")
     if args.command == "export":
-        from .export import export_manga109
+        from .dataset.export import export_manga109
 
         summary = export_manga109(args.manga109, args.out, books=args.books,
                                   workers=args.workers)
@@ -178,8 +178,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "fonts":
         print(f"{len(download_fonts(args.font_dir))} fonts in {args.font_dir}")
     elif args.command == "synthetic":
-        from .hints import read_hints
-        from .synthetic import SyntheticConfig, make_synthetic_set
+        from .synthetic.generate import SyntheticConfig, make_synthetic_set
+        from .train.hints import read_hints
 
         fonts = find_fonts(args.font_dir)
         if not fonts:
@@ -206,15 +206,15 @@ def main(argv: list[str] | None = None) -> int:
                                     hints=read_hints(args.hints) if args.hints else None)
         print(f"{args.count} pages, {blocks} synthetic text blocks")
     elif args.command == "hints":
-        from .evaluate import split_records
-        from .hints import make_hints, make_hints_parallel, summarize, write_hints
-        from .inference import predict
-        from .train import load_model
+        from .evaluate.scores import split_records
+        from .model.inference import predict
+        from .train.hints import make_hints, make_hints_parallel, summarize, write_hints
+        from .train.loop import load_model
 
         base, records = split_records(args.data, args.split, args.limit)
         sfx = None
         if args.manga109:
-            from .sfx import read_sfx_boxes
+            from .dataset.sfx import read_sfx_boxes
 
             sfx = read_sfx_boxes(args.manga109, {r.book for r in records})
         if args.workers > 1:
@@ -230,22 +230,22 @@ def main(argv: list[str] | None = None) -> int:
         write_hints(args.hints, page_hints)
         print(json.dumps(summarize(page_hints), indent=2))
     elif args.command == "testset":
-        from .testset import build_test_set
+        from .testset.core import build_test_set
 
         test_set = build_test_set(args.out, count=args.count, seed=args.seed)
         flagged = sum(len(review.flagged) for review in test_set.reviews.values())
         print(f"{len(test_set.records)} test pages, {flagged} boxes flagged for checking "
               f"in {test_set.root}")
     elif args.command == "review":
-        from .review_tool import run
+        from .testset.review_tool import run
 
         return run(args.out / "testset")
     elif args.command == "train":
         from dataclasses import replace
 
-        from .data import AugmentConfig
-        from .losses import LossConfig
-        from .train import TrainConfig, train
+        from .model.losses import LossConfig
+        from .train.data import AugmentConfig
+        from .train.loop import TrainConfig, train
 
         config = TrainConfig(
             data_dir=str(args.data), run_dir=str(args.run), epochs=args.epochs,
@@ -262,16 +262,16 @@ def main(argv: list[str] | None = None) -> int:
             config.device = args.device
         print(json.dumps(train(config), indent=2))
     elif args.command == "evaluate":
-        from .evaluate import evaluate_pages, scores_as_dict, split_records
-        from .inference import predict
-        from .train import load_model
+        from .evaluate.scores import evaluate_pages, scores_as_dict, split_records
+        from .model.inference import predict
+        from .train.loop import load_model
 
         model = load_model(args.checkpoint, args.device)
         base, records = split_records(args.data, args.split, args.limit)
         scores = evaluate_pages(lambda g: predict(model, g, device=args.device), base, records)
         print(json.dumps(scores_as_dict(scores), indent=2))
     elif args.command == "erase-check":
-        from .erase_check import erase_check
+        from .evaluate.erase_check import erase_check
 
         result = erase_check(args.checkpoint, args.data, args.split,
                              box_threshold=args.box_threshold,
@@ -279,8 +279,8 @@ def main(argv: list[str] | None = None) -> int:
                              device=args.device, workers=args.workers)
         print(json.dumps(result, indent=2))
     elif args.command == "export-onnx":
-        from .onnx_export import check_onnx, export_onnx
-        from .train import load_model
+        from .model.onnx_export import check_onnx, export_onnx
+        from .train.loop import load_model
 
         model = load_model(args.checkpoint)
         export_onnx(model, args.onnx)

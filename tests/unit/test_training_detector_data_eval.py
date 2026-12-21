@@ -7,10 +7,10 @@ import random
 import numpy as np
 import pytest
 
-from training.detection.automask import BACKGROUND, IGNORE, TEXT
-from training.detection.data import AugmentConfig, augment
-from training.detection.evaluate import Scores, box_iou, match_boxes
-from training.detection.inference import Detections
+from training.detection.dataset.automask import BACKGROUND, IGNORE, TEXT
+from training.detection.evaluate.scores import Scores, box_iou, match_boxes
+from training.detection.model.inference import Detections
+from training.detection.train.data import AugmentConfig, augment
 
 
 def _page():
@@ -65,8 +65,8 @@ def test_the_same_page_gets_a_different_crop_each_epoch(tmp_path):
     import torch
     from torch.utils.data import DataLoader
 
-    from training.detection.data import PageDataset, collate
-    from training.detection.export import PageRecord
+    from training.detection.dataset.export import PageRecord
+    from training.detection.train.data import PageDataset, collate
 
     gray, mask, boxes = _page()
     cv2.imwrite(str(tmp_path / "p.png"), gray)
@@ -84,9 +84,9 @@ def test_the_same_page_gets_a_different_crop_each_epoch(tmp_path):
 def test_dataset_items_carry_box_targets_for_the_crop(tmp_path):
     import cv2
 
-    from training.detection.data import PageDataset, collate
-    from training.detection.export import PageRecord
-    from training.detection.losses import image_targets
+    from training.detection.dataset.export import PageRecord
+    from training.detection.model.losses import image_targets
+    from training.detection.train.data import PageDataset, collate
 
     gray, mask, boxes = _page()
     cv2.imwrite(str(tmp_path / "p.png"), gray)
@@ -107,7 +107,7 @@ def test_dataset_items_carry_box_targets_for_the_crop(tmp_path):
 
 
 def test_dataset_rejects_a_crop_that_is_not_a_multiple_of_32():
-    from training.detection.data import PageDataset
+    from training.detection.train.data import PageDataset
 
     with pytest.raises(ValueError, match="multiple of 32"):
         PageDataset([], AugmentConfig(crop=100))
@@ -163,7 +163,7 @@ class _Indices:
 def test_training_workers_use_one_opencv_thread():
     from torch.utils.data import DataLoader
 
-    from training.detection.data import worker_init
+    from training.detection.train.data import worker_init
 
     # "spawn": forking a process that already ran PyTorch/OpenMP threads can
     # deadlock the child (it hung intermittently with the default fork).

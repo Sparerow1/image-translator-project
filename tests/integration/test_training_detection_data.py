@@ -14,11 +14,11 @@ import numpy as np
 import pytest
 
 from training.detection.__main__ import main as cli_main
-from training.detection.automask import BACKGROUND, IGNORE, TEXT
-from training.detection.export import export_manga109, read_labels
-from training.detection.splits import Splits, make_splits
-from training.detection.synthetic import SyntheticConfig, make_synthetic_set
-from training.detection.testset import ReviewStatus, TestSet, build_test_set
+from training.detection.dataset.automask import BACKGROUND, IGNORE, TEXT
+from training.detection.dataset.export import export_manga109, read_labels
+from training.detection.dataset.splits import Splits, make_splits
+from training.detection.synthetic.generate import SyntheticConfig, make_synthetic_set
+from training.detection.testset.core import ReviewStatus, TestSet, build_test_set
 
 pytestmark = pytest.mark.integration
 

@@ -11,7 +11,7 @@ judge a model there. The test set fixes that:
    another method (inverted polarity, local threshold) or leaves them for
    the brush.
 3. The user corrects and approves every page in the review tool
-   (:mod:`.review_tool`). Only ``approved`` pages count in evaluation.
+   (:mod:`training.detection.testset.review_tool`). Only ``approved`` pages count in evaluation.
 
 Layout under ``out`` (default ``<export>/testset``)::
 
@@ -35,7 +35,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .automask import (
+from ..dataset.automask import (
     BACKGROUND,
     IGNORE,
     TEXT,
@@ -44,8 +44,8 @@ from .automask import (
     box_mask,
     page_mask,
 )
-from .export import PageRecord, read_gray, read_labels, write_image
-from .manga109 import Box
+from ..dataset.export import PageRecord, read_gray, read_labels, write_image
+from ..dataset.manga109 import Box
 
 DEFAULT_COUNT = 200
 
@@ -224,7 +224,7 @@ def local_threshold_mask(gray: np.ndarray, box: Box,
                          config: AutoMaskConfig | None = None) -> np.ndarray:
     """Letters in ``box`` by local threshold: darker than their surroundings.
 
-    Shapes reaching outside the box are removed as in :mod:`.automask`.
+    Shapes reaching outside the box are removed as in :mod:`training.detection.dataset.automask`.
     Returns a full-page ``uint8`` mask (``TEXT``/``BACKGROUND``) for the box.
     """
     config = config or AutoMaskConfig()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from training.detection.manga109 import (
+from training.detection.dataset.manga109 import (
     Box,
     Manga109Error,
     SpreadAnnotation,
@@ -12,8 +12,8 @@ from training.detection.manga109 import (
     read_book,
     read_books,
 )
-from training.detection.pages import cut_spread
-from training.detection.splits import Splits, make_splits
+from training.detection.dataset.pages import cut_spread
+from training.detection.dataset.splits import Splits, make_splits
 
 
 def test_read_books_lists_titles_in_file_order(fake_manga109):

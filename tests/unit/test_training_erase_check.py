@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from training.detection.automask import BACKGROUND, IGNORE, TEXT
-from training.detection.erase_check import GROW_PX, LABEL_PAD, page_counts, summarize
+from training.detection.dataset.automask import BACKGROUND, IGNORE, TEXT
+from training.detection.evaluate.erase_check import GROW_PX, LABEL_PAD, page_counts, summarize
 
 LABEL = np.array([[20, 20, 40, 60]], np.float32)
 

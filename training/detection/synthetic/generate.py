@@ -27,7 +27,7 @@ Options aimed at text the detector misses (D10, det-v2):
 
 - ``font_style_weights`` picks fonts by style (e.g. more handwriting);
 - ``big_text_prob`` makes some blocks short titles in large letters;
-- page hints (:mod:`.hints`) mark the base page's unlabelled text as
+- page hints (:mod:`training.detection.train.hints`) mark the base page's unlabelled text as
   occupied, so drawn text never lands on it.
 
 Options for det-v3 (all off by default, so older runs reproduce):
@@ -55,11 +55,11 @@ import numpy as np
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFont
 
-from .automask import BACKGROUND, TEXT
-from .export import PageRecord, read_gray, read_labels, write_image
+from ..dataset.automask import BACKGROUND, TEXT
+from ..dataset.export import PageRecord, read_gray, read_labels, write_image
+from ..dataset.manga109 import Box
+from ..train.hints import PageHint
 from .fonts import font_style
-from .hints import PageHint
-from .manga109 import Box
 
 logger = logging.getLogger(__name__)
 
@@ -418,7 +418,7 @@ def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
 
     Args:
         avoid: Extra ``[x0, y0, x1, y1]`` regions to keep free (e.g. the
-            page's unlabelled text from :mod:`.hints`).
+            page's unlabelled text from :mod:`training.detection.train.hints`).
 
     Returns:
         ``(gray, mask, new_boxes, new_texts)``; ``gray``/``mask`` include the

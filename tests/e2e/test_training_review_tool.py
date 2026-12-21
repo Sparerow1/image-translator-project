@@ -13,11 +13,11 @@ import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication
 
-from training.detection.automask import BACKGROUND, TEXT
-from training.detection.export import export_manga109
-from training.detection.review_tool import MAX_BRUSH, MIN_BRUSH, ReviewWindow
-from training.detection.splits import make_splits
-from training.detection.testset import ReviewStatus, TestSet, build_test_set
+from training.detection.dataset.automask import BACKGROUND, TEXT
+from training.detection.dataset.export import export_manga109
+from training.detection.dataset.splits import make_splits
+from training.detection.testset.core import ReviewStatus, TestSet, build_test_set
+from training.detection.testset.review_tool import MAX_BRUSH, MIN_BRUSH, ReviewWindow
 
 pytestmark = pytest.mark.e2e
 

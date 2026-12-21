@@ -28,9 +28,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .automask import IGNORE, TEXT
-from .export import PageRecord, read_gray, read_labels
-from .inference import Detections
+from ..dataset.automask import IGNORE, TEXT
+from ..dataset.export import PageRecord, read_gray, read_labels
+from ..model.inference import Detections
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +163,7 @@ def evaluate_pages(detect: Callable[[np.ndarray], Detections], base_dir: Path,
     """Run ``detect`` on every page and score it.
 
     Args:
-        detect: Page (uint8 grey) to :class:`~.inference.Detections`.
+        detect: Page (uint8 grey) to :class:`~training.detection.model.inference.Detections`.
         base_dir: Folder the records' ``image``/``mask`` paths are relative to.
         records: Pages to score.
         iou: Box match threshold.
@@ -184,7 +184,7 @@ def split_records(data_dir: Path, split: str, limit: int | None = None
     text are kept: false alarms on them count too.
     """
     if split == "testset":
-        from .testset import ReviewStatus, TestSet
+        from ..testset.core import ReviewStatus, TestSet
 
         test_set = TestSet.load(data_dir / "testset")
         records = [r for r in test_set.records

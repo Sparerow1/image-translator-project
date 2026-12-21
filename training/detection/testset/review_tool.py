@@ -35,9 +35,9 @@ from PySide6.QtWidgets import (
     QToolBar,
 )
 
-from .automask import BACKGROUND, IGNORE, TEXT
-from .export import read_gray, write_image
-from .testset import ReviewStatus, TestSet
+from ..dataset.automask import BACKGROUND, IGNORE, TEXT
+from ..dataset.export import read_gray, write_image
+from .core import ReviewStatus, TestSet
 
 logger = logging.getLogger(__name__)
 

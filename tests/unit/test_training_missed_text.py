@@ -10,10 +10,10 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from training.detection.automask import BACKGROUND, IGNORE, TEXT
-from training.detection.evaluate import Scores
-from training.detection.inference import Detections
-from training.detection.losses import (
+from training.detection.dataset.automask import BACKGROUND, IGNORE, TEXT
+from training.detection.evaluate.scores import Scores
+from training.detection.model.inference import Detections
+from training.detection.model.losses import (
     BatchTargets,
     LossConfig,
     detector_loss,
@@ -21,7 +21,7 @@ from training.detection.losses import (
     image_targets,
     mask_loss,
 )
-from training.detection.model import DetectorConfig, TextDetector
+from training.detection.model.network import DetectorConfig, TextDetector
 
 # ---- box head: ignore regions ----------------------------------------------
 
@@ -181,7 +181,7 @@ def test_a_half_marked_block_counts_as_found():
 
 
 def test_font_style_comes_from_the_source_list():
-    from training.detection.fonts import FONT_SOURCES, font_style
+    from training.detection.synthetic.fonts import FONT_SOURCES, font_style
 
     assert font_style(Path("/x/Yomogi-Regular.ttf")) == "handwriting"
     assert font_style(Path("/x/RampartOne-Regular.ttf")) == "decorated"
@@ -190,7 +190,7 @@ def test_font_style_comes_from_the_source_list():
 
 
 def test_pick_font_follows_style_weights():
-    from training.detection.synthetic import SyntheticConfig, pick_font
+    from training.detection.synthetic.generate import SyntheticConfig, pick_font
 
     fonts = [Path("NotoSansJP.ttf"), Path("Yomogi-Regular.ttf"), Path("KleeOne-SemiBold.ttf")]
     rng = random.Random(0)
@@ -205,7 +205,7 @@ def test_pick_font_follows_style_weights():
 def _base_page(tmp_path):
     import cv2
 
-    from training.detection.export import PageRecord
+    from training.detection.dataset.export import PageRecord
 
     gray = np.full((400, 300), 250, np.uint8)
     mask = np.full((400, 300), BACKGROUND, np.uint8)
@@ -217,7 +217,7 @@ def _base_page(tmp_path):
 
 
 def test_synthetic_text_keeps_off_the_avoid_regions(tmp_path, make_font):
-    from training.detection.synthetic import SyntheticConfig, make_synthetic_page
+    from training.detection.synthetic.generate import SyntheticConfig, make_synthetic_page
 
     font = make_font(tmp_path / "T.ttf", "右左テキストです")
     base = _base_page(tmp_path)
@@ -232,7 +232,7 @@ def test_synthetic_text_keeps_off_the_avoid_regions(tmp_path, make_font):
 
 
 def test_big_text_blocks_are_one_short_line_of_large_letters(tmp_path, make_font):
-    from training.detection.synthetic import SyntheticConfig, make_synthetic_page
+    from training.detection.synthetic.generate import SyntheticConfig, make_synthetic_page
 
     font = make_font(tmp_path / "T.ttf", "右左テキストです")
     base = _base_page(tmp_path)

@@ -13,7 +13,7 @@ photometric noise, so the model sees text at many sizes and conditions:
 
 Pages are never flipped: mirrored Japanese is not realistic text.
 
-Optional *hints* (:mod:`.hints`) add "don't know" regions per page: they
+Optional *hints* (:mod:`training.detection.train.hints`) add "don't know" regions per page: they
 are painted ``IGNORE`` into the mask and moved with the crop like boxes, so
 the box head gets no score loss there either. :func:`with_hard_pages`
 repeats the pages hints mark as hard.
@@ -30,11 +30,11 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .automask import BACKGROUND
-from .export import PageRecord, read_labels
+from ..dataset.automask import BACKGROUND
+from ..dataset.export import PageRecord, read_labels
+from ..model.losses import BatchTargets, ImageTargets, LossConfig, image_targets
+from ..model.network import SIZE_MULTIPLE
 from .hints import PageHint, base_page_id, paint_ignore
-from .losses import BatchTargets, ImageTargets, LossConfig, image_targets
-from .model import SIZE_MULTIPLE
 
 
 @dataclass(frozen=True)
@@ -72,13 +72,13 @@ class PageDataset(Dataset):
         seed: Base seed; each sample's randomness also depends on the
             sample's draw from torch's random generator, so epochs differ.
 
-        loss_config: Target settings for :func:`~.losses.image_targets`.
+        loss_config: Target settings for :func:`~training.detection.model.losses.image_targets`.
         hints: Page hints by page id; a page uses the ignore regions of
-            :func:`~.hints.base_page_id` (synthetic pages: their base page).
+            :func:`~training.detection.train.hints.base_page_id` (synthetic pages: their base page).
 
     Each item is ``(image (1, crop, crop) float32 0..1, mask (crop, crop)
     uint8, boxes (K, 4) float32 x0,y0,x1,y1, box targets)``; the targets
-    (:func:`~.losses.image_targets`) are made here so the DataLoader
+    (:func:`~training.detection.model.losses.image_targets`) are made here so the DataLoader
     workers do that work instead of the training loop.
     """
 

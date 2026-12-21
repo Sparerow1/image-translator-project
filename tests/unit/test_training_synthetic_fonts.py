@@ -8,10 +8,15 @@ import urllib.error
 import numpy as np
 import pytest
 
-from training.detection import fonts as fonts_module
-from training.detection.automask import BACKGROUND, TEXT
-from training.detection.fonts import FontDownloadError, FontSource, download_fonts, find_fonts
-from training.detection.synthetic import (
+from training.detection.dataset.automask import BACKGROUND, TEXT
+from training.detection.synthetic import fonts as fonts_module
+from training.detection.synthetic.fonts import (
+    FontDownloadError,
+    FontSource,
+    download_fonts,
+    find_fonts,
+)
+from training.detection.synthetic.generate import (
     STYLES,
     RenderedBlock,
     SyntheticConfig,

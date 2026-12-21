@@ -13,12 +13,12 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from .model import SIZE_MULTIPLE, STRIDES
+from .network import SIZE_MULTIPLE, STRIDES
 
 if TYPE_CHECKING:
     import torch
 
-    from .model import TextDetector
+    from .network import TextDetector
 
 DEFAULT_LONG_SIDE = 1024
 
@@ -29,7 +29,7 @@ class PreparedPage:
 
     Attributes:
         image: ``(H, W)`` float32 in 0..1, ``H`` and ``W`` multiples of
-            :data:`~.model.SIZE_MULTIPLE`; padding is white.
+            :data:`~training.detection.model.network.SIZE_MULTIPLE`; padding is white.
         scale: Network pixels per page pixel.
         size: The page's original ``(height, width)``.
     """

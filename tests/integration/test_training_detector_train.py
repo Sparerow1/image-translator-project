@@ -15,11 +15,11 @@ import pytest
 import torch
 
 from training.detection.__main__ import main as cli_main
-from training.detection.export import export_manga109
-from training.detection.splits import make_splits
-from training.detection.synthetic import SyntheticConfig, make_synthetic_set
-from training.detection.testset import ReviewStatus, TestSet, build_test_set
-from training.detection.train import TrainConfig, load_model, train
+from training.detection.dataset.export import export_manga109
+from training.detection.dataset.splits import make_splits
+from training.detection.synthetic.generate import SyntheticConfig, make_synthetic_set
+from training.detection.testset.core import ReviewStatus, TestSet, build_test_set
+from training.detection.train.loop import TrainConfig, load_model, train
 
 pytestmark = pytest.mark.integration
 
@@ -33,8 +33,8 @@ def data_dir(fake_manga109, tmp_path):
 
 
 def _config(data_dir, run, epochs):
-    from training.detection.data import AugmentConfig
-    from training.detection.model import DetectorConfig
+    from training.detection.model.network import DetectorConfig
+    from training.detection.train.data import AugmentConfig
 
     return TrainConfig(data_dir=str(data_dir), run_dir=str(run), epochs=epochs, batch_size=2,
                        workers=0, pretrained=False, limit_train=6, val_pages=2, log_every=1,
@@ -67,7 +67,7 @@ def test_train_uses_synthetic_pages_when_present(data_dir, tmp_path, make_font):
                        config=SyntheticConfig(min_contrast=0, placement_tries=200))
     config = _config(data_dir, tmp_path / "run", epochs=1)
     config.limit_train = None
-    from training.detection.data import training_records
+    from training.detection.train.data import training_records
 
     items = training_records(data_dir)
     assert sum(1 for _, r in items if r.source == "synthetic") == 3
@@ -119,7 +119,7 @@ def test_finetune_for_missed_text_end_to_end(data_dir, fake_manga109, tmp_path, 
     """det-v2 path: hints from a checkpoint (sound effects kept as background),
     synthetic pages that avoid unlabelled text, then a fine-tune from the
     checkpoint with every new option, choosing best.pt by score_v2."""
-    from training.detection.hints import read_hints
+    from training.detection.train.hints import read_hints
 
     first = tmp_path / "v1"
     common = ["--data", str(data_dir), "--epochs", "1", "--batch-size", "2", "--crop", "128",
@@ -165,8 +165,8 @@ def test_finetune_for_missed_text_end_to_end(data_dir, fake_manga109, tmp_path, 
 
 
 def test_init_from_loads_weights_and_refuses_another_network(data_dir, tmp_path):
-    from training.detection.model import DetectorConfig, TextDetector
-    from training.detection.train import init_weights
+    from training.detection.model.network import DetectorConfig, TextDetector
+    from training.detection.train.loop import init_weights
 
     first = tmp_path / "v1"
     train(_config(data_dir, first, epochs=1))
@@ -181,8 +181,8 @@ def test_init_from_loads_weights_and_refuses_another_network(data_dir, tmp_path)
 
 
 def test_finetune_run_with_hints_picks_best_by_score_v2(data_dir, tmp_path):
-    from training.detection.hints import PageHint, write_hints
-    from training.detection.losses import LossConfig
+    from training.detection.model.losses import LossConfig
+    from training.detection.train.hints import PageHint, write_hints
 
     first = tmp_path / "v1"
     train(_config(data_dir, first, epochs=1))

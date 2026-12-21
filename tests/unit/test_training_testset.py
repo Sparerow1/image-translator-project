@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 from conftest import draw_letters
 
-from training.detection.automask import TEXT, page_mask
-from training.detection.export import PageRecord, write_image
-from training.detection.manga109 import Box
-from training.detection.testset import (
+from training.detection.dataset.automask import TEXT, page_mask
+from training.detection.dataset.export import PageRecord, write_image
+from training.detection.dataset.manga109 import Box
+from training.detection.testset.core import (
     BoxFix,
     PageReview,
     ReviewStatus,
@@ -136,8 +136,8 @@ def test_redo_removes_draft_letters_outside_the_box_but_keeps_neighbours(tmp_pat
 def test_build_test_set_keeps_letters_that_reach_into_a_gutter_sliver(tmp_path):
     # Regression (QA): sliver pixels were reset to IGNORE after the draft,
     # wiping letters of a kept box that stick a few pixels into the sliver.
-    from training.detection.export import PageRecord as Record
-    from training.detection.testset import build_test_set
+    from training.detection.dataset.export import PageRecord as Record
+    from training.detection.testset.core import build_test_set
 
     split = tmp_path / "export" / "manga109" / "test"
     gray = np.full((120, 120), 250, np.uint8)

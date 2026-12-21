@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 import torch
 
-from training.detection.automask import BACKGROUND, IGNORE, TEXT
-from training.detection.inference import decode_boxes, prepare_page, to_page
-from training.detection.losses import (
+from training.detection.dataset.automask import BACKGROUND, IGNORE, TEXT
+from training.detection.model.inference import decode_boxes, prepare_page, to_page
+from training.detection.model.losses import (
     assign_targets,
     box_level,
     centerness_target,
@@ -19,14 +19,14 @@ from training.detection.losses import (
     grid_points,
     mask_loss,
 )
-from training.detection.model import (
+from training.detection.model.network import (
     STRIDES,
     DetectorConfig,
     ExportWrapper,
     TextDetector,
     output_names,
 )
-from training.detection.train import lr_factor, raise_open_file_limit
+from training.detection.train.loop import lr_factor, raise_open_file_limit
 
 SMALL = DetectorConfig(pyramid_channels=16, head_convs=1, mask_channels=8)
 
@@ -262,7 +262,7 @@ def _per_image_reference_loss(out, boxes, masks):
 
 
 def test_batched_loss_matches_the_per_image_loss_and_precomputed_targets(model):
-    from training.detection.losses import BatchTargets, image_targets
+    from training.detection.model.losses import BatchTargets, image_targets
 
     torch.manual_seed(3)
     out = model.train()(torch.rand(3, 1, 64, 96))

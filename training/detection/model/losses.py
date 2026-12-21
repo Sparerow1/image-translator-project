@@ -1,4 +1,4 @@
-"""Training targets and losses for :class:`~.model.TextDetector` (D10).
+"""Training targets and losses for :class:`~training.detection.model.network.TextDetector` (D10).
 
 Box targets follow FCOS with one change for manga: a box is assigned to a
 pyramid level by its **short** side, not its longest distance. Text columns
@@ -12,7 +12,7 @@ the stride-32 level, where no grid point may fall inside them.
   to its centre.
 
 - Grid points inside an *ignore region* (text found on the page that has
-  no label, see :mod:`.hints`) that are not positive for any box get no
+  no label, see :mod:`training.detection.train.hints`) that are not positive for any box get no
   score loss: the model is neither rewarded nor punished there.
 
 Mask loss: binary cross-entropy plus a soft Dice/Tversky loss, both skipping
@@ -34,8 +34,8 @@ import torch
 import torch.nn.functional as F
 from torchvision.ops import generalized_box_iou_loss, sigmoid_focal_loss
 
-from .automask import IGNORE, TEXT
-from .model import STRIDES, DetectorOutput
+from ..dataset.automask import IGNORE, TEXT
+from .network import STRIDES, DetectorOutput
 
 LEVEL_LIMITS = (40.0, 96.0)
 """Short-side limits (pixels) between the stride 8 / 16 / 32 levels."""
@@ -93,7 +93,7 @@ class LevelTargets:
 def level_sizes(height: int, width: int) -> list[tuple[int, int]]:
     """Feature-map ``(H, W)`` per stride for an input of ``height`` x ``width``.
 
-    Both must be multiples of :data:`~.model.SIZE_MULTIPLE`.
+    Both must be multiples of :data:`~training.detection.model.network.SIZE_MULTIPLE`.
     """
     return [(height // stride, width // stride) for stride in STRIDES]
 

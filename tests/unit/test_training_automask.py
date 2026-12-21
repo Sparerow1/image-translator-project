@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from conftest import draw_letters
 
-from training.detection.automask import (
+from training.detection.dataset.automask import (
     BACKGROUND,
     IGNORE,
     TEXT,
@@ -15,7 +15,7 @@ from training.detection.automask import (
     box_mask,
     page_mask,
 )
-from training.detection.manga109 import Box
+from training.detection.dataset.manga109 import Box
 
 BOX = Box(60, 40, 120, 140)
 

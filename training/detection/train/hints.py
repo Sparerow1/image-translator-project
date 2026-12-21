@@ -8,9 +8,9 @@ over the training pages to fix that:
 
 - **Ignore regions:** text blocks the checkpoint finds where Manga109 has no
   box become "don't know" for training (``IGNORE`` in the mask, no score
-  loss for the box head, see :func:`~.losses.image_targets`). They are not
+  loss for the box head, see :func:`~training.detection.model.losses.image_targets`). They are not
   turned into text labels: a wrong guess then costs nothing. Blocks that are
-  mostly a COO sound effect (:mod:`.sfx`) stay background, since the
+  mostly a COO sound effect (:mod:`training.detection.dataset.sfx`) stay background, since the
   detector is trained on dialogue only.
 - **Hard pages:** pages where the checkpoint marks less than
   ``hard_recall`` of the dark ink inside the labelled boxes, so training
@@ -32,10 +32,10 @@ from pathlib import Path
 
 import numpy as np
 
-from .automask import BACKGROUND, IGNORE, TEXT
-from .export import PageRecord, page_id, read_gray
-from .inference import Detections
-from .manga109 import Box
+from ..dataset.automask import BACKGROUND, IGNORE, TEXT
+from ..dataset.export import PageRecord, page_id, read_gray
+from ..dataset.manga109 import Box
+from ..model.inference import Detections
 
 logger = logging.getLogger(__name__)
 
@@ -160,8 +160,8 @@ def _init_worker(checkpoint: Path, device: str, score_threshold: float, base_dir
     import cv2
     import torch
 
-    from .inference import predict
-    from .train import load_model
+    from ..model.inference import predict
+    from .loop import load_model
 
     cv2.setNumThreads(1)  # one process per worker already
     torch.set_num_threads(1)

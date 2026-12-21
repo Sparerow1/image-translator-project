@@ -27,10 +27,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .automask import IGNORE, TEXT
-from .evaluate import match_boxes, split_records
-from .export import PageRecord, read_gray
-from .hints import DARK_INK
+from ..dataset.automask import IGNORE, TEXT
+from ..dataset.export import PageRecord, read_gray
+from ..train.hints import DARK_INK
+from .scores import match_boxes, split_records
 
 logger = logging.getLogger(__name__)
 
@@ -157,8 +157,8 @@ def erase_check(checkpoint: Path, data_dir: Path, split: str = "val", *,
     Returns:
         :func:`summarize` of all pages, plus the settings used.
     """
-    from .inference import predict
-    from .train import load_model
+    from ..model.inference import predict
+    from ..train.loop import load_model
 
     base, records = split_records(Path(data_dir), split, limit)
     model = load_model(checkpoint, device)

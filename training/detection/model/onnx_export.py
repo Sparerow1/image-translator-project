@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 import torch
 
-from .model import ExportWrapper, TextDetector, output_names
+from .network import ExportWrapper, TextDetector, output_names
 
 OPSET = 17
 

@@ -9,16 +9,19 @@ import numpy as np
 import pytest
 import torch
 
-from training.detection.automask import BACKGROUND, IGNORE, TEXT
-from training.detection.data import (
+from training.detection.dataset.automask import BACKGROUND, IGNORE, TEXT
+from training.detection.dataset.export import PageRecord
+from training.detection.dataset.manga109 import Box, Manga109Error
+from training.detection.dataset.sfx import parse_coo, read_sfx_boxes
+from training.detection.model.inference import Detections
+from training.detection.train.data import (
     AugmentConfig,
     PageDataset,
     augment,
     augment_page,
     with_hard_pages,
 )
-from training.detection.export import PageRecord
-from training.detection.hints import (
+from training.detection.train.hints import (
     PageHint,
     base_page_id,
     boxed_ink_recall,
@@ -29,9 +32,6 @@ from training.detection.hints import (
     unboxed_regions,
     write_hints,
 )
-from training.detection.inference import Detections
-from training.detection.manga109 import Box, Manga109Error
-from training.detection.sfx import parse_coo, read_sfx_boxes
 
 
 def _record(pid="B__000_R", source="manga109", boxes=((50, 100, 80, 200),), book="B",

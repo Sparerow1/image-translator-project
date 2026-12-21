@@ -8,11 +8,11 @@ import cv2
 import numpy as np
 import pytest
 
-from training.detection import synthetic
 from training.detection.__main__ import fill_weights
-from training.detection.automask import BACKGROUND, TEXT
-from training.detection.export import PageRecord
-from training.detection.synthetic import (
+from training.detection.dataset.automask import BACKGROUND, TEXT
+from training.detection.dataset.export import PageRecord
+from training.detection.synthetic import generate as synthetic
+from training.detection.synthetic.generate import (
     PATTERN_STYLES,
     STYLES,
     SyntheticConfig,

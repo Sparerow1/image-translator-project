@@ -10,11 +10,11 @@ tests. One run lives in its own folder::
 
 Optimiser AdamW, linear warm-up then cosine decay, bf16 autocast on CUDA.
 Validation scores a fixed spread of validation pages with
-:mod:`.evaluate`; ``best.pt`` follows the score named by ``select_by``.
+:mod:`training.detection.evaluate.scores`; ``best.pt`` follows the score named by ``select_by``.
 
 A new run can start from another run's weights (``init_from``: weights
 only, with a fresh optimiser and schedule) and can use page hints
-(:mod:`.hints`): ignore regions for unlabelled text and hard pages shown
+(:mod:`training.detection.train.hints`): ignore regions for unlabelled text and hard pages shown
 ``hard_repeat`` times per epoch.
 """
 
@@ -32,6 +32,10 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from ..evaluate.scores import evaluate_pages, scores_as_dict, split_records
+from ..model.inference import predict
+from ..model.losses import LossConfig, detector_loss
+from ..model.network import DetectorConfig, TextDetector
 from .data import (
     AugmentConfig,
     PageDataset,
@@ -40,11 +44,7 @@ from .data import (
     with_hard_pages,
     worker_init,
 )
-from .evaluate import evaluate_pages, scores_as_dict, split_records
 from .hints import read_hints
-from .inference import predict
-from .losses import LossConfig, detector_loss
-from .model import DetectorConfig, TextDetector
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ class TrainConfig:
     init_from: str | None = None
     """Checkpoint whose weights start a new run (ignored when resuming)."""
     hints: str | None = None
-    """Page hints file (:mod:`.hints`); ``None`` = no ignore regions."""
+    """Page hints file (:mod:`training.detection.train.hints`); ``None`` = no ignore regions."""
     hard_repeat: int = 1
     """How many times per epoch a page the hints mark hard is shown."""
     select_by: str = "score"

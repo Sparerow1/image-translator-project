@@ -3,11 +3,11 @@
 The COO annotations (``annotations_COO/<book>.xml`` in the Manga109
 release) outline every onomatopoeia with a polygon. The detector is trained
 on dialogue only, so sound effects stay background; these boxes let
-:mod:`.hints` keep a sound effect out of the "don't know" regions.
+:mod:`training.detection.train.hints` keep a sound effect out of the "don't know" regions.
 
 The release can be read from its folder or straight from its ``.zip``.
 Polygons are reduced to their bounding box and cut into single pages the
-same way as text boxes (:mod:`.pages`).
+same way as text boxes (:mod:`training.detection.dataset.pages`).
 """
 
 from __future__ import annotations
