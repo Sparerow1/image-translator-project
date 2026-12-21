@@ -403,6 +403,25 @@ Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
 
+### 2026-12-20 — det-v2 erase check on the full val split (D10)
+
+- User goal: cleaner erase (less ink left after the app's erase step);
+  extra boxes are acceptable. Same measure and pages as the det-v1 vs CTD
+  run (2,384 val pages; dark labelled ink > 6 px from the app's erase mask
+  counts as left).
+- Ink left / stray px per page: det-v1 1.84 % / 1,803; **det-v2 1.06 % /
+  3,188**; CTD 0.83 % / 3,554. det-v2 box threshold 0.25: 0.94 % / 5,487;
+  0.2: 0.64 % / 9,712. Mask threshold 0.3–0.5 changes nothing; growing boxes
+  6–12 px before clipping the mask adds stray without less ink; dropping
+  boxes with no mask ink leaves more ink (1.54 %), so the app's whole-box
+  erase for such boxes is doing real work.
+- About 3/4 of det-v2's leftover ink is in blocks with no box at all. The
+  largest ones (69 % of that ink): big stylised or handwritten shouts,
+  titles and headings, decorated initials, hollow/patterned/screentone-filled
+  letters, white on black. Smaller but frequent: furigana beside the box.
+- Conclusion: no setting reaches CTD on both numbers; the next gain needs
+  training (det-v3) aimed at those misses.
+
 ### 2026-12-20 — det-v2 run: finds more text, scores slightly lower (D10)
 
 - New B300 pod. PyTorch per build (training pages/s): image's 2.8 = 27,
