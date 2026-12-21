@@ -42,8 +42,10 @@ if [ ! -x "$VENV/bin/python" ]; then
     "$VENV/bin/pip" install -q --upgrade pip
     "$VENV/bin/pip" install -q torch torchvision --index-url "$TORCH_INDEX"
 fi
-"$VENV/bin/pip" install -q "opencv-python-headless>=4.9" "fonttools>=4.40" \
-    "onnx>=1.16,<1.18" pillow
+# opencv < 5: the code is tested on 4.x. pydantic and platformdirs: the
+# erase check imports the app's erase step (image_translator), which needs them.
+"$VENV/bin/pip" install -q "opencv-python-headless>=4.9,<5" "fonttools>=4.40" \
+    "onnx>=1.16,<1.18" pillow "pydantic>=2.0" "platformdirs>=4.0"
 PY="$VENV/bin/python"
 "$PY" -c "import torch; assert torch.cuda.is_available(), 'no CUDA GPU visible'; \
 print('GPU:', torch.cuda.get_device_name(0), '| torch', torch.__version__)"
