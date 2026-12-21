@@ -113,6 +113,34 @@ art or screentone.
   erasing. Next goal set by the user: raise precision (fewer extra boxes
   and stray marks) without losing that recall, measured against CTD.
 
+- **Next goal: a cleaner erase, judged by the erase check (2026-12-20).**
+  The user said extra boxes are acceptable; what matters is less ink left
+  after the app's erase step. Targets: ink left ≤ CTD's 0.83 % with no
+  more than ~3,550 erased art pixels per page (CTD's), on all val pages,
+  plus the gallery. The furigana fix was dropped (98 of 16,970 found
+  blocks, 0.17 % of their ink).
+- **det-v3: fine-tune for shouts, titles and odd letters (2026-12-20/21).**
+  The user approved det-v3: det-v2 hints, synthetic shouts, titles,
+  pattern-filled and white-on-black letters, fine-tune from det-v2. Work
+  split chosen by the user: code locally, kept in sync with the pod; long
+  runs (full test suite, hints, synthetic pages, training, erase checks)
+  on the pod so the local machine stays usable. Code reaches the pod by
+  git (clone + a bundle of unpushed commits), never by pushing unverified
+  work. Hints were made on the pod this time; the user approved uploading
+  the 87 training books' `annotations_COO` files (never the test books').
+- **det-v3 result (2026-12-21).** Ink left 0.87 % / 3,569 stray px per
+  page at box threshold 0.3 (det-v2 1.06 % / 3,188; CTD 0.83 % / 3,554):
+  18 % less ink than det-v2, stray level with CTD, just short of CTD on
+  ink. Recommended as the new best checkpoint (`best.pt`, epoch 5) over
+  det-v2; the user moved to wrap-up after seeing the numbers and gallery.
+  Next idea (not started): an app-side erase rule for partial masks,
+  measured with the erase check before any app change.
+- **Backups on the pod's `/workspace` volume (2026-12-21).** The user asked
+  to back up code, checkpoints, scripts and logs there, and then also the
+  Manga109 train/val pages, masks, training-book COO files and hints, and
+  will remove the Manga109 part themselves later. Test books are not on
+  the pod and stay local.
+
 ### Open
 
 - How trained weights reach users (opt-in download / private only).

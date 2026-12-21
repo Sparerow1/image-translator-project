@@ -9,7 +9,20 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-20 (det-v2 fine-tune code for missed text, D10).*
+*Last updated 2026-12-21 (det-v3 trained and erase-checked, D10).*
+
+- **Latest (2026-12-21), D10 detector:** det-v3 is trained and is the
+  recommended checkpoint: ink left after the app's erase step 0.87 % (det-v2
+  1.06 %, CTD 0.83 %), art erased 3,569 px/page (CTD 3,554). Checkpoints in
+  `~/datasets/manga109-detector/runs/det-v3/`; gallery (local only)
+  `runs/det-v3/gallery/index.html`. **Next:** test an app-side erase rule
+  for partial masks (erase all dark ink in a box when the mask covers only
+  a small share of it) with `erase-check` on the pod, before changing
+  `build_restoration_mask`. The det-v3 pod still holds the
+  data and a `/workspace` backup (code, checkpoints, logs and, by the
+  user's request, Manga109 train/val + hints, which the user will remove).
+  The older det-v2 pod may still hold data; the user was
+  asked to terminate it.
 
 - **Where we are:** roadmap steps 0–7 are done. The full upstream model
   chain is wired:
@@ -137,6 +150,24 @@ build-and-test → independent QA → docs.
 | 9 | PyInstaller packaging + GitHub release | **Next** |
 
 ## Remaining work / open questions
+
+- **Found while running the suite on a fresh pod (2026-12-21), not fixed:**
+  - **chromadb 1.5.x** breaks the glossary/RAG tests: our test embedding
+    function lacks `embed_query`. A fresh install today pulls 1.5.9; the
+    dev box has 1.0.13 (pinned on the pod for the run). Check the app's
+    own embedding function and either support the new API or cap the
+    version in `pyproject.toml`.
+  - **PyTorch 2.16 has no `torch.jit.load`**: the big-LaMa restorer
+    (`providers/restoration.py:182`, TorchScript) can't load on it;
+    `test_file_that_is_not_torchscript_is_model_load_error` fails. The dev
+    box has torch 2.12. Needs a loader for new torch or a version cap.
+  - **OpenCV 5.x** is untested; `pyproject.toml` allows it
+    (`opencv-python-headless>=4.8`). The pod setup now caps it below 5.
+  - **Local full suite runs out of memory** on this 7.6 GB WSL box:
+    `tests/integration/test_training_detector_train.py` grows to ~5.4 GB
+    before the det-v3 test (which adds ~3 GB). The full suite was run on
+    the pod (495 passed, 1 failed = the torch 2.16 item above, 8 skipped:
+    weights/samples absent).
 
 - **From the live-model check (2026-12-15, Claude Sonnet 4.6):**
   - **Low-confidence bubbles aren't flagged when review is on.** Claude marks
@@ -402,6 +433,57 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-21 — det-v3 run, erase check and gallery (D10)
+
+- New B300 pod (128 CPUs visible, ~13.6 usable; ~377 GB RAM limit; 100 GB
+  disk; `/workspace` is an S3-backed geesefs volume where rsync fails on
+  chown, so backups there are tar files copied with `cp
+  --no-preserve=all`). PyTorch training speed: 2.16+cu132 328 pages/s,
+  2.16+cu134 329 (used), 2.17 nightly 336. Train/val data and
+  `det-v2/best.pt` uploaded to the local disk (checksums verified); code
+  by GitHub clone + bundle.
+- Full test suite on the pod: 495 passed, 1 failed (torch 2.16, see
+  "Remaining work"), 8 skipped. Two QA rounds made the det-v3 tests
+  stricter (literal erase-check counts, non-trivial 1-vs-2-worker
+  checks, then a thread-count-dependent assertion removed).
+- Hints from det-v2: 1 min 40 s for 16,734 pages; 6,503 pages with
+  "don't know" regions (det-v1 hints: 4,778), 13,789 regions (8,439), 460
+  hard pages (317). 20,000 det-v3 synthetic pages in ~70 s.
+- Training: 10 epochs in ~21 min; `score_v2` 0.942 → dip 0.937 (epoch 3)
+  → best 0.948 (epoch 5) → ~0.945. Box recall ~0.987 throughout.
+- The first erase check crashed: the training venv lacked the app's
+  `platformdirs`/`pydantic`. `setup.sh` now installs them and caps OpenCV
+  below 5.
+- Erase check, 2,384 val pages (ink left / outside boxes / inside boxes /
+  stray px per page): det-v2 0.3: 1.064 / 0.794 / 0.270 / 3,188 (same as
+  before); **det-v3 0.3: 0.872 / 0.545 / 0.327 / 3,569**; 0.29: 0.862 /
+  3,876; 0.28: 0.838 / 4,458; 0.27: 0.825 / 4,965; 0.25: 0.810 / 6,083;
+  det-v3 last epoch 0.3: 0.922 / 3,154. CTD: 0.83 / 3,554.
+- Gallery (local, `runs/det-v3/gallery/`, det-v2 vs det-v3 vs CTD, same
+  pages as before): det-v3 better on e.g. `PrismHeart__088_L` (ink left
+  24 % → 12 %), `TouyouKidan__096_L` (6 % → 0 %); worse on big titles
+  where its mask is partial (`BurariTessenTorimonocho__056_R` 0 % → 48 %,
+  `AkkeraKanjinchou__038_R` 0 % → 37 %; CTD 100 % on both): det-v2 had no
+  mask there, so the app erased the whole box. Per-page gallery averages
+  are dominated by these two pages; the val-wide erase check is the
+  reliable number.
+- Copied locally: `runs/det-v3/` (best.pt sha256 `52f83102…46be9c`,
+  last.pt `df428d83…`), metrics and erase JSON. Backed up on the pod's
+  `/workspace/image-translator-backup/2026-12-21/` (checksums verified).
+
+### 2026-12-20 — det-v3 code: new letter styles, parallel hints, erase check (D10)
+
+- `synthetic.py`: `screentone`, `crosshatch`, `panel` styles; shouts with
+  endings and loose marks; titles with furigana above and frames. All off
+  by default; old settings give byte-identical pages (24/24 checked, also
+  by QA).
+- `hints.py`: `make_hints_parallel` / `hints --workers` (identical file).
+- `erase_check.py` + `erase-check`: the app's erase step scored on labelled
+  pages, replacing the one-off comparison scripts (same numbers on 60/60
+  pages and on the full det-v2 re-run).
+- `training/runpod/setup.sh`: `PRESET=det-v2|det-v3`; default torch index
+  cu132. README: det-v3 section.
 
 ### 2026-12-20 — det-v2 erase check on the full val split (D10)
 
