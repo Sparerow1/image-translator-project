@@ -107,6 +107,11 @@ art or screentone.
   Hints are made locally (no Manga109 page leaves the machine for this);
   only the hints file goes to the pod with the train/val data. The user
   starts a new pod for the run; the old one is not reused.
+- **det-v2 is the best checkpoint (2026-12-20).** After the gallery check
+  (more labelled ink marked on 33 of 35 hand-checked pages, worse on none)
+  the user agreed det-v2 replaces det-v1: more aggressive is better for
+  erasing. Next goal set by the user: raise precision (fewer extra boxes
+  and stray marks) without losing that recall, measured against CTD.
 
 ### Open
 
