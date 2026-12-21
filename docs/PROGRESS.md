@@ -9,7 +9,14 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-21 (det-v3 trained and erase-checked, D10).*
+*Last updated 2026-12-21 (det-v3 trained; `training/detection/` reorganization in progress, D10).*
+
+- **Unfinished, pick up first (2026-12-21):** `training/detection/` is being
+  split into folders by function. The change is **in the working tree
+  only** (not committed, not pushed); see the session log entry
+  "Reorganizing `training/detection/`". Remaining: finish the tests, QA,
+  docs, commit, push. The pod is stopped, so tests run locally, one file
+  at a time at low priority.
 
 - **Latest (2026-12-21), D10 detector:** det-v3 is trained and is the
   recommended checkpoint: ink left after the app's erase step 0.87 % (det-v2
@@ -433,6 +440,33 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-21 — Reorganizing `training/detection/` (in progress, D10)
+
+- User request: group the detection files into folders by what they do.
+  New layout (working tree only, not committed):
+  - `dataset/`: `manga109`, `splits`, `pages`, `automask`, `export`, `sfx`
+  - `synthetic/`: `fonts`, `generate` (was `synthetic.py`)
+  - `testset/`: `core` (was `testset.py`), `review_tool`
+  - `model/`: `network` (was `model.py`), `losses`, `inference`, `onnx_export`
+  - `train/`: `loop` (was `train.py`), `data`, `hints`
+  - `evaluate/`: `scores` (was `evaluate.py`), `erase_check`
+
+  Files moved with `git mv`; relative imports, test imports, monkeypatch
+  targets and docstring cross-references rewritten. The command line
+  (`python -m training.detection …`) is unchanged, and checkpoints still
+  load (they store plain dicts, no module paths; det-v1 and det-v3 checked).
+- Checked: `ruff check .` clean; the app and every training module
+  import; `--help` lists all commands. Tests, run one file at a time
+  locally (the pod is stopped; the full suite runs out of memory here):
+  25 of 41 files passed (all e2e, all integration files except
+  `test_training_detector_train.py`, unit files up to
+  `test_page_prompts.py`). The user stopped the run for the night.
+- **Next session:** run the remaining unit files and
+  `tests/integration/test_training_detector_train.py` (one test at a time,
+  `nice -n 19`); independent QA; update `docs/reference/training/detection.md`
+  (sections per new path), the feature docs and `training/README.md`;
+  commit in small pieces; push.
 
 ### 2026-12-21 — det-v3 run, erase check and gallery (D10)
 
