@@ -9,6 +9,9 @@
 #   HINTS=$DATA/hints-det-v1.jsonl bash training/runpod/setup.sh
 #       # det-v2: synthetic pages keep off unlabelled text, more handwriting,
 #       # some big titles (SYNTHETIC_ARGS overrides those options)
+#   PRESET=det-v3 HINTS=$DATA/hints-det-v2.jsonl bash training/runpod/setup.sh
+#       # det-v3: also shouts, titles, pattern-filled and white-on-black
+#       # letters (see training/README.md)
 #
 # Safe to re-run: existing venv and synthetic pages are kept. Manga109 data
 # must stay on the pod (academic licence): never copy it anywhere else.
@@ -17,10 +20,19 @@ set -euo pipefail
 DATA="${DATA:-$HOME/datasets/manga109-detector}"
 SYNTHETIC="${SYNTHETIC:-20000}"
 HINTS="${HINTS:-}"
-SYNTHETIC_ARGS="${SYNTHETIC_ARGS:---style-weight handwriting=3 --style-weight decorated=2 --big-text-prob 0.15}"
+PRESET="${PRESET:-det-v2}"
+case "$PRESET" in
+    det-v2) preset_args="--style-weight handwriting=3 --style-weight decorated=2 --big-text-prob 0.15" ;;
+    det-v3) preset_args="--style-weight handwriting=3 --style-weight decorated=2 --big-text-prob 0.1 \
+--shout-prob 0.15 --title-prob 0.1 --fill-weight screentone=0.08 --fill-weight crosshatch=0.05 \
+--fill-weight panel=0.08" ;;
+    *) echo "Unknown PRESET: $PRESET (det-v2 or det-v3)" >&2; exit 1 ;;
+esac
+SYNTHETIC_ARGS="${SYNTHETIC_ARGS:-$preset_args}"
 WORKERS="${WORKERS:-$(( $(nproc) > 2 ? $(nproc) - 2 : 1 ))}"
 
-TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu130}"
+# cu132 builds were the fastest on a B300 (2026-12-20); check newer ones first.
+TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu132}"
 VENV="${VENV:-$HOME/venv}"
 
 # A fresh PyTorch in its own venv: pod images can ship a PyTorch older than

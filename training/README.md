@@ -77,6 +77,36 @@ HINTS=$HOME/datasets/manga109-detector/hints-det-v1.jsonl bash training/runpod/s
     --mask-pos-weight 2 --tversky-beta 0.7 --select-by score_v2
 ```
 
+### Fine-tune for shouts, titles and odd letters (det-v3)
+
+det-v2 still leaves about 1 % of the ink after the app's erase step, mostly
+in whole blocks it never boxes: big shouts, titles, pattern-filled and
+white-on-black letters, loose `!!` marks. det-v3 starts from det-v2 and
+adds those to the synthetic pages. Everything runs on the pod; copy the
+train/val data, `det-v2/best.pt` and the code (no test books, no old
+`synthetic/` folder). `--manga109` needs only `annotations_COO/` for the
+training books.
+
+```bash
+PY=~/venv/bin/python; D=~/datasets/manga109-detector
+$PY -m training.detection hints --checkpoint $D/runs/det-v2/best.pt --device cuda --workers 6 \
+    --manga109 <folder with annotations_COO> --hard-recall 0.75 --hints $D/hints-det-v2.jsonl
+PRESET=det-v3 HINTS=$D/hints-det-v2.jsonl bash training/runpod/setup.sh
+$PY -m training.detection train --run $D/runs/det-v3 --batch-size 32 --workers 16 \
+    --epochs 10 --lr 3e-4 --warmup-steps 200 --init-from $D/runs/det-v2/best.pt \
+    --hints $D/hints-det-v2.jsonl --hard-repeat 3 \
+    --mask-pos-weight 2 --tversky-beta 0.7 --select-by score_v2
+```
+
+Judge it with the erase check (same numbers as the det-v2 vs CTD
+comparison; the goal was ink left at or below CTD's 0.83 % with no more
+than ~3,550 erased art pixels per page):
+
+```bash
+$PY -m training.detection erase-check --checkpoint $D/runs/det-v3/best.pt --device cuda \
+    --workers 12 [--box-threshold 0.3]
+```
+
 Bring back only `best.pt` (or the ONNX file) and `metrics.jsonl`. The pod's
 container disk may be wiped when the pod stops, so copy results off
 before stopping it. Delete the Manga109 data on the pod when you're done.
