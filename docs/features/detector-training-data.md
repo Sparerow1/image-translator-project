@@ -141,7 +141,7 @@ All code is in `training/detection/`, documented in
 `synthetic` can weight fonts by style (`--style-weight`), draw big title
 blocks (`--big-text-prob`), uses two more OFL fonts (Rampart One, Train
 One: outlined letters) and, with `--hints`, keeps drawn text off a base
-page's unlabelled text. Page hints (`hints` command, `hints.py`) live in
+page's unlabelled text. Page hints (`hints` command, `train/hints.py`) live in
 their own file; exported labels are unchanged. See
 `docs/features/detector-training.md` ("Fine-tuning for missed text").
 

@@ -29,25 +29,25 @@ the fonts and the 20,000 synthetic pages.
 
 ## How it works
 
-1. **Network** (`model.py`): ResNet-34 (ImageNet weights, one grey
+1. **Network** (`model/network.py`): ResNet-34 (ImageNet weights, one grey
    channel) + feature pyramid. An anchor-free box head on strides 8/16/32
    predicts, at each grid point, "text here?", the distances to the box's
    four sides and a centerness. A U-Net-style head predicts the letter mask
    at full resolution.
-2. **Targets** (`losses.py`): each box trains on one pyramid level, chosen
+2. **Targets** (`model/losses.py`): each box trains on one pyramid level, chosen
    by its short side (text columns are thin). Boxes too thin to cover a
    grid point still get one point. The mask loss skips grey `IGNORE`
    pixels, so boxes with untrustworthy auto masks still train boxes.
-3. **Training pages** (`data.py`): real exported pages plus synthetic pages,
+3. **Training pages** (`train/data.py`): real exported pages plus synthetic pages,
    rescaled at random (0.7–1.3 × the 1024-px inference size), cropped to
    768 px around text, with light brightness/contrast/blur noise. No flips.
-4. **Loop** (`train.py`): AdamW, warm-up then cosine decay, bf16 on GPU.
+4. **Loop** (`train/loop.py`): AdamW, warm-up then cosine decay, bf16 on GPU.
    After every epoch, 300 validation pages (other books) are scored and
    `best.pt` keeps the best. `metrics.jsonl` logs losses and scores.
-5. **Scores** (`evaluate.py`): box precision/recall/F1 at IoU 0.5 and mask
+5. **Scores** (`evaluate/scores.py`): box precision/recall/F1 at IoU 0.5 and mask
    precision/recall/F1/IoU (ignoring grey pixels). `--split testset` scores
    only the 200 hand-checked pages the user approved.
-6. **Export** (`onnx_export.py`): ONNX is accepted only if `cv2.dnn` gives
+6. **Export** (`model/onnx_export.py`): ONNX is accepted only if `cv2.dnn` gives
    the same outputs as PyTorch at several page sizes.
 
 Reference: `docs/reference/training/detection.md`.
@@ -60,11 +60,11 @@ Manga109 often leaves such text unboxed, the auto masks call everything
 outside a box background, so training punished marking it. The fix set
 (all options off by default, so det-v1 still reproduces):
 
-1. **"Don't know" regions** (`hints.py`, `python -m training.detection
+1. **"Don't know" regions** (`train/hints.py`, `python -m training.detection
    hints`): det-v1 runs over the training pages; blocks it finds where
    Manga109 has no box become ignore regions: `IGNORE` in the mask and no
    score loss for the box head (positives never ignored). Blocks that are
-   mostly a COO sound effect (`sfx.py`) stay background (dialogue only).
+   mostly a COO sound effect (`dataset/sfx.py`) stay background (dialogue only).
    They are not made into text labels, and CTD is not used (D10). Synthetic
    pages use their base page's regions.
 2. **Hard pages**: pages where det-v1 marks < 60 % of the dark labelled ink
@@ -103,7 +103,7 @@ more of those in the synthetic pages (the det-v2 recipe otherwise):
    20,000 pages, 52,769 blocks.
 3. **Train** from `det-v2/best.pt`, 10 epochs, same losses and
    `--select-by score_v2`.
-4. **Judge by the erase check** (`erase-check`, `erase_check.py`): ink left
+4. **Judge by the erase check** (`erase-check`, `evaluate/erase_check.py`): ink left
    after the app's erase step and art erased by mistake, on all val pages.
 
 Commands: `training/README.md` ("Fine-tune for shouts, titles and odd

@@ -22,10 +22,25 @@ torchvision, onnx<1.18) is needed for training. Feature overviews:
 `docs/features/detector-training-data.md`,
 `docs/features/detector-training.md`.
 
+Layout (since 2026-12-21; module names in the flow above are short forms):
+
+| Folder | Modules |
+|--------|---------|
+| `dataset/` | `manga109`, `splits`, `pages`, `automask`, `export`, `sfx` |
+| `synthetic/` | `fonts`, `generate` (the synthetic page maker) |
+| `testset/` | `core` (test-set logic), `review_tool` |
+| `model/` | `network` (the detector), `losses`, `inference`, `onnx_export` |
+| `train/` | `loop` (training loop, checkpoints), `data`, `hints` |
+| `evaluate/` | `scores`, `erase_check` |
+
+Import by full path, e.g. `from training.detection.model.network import
+…`. The command line (`python -m training.detection …`) did not change, and
+checkpoints hold plain dicts, so runs saved before the move still load.
+
 Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 (the mask loss must skip `IGNORE` pixels).
 
-## `manga109.py`
+## `dataset/manga109.py`
 
 - `Box(x0, y0, x1, y1)`: frozen; `x1`/`y1` exclusive. `width`, `height`,
   `area`, `as_list()`.
@@ -39,7 +54,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   `Manga109Error` on a missing or broken file.
 - `iter_spreads(root, books=None)`: yields every image of the books.
 
-## `splits.py`
+## `dataset/splits.py`
 
 - `Splits(train, val, test, seed)`: `split_of(book)` (raises `KeyError`),
   `save(path)`, `Splits.load(path)`.
@@ -47,7 +62,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   shuffles the sorted titles with the seed, so the result does not depend on
   input order. Raises `ValueError` when train would be empty.
 
-## `pages.py`
+## `dataset/pages.py`
 
 - `PageCut(side, x_offset, width, height, texts, ignore)`: one page; box
   coordinates are page-relative.
@@ -58,7 +73,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   - a box crossing the cut is kept on each side holding ≥ 30% of its area;
     a smaller sliver becomes an `ignore` region on that side.
 
-## `automask.py`
+## `dataset/automask.py`
 
 - `AutoMaskConfig`: `pad_px=10`, `outside_px=6`, `paper_min_mean=215`,
   `paper_max_std=25`, `min_ink_fraction=0.02`, `max_ink_fraction=0.6`,
@@ -88,7 +103,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
     test-set drafts).
   - Precedence: `TEXT` > `IGNORE` > `BACKGROUND`.
 
-## `export.py`
+## `dataset/export.py`
 
 - `PageRecord`: one line of `labels.jsonl`. Fields: `id`, `image`, `mask`
   (relative to the split folder), `source` (`manga109`/`synthetic`),
@@ -108,7 +123,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   - `workers > 1` uses a process pool, one book per task.
 - `read_labels(path) -> list[PageRecord]`.
 
-## `fonts.py`
+## `synthetic/fonts.py`
 
 - `FONT_SOURCES`: 15 OFL fonts from Google Fonts `ofl/`, covering gothic,
   mincho, rounded, display, five handwriting styles and two `decorated`
@@ -122,7 +137,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   - raises `FontDownloadError` on a network error or a bad file.
 - `find_fonts(font_dir) -> list[Path]`.
 
-## `synthetic.py`
+## `synthetic/generate.py` (was `synthetic.py`)
 
 - `SyntheticConfig`: blocks per page, font size, characters per line, lines,
   `vertical_prob=0.8`, `style_weights` (`plain`, `outlined`, `inverted`,
@@ -185,7 +200,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
     are set to 1 for the pool and restored afterwards: on a 128-CPU pod, 120
     workers with full thread pools hit the thread limit.
 
-## `testset.py`
+## `testset/core.py` (was `testset.py`)
 
 - `ReviewStatus`:
   - `draft`: not checked yet;
@@ -243,7 +258,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   - updates the flags, and a page with no flags left becomes `checked`;
   - the caller saves.
 
-## `review_tool.py`
+## `testset/review_tool.py`
 
 - `MaskCanvas(QGraphicsView)`:
   - shows the page, the mask overlay (text red, ignore yellow) and orange
@@ -289,7 +304,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   counts as JSON; `--workers > 1` uses `make_hints_parallel` (same file)
 - `erase-check --checkpoint PT [--data DIR] [--split val] [--box-threshold
   0.3] [--mask-threshold 0.5] [--limit N] [--device cpu] [--workers 1]`:
-  scores the app's erase step with the checkpoint (`erase_check.py`) and
+  scores the app's erase step with the checkpoint (`evaluate/erase_check.py`) and
   prints JSON
 - `testset [--count 200] [--seed 0]`
 - `review`: opens the tool on `<out>/testset`
@@ -304,7 +319,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `export-onnx --checkpoint PT --onnx OUT`: writes the ONNX file and checks
   it in `cv2.dnn`
 
-## `model.py`
+## `model/network.py` (was `model.py`)
 
 - Constants: `STRIDES = (8, 16, 32)`, `SIZE_MULTIPLE = 32` (input height and
   width must be multiples of it), `GRAY_MEAN`/`GRAY_STD` (ImageNet mean/std
@@ -329,7 +344,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   output tuple for ONNX. `output_names()` gives their order: `mask`, then
   `score_s`, `distance_s`, `centerness_s` for each stride `s`.
 
-## `losses.py`
+## `model/losses.py`
 
 - `LEVEL_LIMITS = (40, 96)`: a box trains on stride 8 if its **short side**
   is ≤ 40 px, stride 16 if ≤ 96 px, else stride 32 (`box_level`). The short
@@ -372,7 +387,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   `None`. Moving assignment to the workers made training steps ~1.6× faster
   on the B300.
 
-## `inference.py`
+## `model/inference.py`
 
 - `DEFAULT_LONG_SIDE = 1024`.
 - `PreparedPage(image, scale, size)`; `Detections(boxes, scores, mask)` in
@@ -388,7 +403,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `predict(model, gray, *, long_side, score_threshold, device)`: one page
   through the PyTorch model.
 
-## `data.py`
+## `train/data.py`
 
 - `AugmentConfig(crop=768, long_side=1024, scale_range=(0.7, 1.3),
   around_text=0.8, min_visible=0.4, blur_probability=0.2)`.
@@ -417,7 +432,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `collate(batch)`: stacked images and masks, boxes as a list, and a
   `BatchTargets`.
 
-## `evaluate.py`
+## `evaluate/scores.py` (was `evaluate.py`)
 
 - `box_iou(a, b)`, `match_boxes(pred, truth, iou=0.5) -> hits`: greedy
   one-to-one matching, highest score first.
@@ -435,7 +450,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   only. `limit` takes an even spread across the list.
 - `scores_as_dict(scores)`: summary + raw totals for JSON.
 
-## `train.py`
+## `train/loop.py` (was `train.py`)
 
 - `TrainConfig`: paths, `epochs=30`, `batch_size=16`, `lr=1e-3`,
   `weight_decay=1e-4`, `warmup_steps=500`, `workers=8`, `pretrained`,
@@ -461,7 +476,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   `ValueError` without training pages or with fewer than one batch, and
   `FloatingPointError` on a non-finite loss (before the step is applied).
 
-## `onnx_export.py`
+## `model/onnx_export.py`
 
 - `OPSET = 17`; `OnnxCheckError`.
 - `export_onnx(model, path, *, height=1024, width=736)`: legacy TorchScript
@@ -472,7 +487,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   with PyTorch on random pages of each size (distances relative to their
   size); raises `OnnxCheckError` on a load failure or a larger difference.
 
-## `hints.py`
+## `train/hints.py`
 
 Page hints from a trained checkpoint (D10, det-v2). Stored as JSON lines in
 their own file; `labels.jsonl` is never changed.
@@ -504,7 +519,7 @@ their own file; `labels.jsonl` is never changed.
 - `paint_ignore(mask, regions)`: copy with `BACKGROUND` pixels in the
   regions set to `IGNORE` (labelled `TEXT` kept).
 
-## `sfx.py`
+## `dataset/sfx.py`
 
 Manga109 COO sound-effect outlines (`annotations_COO/<book>.xml`) as boxes
 per exported page.
@@ -516,7 +531,7 @@ per exported page.
 - `read_sfx_boxes(release, books=None)`: reads a release folder or its
   `.zip`; raises `Manga109Error` if no COO annotations are found.
 
-## `erase_check.py`
+## `evaluate/erase_check.py`
 
 How clean the app's erase step is with a checkpoint (D10, det-v3). It
 replaced the one-off det-v1/det-v2 vs CTD comparison scripts and uses the
