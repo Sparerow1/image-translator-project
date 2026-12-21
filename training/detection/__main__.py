@@ -5,7 +5,7 @@ Usage (from the repo root)::
     python -m training.detection export   --manga109 <Manga109 folder> [--out DIR]
     python -m training.detection fonts    [--font-dir DIR]
     python -m training.detection hints    --checkpoint RUN/best.pt --hints FILE [--manga109 ZIP]
-    python -m training.detection synthetic --count 20000 [--out DIR] [--hints FILE]
+    python -m training.detection synthetic --count 20000 [--out DIR] [--hints FILE] ...
     python -m training.detection testset  [--count 200] [--out DIR]
     python -m training.detection review   [--out DIR]
     python -m training.detection train    --run RUN [--data DIR] [--epochs 30] ...
@@ -58,6 +58,13 @@ def _parser() -> argparse.ArgumentParser:
                            help="font style weight, e.g. handwriting=3 (repeatable)")
     synthetic.add_argument("--big-text-prob", type=float, default=0.0,
                            help="share of blocks drawn as large titles")
+    synthetic.add_argument("--fill-weight", action="append", default=[], metavar="STYLE=W",
+                           help="letter style weight, e.g. panel=0.1 (repeatable; styles: "
+                                "plain outlined inverted hollow screentone crosshatch panel)")
+    synthetic.add_argument("--shout-prob", type=float, default=0.0,
+                           help="share of blocks drawn as big slanted shouts")
+    synthetic.add_argument("--title-prob", type=float, default=0.0,
+                           help="share of blocks drawn as title lines")
 
     hints = commands.add_parser("hints", help="ignore regions + hard pages from a checkpoint")
     hints.add_argument("--checkpoint", type=Path, required=True)
@@ -119,6 +126,31 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def fill_weights(items: list[str]) -> tuple[float, ...] | None:
+    """Letter-style weights from ``STYLE=W`` items, starting from the defaults.
+
+    Styles not named keep their default weight (0 for the det-v3 styles).
+    Returns ``None`` when ``items`` is empty.
+
+    Raises:
+        ValueError: for a malformed item or an unknown style.
+    """
+    from .synthetic import STYLES, SyntheticConfig
+
+    if not items:
+        return None
+    defaults = SyntheticConfig().style_weights
+    weights = dict(zip(STYLES, list(defaults) + [0.0] * (len(STYLES) - len(defaults)),
+                       strict=True))
+    for item in items:
+        name, sep, value = item.partition("=")
+        if not sep or name not in weights:
+            raise ValueError(f"expected STYLE=NUMBER with STYLE one of {', '.join(STYLES)}: "
+                             f"{item!r}")
+        weights[name] = float(value)
+    return tuple(weights[name] for name in STYLES)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command; returns the process exit code."""
     args = _parser().parse_args(argv)
@@ -147,7 +179,14 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             print("--style-weight takes STYLE=NUMBER, e.g. handwriting=3", file=sys.stderr)
             return 2
-        config = SyntheticConfig(font_style_weights=weights, big_text_prob=args.big_text_prob)
+        try:
+            fills = fill_weights(args.fill_weight)
+        except ValueError as error:
+            print(f"--fill-weight: {error}", file=sys.stderr)
+            return 2
+        config = SyntheticConfig(font_style_weights=weights, big_text_prob=args.big_text_prob,
+                                 shout_prob=args.shout_prob, title_prob=args.title_prob,
+                                 **({"style_weights": fills} if fills else {}))
         blocks = make_synthetic_set(args.out, args.out, args.count, fonts,
                                     split=args.split, seed=args.seed, workers=args.workers,
                                     config=config,

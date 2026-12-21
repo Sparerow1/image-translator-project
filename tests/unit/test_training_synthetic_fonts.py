@@ -12,6 +12,7 @@ from training.detection import fonts as fonts_module
 from training.detection.automask import BACKGROUND, TEXT
 from training.detection.fonts import FontDownloadError, FontSource, download_fonts, find_fonts
 from training.detection.synthetic import (
+    STYLES,
     RenderedBlock,
     SyntheticConfig,
     composite,
@@ -46,7 +47,7 @@ def test_wrap_cuts_into_lines_and_caps_their_number():
 
 
 @pytest.mark.parametrize("vertical", [True, False])
-@pytest.mark.parametrize("style", ["plain", "outlined", "inverted", "hollow"])
+@pytest.mark.parametrize("style", STYLES)
 def test_render_block_draws_something_inside_its_crop(font, vertical, style):
     block = render_block(["あいう", "えお"], font, 24, vertical=vertical, style=style,
                          rng=random.Random(0))

@@ -13,7 +13,11 @@ style:
 - ``plain``: black letters; sometimes inside a drawn white bubble;
 - ``outlined``: black letters with a white outline (common on art);
 - ``inverted``: white letters with a black outline;
-- ``hollow``: paper-coloured letters with a thin black outline.
+- ``hollow``: paper-coloured letters with a thin black outline;
+- ``screentone`` / ``crosshatch``: thin black outline, letters filled with
+  a dot or line pattern (det-v3; off by default);
+- ``panel``: white letters on a black panel; only the letters are text
+  (det-v3; off by default).
 
 The mask marks everything the text drew (letters and their outline), not
 the bubble. Text comes from the transcriptions of the same split, so there
@@ -25,6 +29,15 @@ Options aimed at text the detector misses (D10, det-v2):
 - ``big_text_prob`` makes some blocks short titles in large letters;
 - page hints (:mod:`.hints`) mark the base page's unlabelled text as
   occupied, so drawn text never lands on it.
+
+Options for det-v3 (all off by default, so older runs reproduce):
+
+- the three extra styles above, through ``style_weights``;
+- ``shout_prob``: large slanted shouts ending in ``!!``/``!?``/``ー``,
+  mostly in handwriting fonts, sometimes with a loose mark (``!!``, ``♡``)
+  drawn a little apart but inside the block's box;
+- ``title_prob``: one heading line in heavy or decorated fonts, often with
+  furigana above it and sometimes in a drawn frame.
 """
 
 from __future__ import annotations
@@ -50,7 +63,12 @@ from .manga109 import Box
 
 logger = logging.getLogger(__name__)
 
-STYLES = ("plain", "outlined", "inverted", "hollow")
+STYLES = ("plain", "outlined", "inverted", "hollow", "screentone", "crosshatch", "panel")
+PATTERN_STYLES = ("screentone", "crosshatch")
+MIN_PATTERN_PX = 32
+"""Smaller letters can't show a fill pattern; they are drawn ``hollow``."""
+SHOUT_ENDINGS = ("!!", "!?", "!", "ー!!", "っ!!", "!!!", "ー")
+LOOSE_MARKS = ("!!", "!?", "!", "♡", "～", "!!!", "?")
 _HIRAGANA = "".join(chr(c) for c in range(0x3042, 0x3094))
 
 
@@ -64,8 +82,9 @@ class SyntheticConfig:
     chars_per_line: tuple[int, int] = (3, 10)
     lines: tuple[int, int] = (1, 5)
     vertical_prob: float = 0.8
-    style_weights: tuple[float, float, float, float] = (0.35, 0.35, 0.15, 0.15)
-    """Weights for :data:`STYLES`."""
+    style_weights: tuple[float, ...] = (0.35, 0.35, 0.15, 0.15)
+    """Weights for the first ``len(style_weights)`` of :data:`STYLES` (the
+    others are never drawn)."""
     bubble_prob: float = 0.4
     """Chance a ``plain`` block gets a drawn white bubble behind it."""
     furigana_prob: float = 0.25
@@ -85,6 +104,24 @@ class SyntheticConfig:
     big_font_px: tuple[int, int] = (72, 160)
     big_chars: tuple[int, int] = (2, 6)
     """Characters in a big-text block (one line)."""
+    shout_prob: float = 0.0
+    """Chance a block is a shout (checked before titles and big text)."""
+    shout_font_px: tuple[int, int] = (56, 140)
+    shout_chars: tuple[int, int] = (2, 5)
+    """Characters of text in a shout, before its ending."""
+    shout_rotation_deg: float = 20.0
+    shout_font_weights: tuple[tuple[str, float], ...] = (("handwriting", 4.0), ("display", 2.0))
+    shout_mark_prob: float = 0.4
+    """Chance a shout gets a loose mark beside it."""
+    title_prob: float = 0.0
+    """Chance a block is a title line."""
+    title_font_px: tuple[int, int] = (36, 96)
+    title_chars: tuple[int, int] = (2, 8)
+    title_vertical_prob: float = 0.3
+    title_font_weights: tuple[tuple[str, float], ...] = (
+        ("decorated", 3.0), ("display", 3.0), ("mincho", 2.0), ("gothic", 2.0))
+    title_furigana_prob: float = 0.5
+    title_frame_prob: float = 0.4
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +137,8 @@ class RenderedBlock:
     fill_value: int
     stroke_value: int
     text: str
+    pattern: np.ndarray | None = None
+    """For pattern styles: where (0..1) the letters' inside is drawn dark."""
 
 
 @lru_cache(maxsize=64)
@@ -132,12 +171,23 @@ def _draw_layer(size: tuple[int, int], placements: list[tuple[tuple[float, float
 
 def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: bool,
                  style: str, rng: random.Random, furigana_prob: float = 0.0,
-                 rotation: float = 0.0) -> RenderedBlock:
+                 rotation: float = 0.0, mark: str = "", mark_gap: float = 0.0,
+                 furigana_above: bool = False) -> RenderedBlock:
     """Draw ``lines`` as one text block and return its coverage maps.
 
     Vertical blocks run top to bottom, columns right to left (Japanese
     order). Furigana, when added, is a short column of small kana to the
-    right of a main column.
+    right of a main column, or with ``furigana_above`` a short row above a
+    horizontal line.
+
+    Args:
+        mark: A loose mark (e.g. ``"!!"``) drawn after the text, one more
+            column to the left (vertical) or after the first line
+            (horizontal), ``mark_gap`` font sizes further away. It is part of
+            the block and its text.
+
+    Raises:
+        ValueError: for an unknown style or when nothing was drawn.
     """
     if style not in STYLES:
         raise ValueError(f"Unknown style: {style}")
@@ -145,16 +195,25 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
     charset = font_charset(font_path)
     small_px = max(8, font_px * 45 // 100)
     small = ImageFont.truetype(str(font_path), small_px)
-    stroke_px = 0 if style == "plain" else max(1, round(font_px * rng.uniform(0.06, 0.16)))
-    if style == "hollow":
+    if style in ("plain", "panel"):
+        stroke_px = 0
+    else:
+        stroke_px = max(1, round(font_px * rng.uniform(0.06, 0.16)))
+    if style in ("hollow", *PATTERN_STYLES):
         stroke_px = max(1, round(font_px * 0.05))
     step = round(font_px * rng.uniform(1.25, 1.6))
     longest = max(len(line) for line in lines)
     pad = stroke_px + small_px + 4
+    gap = round(font_px * mark_gap)
     if vertical:
-        size = (step * len(lines) + small_px + 2 * pad, round(font_px * 1.1 * longest) + 2 * pad)
+        columns = len(lines) + (1 if mark else 0)
+        size = (step * columns + gap + small_px + 2 * pad,
+                round(font_px * 1.1 * max(longest, len(mark))) + 2 * pad)
     else:
-        size = (round(font_px * 1.1 * longest) + 2 * pad, step * len(lines) + 2 * pad)
+        first = round(font_px * 1.1 * len(lines[0])) + (gap + round(font_px * 1.1 * len(mark))
+                                                       if mark else 0)
+        size = (max(round(font_px * 1.1 * longest), first) + 2 * pad,
+                step * len(lines) + 2 * pad)
     placements = []
     drawn = []
     for i, line in enumerate(lines):
@@ -168,7 +227,20 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
                                        kana[:rng.randint(1, 4)], small))
         else:
             placements.append(((pad, pad + step * i), line, font))
+            if furigana_above and rng.random() < furigana_prob:
+                kana = usable_text("".join(rng.choice(_HIRAGANA) for _ in range(6)), charset)
+                if kana:
+                    placements.append(((pad + font_px * 0.2, pad + step * i - small_px - 1),
+                                       kana[:rng.randint(2, 6)], small))
         drawn.append(line)
+    if mark:
+        if vertical:
+            x = size[0] - pad - small_px - step * (len(lines) + 1) - gap + (step - font_px) / 2
+            placements.append(((x, pad), mark, font))
+        else:
+            placements.append(((pad + round(font_px * 1.1 * len(lines[0])) + gap, pad),
+                               mark, font))
+        drawn.append(mark)
     direction = "ttb" if vertical else "ltr"
     fill = _draw_layer(size, placements, direction, 0)
     stroke = _draw_layer(size, placements, direction, stroke_px) if stroke_px else fill.copy()
@@ -178,13 +250,41 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
     if ys.size == 0:
         raise ValueError("Nothing was drawn (font lacks every character?)")
     crop = (slice(ys.min(), ys.max() + 1), slice(xs.min(), xs.max() + 1))
-    fill_value, stroke_value = {
+    # The first four styles' values are always drawn (in this order) so the
+    # det-v1/det-v2 settings keep making the same pages.
+    values = {
         "plain": (0, 0),
         "outlined": (rng.randint(0, 30), 255),
         "inverted": (255, rng.randint(0, 30)),
         "hollow": (255, rng.randint(0, 40)),
-    }[style]
-    return RenderedBlock(fill[crop], stroke[crop], fill_value, stroke_value, "".join(drawn))
+    }
+    if style == "panel":
+        fill_value = stroke_value = rng.randint(225, 255)
+    elif style in PATTERN_STYLES:
+        fill_value, stroke_value = 255, rng.randint(0, 40)
+    else:
+        fill_value, stroke_value = values[style]
+    pattern = fill_pattern(style, fill[crop].shape, rng) if style in PATTERN_STYLES else None
+    return RenderedBlock(fill[crop], stroke[crop], fill_value, stroke_value, "".join(drawn),
+                         pattern)
+
+
+def fill_pattern(style: str, shape: tuple[int, int], rng: random.Random) -> np.ndarray:
+    """A ``0/1`` dot (``screentone``) or line (``crosshatch``) pattern of ``shape``."""
+    ys, xs = np.mgrid[0:shape[0], 0:shape[1]]
+    period = rng.randint(4, 8)
+    if style == "screentone":
+        oy, ox = rng.randrange(period), rng.randrange(period)
+        dy = (ys + oy) % period - period / 2
+        dx = (xs + ox) % period - period / 2
+        return (dy * dy + dx * dx <= (period * rng.uniform(0.25, 0.4)) ** 2).astype(np.float32)
+    if style == "crosshatch":
+        width = rng.randint(1, 2)
+        lines = (xs + ys) % period < width
+        if rng.random() < 0.6:
+            lines |= (xs - ys) % period < width
+        return lines.astype(np.float32)
+    raise ValueError(f"No fill pattern for style: {style}")
 
 
 def _rotate(layer: np.ndarray, degrees: float) -> np.ndarray:
@@ -203,6 +303,9 @@ def composite(gray: np.ndarray, mask: np.ndarray, block: RenderedBlock,
     region = gray[y:y + h, x:x + w].astype(np.float32)
     region = region * (1 - block.stroke) + block.stroke_value * block.stroke
     region = region * (1 - block.fill) + block.fill_value * block.fill
+    if block.pattern is not None:
+        dark = block.fill * block.pattern
+        region = region * (1 - dark) + block.stroke_value * dark
     gray[y:y + h, x:x + w] = np.clip(region + 0.5, 0, 255).astype(np.uint8)
     mask[y:y + h, x:x + w][block.stroke > 0.5] = TEXT
     return Box(x, y, x + w, y + h)
@@ -230,6 +333,31 @@ def draw_bubble(gray: np.ndarray, footprint: Box, rng: random.Random) -> None:
     cv2.ellipse(gray, center, axes, 0, 0, 360, 255, thickness=-1)
     cv2.ellipse(gray, center, axes, 0, 0, 360, rng.randint(0, 40),
                 thickness=rng.randint(2, 4), lineType=cv2.LINE_AA)
+
+
+def draw_panel(gray: np.ndarray, footprint: Box, rng: random.Random) -> None:
+    """Fill ``footprint`` with a dark panel (rounded box or blob) for white letters."""
+    value = rng.randint(0, 40)
+    if rng.random() < 0.5:
+        center = ((footprint.x0 + footprint.x1) // 2, (footprint.y0 + footprint.y1) // 2)
+        axes = (footprint.width // 2 - 1, footprint.height // 2 - 1)
+        cv2.ellipse(gray, center, axes, 0, 0, 360, value, thickness=-1)
+        return
+    radius = max(1, min(footprint.width, footprint.height) // rng.randint(4, 8))
+    x0, y0, x1, y1 = footprint.x0, footprint.y0, footprint.x1 - 1, footprint.y1 - 1
+    cv2.rectangle(gray, (x0 + radius, y0), (x1 - radius, y1), value, thickness=-1)
+    cv2.rectangle(gray, (x0, y0 + radius), (x1, y1 - radius), value, thickness=-1)
+    for cx, cy in ((x0 + radius, y0 + radius), (x1 - radius, y0 + radius),
+                   (x0 + radius, y1 - radius), (x1 - radius, y1 - radius)):
+        cv2.circle(gray, (cx, cy), radius, value, thickness=-1)
+
+
+def draw_frame(gray: np.ndarray, footprint: Box, rng: random.Random) -> None:
+    """Draw a white box with a black border filling ``footprint`` (a title frame)."""
+    cv2.rectangle(gray, (footprint.x0, footprint.y0), (footprint.x1 - 1, footprint.y1 - 1),
+                  255, thickness=-1)
+    cv2.rectangle(gray, (footprint.x0, footprint.y0), (footprint.x1 - 1, footprint.y1 - 1),
+                  rng.randint(0, 40), thickness=rng.randint(2, 4))
 
 
 def find_free_spot(occupied: np.ndarray, size: tuple[int, int], rng: random.Random,
@@ -260,8 +388,25 @@ def pick_font(fonts: list[Path], rng: random.Random, config: SyntheticConfig) ->
     """A random font, weighted by style when ``config.font_style_weights`` is set."""
     if not config.font_style_weights:
         return rng.choice(fonts)
-    weights = dict(config.font_style_weights)
+    return _weighted_font(fonts, rng, config.font_style_weights)
+
+
+def _weighted_font(fonts: list[Path], rng: random.Random,
+                   style_weights: tuple[tuple[str, float], ...]) -> Path:
+    weights = dict(style_weights)
     return rng.choices(fonts, weights=[weights.get(font_style(f), 1.0) for f in fonts])[0]
+
+
+def _choose_style(rng: random.Random, config: SyntheticConfig) -> str:
+    if len(config.style_weights) > len(STYLES):
+        raise ValueError(f"style_weights has {len(config.style_weights)} weights; "
+                         f"there are {len(STYLES)} styles")
+    return rng.choices(STYLES[:len(config.style_weights)], weights=config.style_weights)[0]
+
+
+def _ending(charset: frozenset[str], choices: tuple[str, ...], rng: random.Random) -> str:
+    usable = [c for c in choices if all(ch in charset for ch in c)]
+    return rng.choice(usable) if usable else ""
 
 
 def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
@@ -288,26 +433,69 @@ def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
     boxes: list[Box] = []
     texts: list[str] = []
     for _ in range(rng.randint(*config.blocks)):
-        font_path = pick_font(fonts, rng, config)
-        text = usable_text(rng.choice(corpus), font_charset(font_path))
+        # Only draw for the det-v3 kinds when they are on, so older settings
+        # make exactly the pages they made before.
+        kind = "text"
+        if config.shout_prob > 0 and rng.random() < config.shout_prob:
+            kind = "shout"
+        elif config.title_prob > 0 and rng.random() < config.title_prob:
+            kind = "title"
+        if kind == "text":
+            font_path = pick_font(fonts, rng, config)
+        else:
+            weights = config.shout_font_weights if kind == "shout" else config.title_font_weights
+            font_path = _weighted_font(fonts, rng, weights)
+        charset = font_charset(font_path)
+        text = usable_text(rng.choice(corpus), charset)
         if not text:
             continue
-        big = rng.random() < config.big_text_prob
-        if big:
-            lines = [text[:rng.randint(*config.big_chars)]]
-            font_px = rng.randint(*config.big_font_px)
+        mark, mark_gap, frame = "", 0.0, False
+        if kind == "shout":
+            lines = [text[:rng.randint(*config.shout_chars)]
+                     + _ending(charset, SHOUT_ENDINGS, rng)]
+            font_px = rng.randint(*config.shout_font_px)
+            style = _choose_style(rng, config)
+            rotation = rng.uniform(-config.shout_rotation_deg, config.shout_rotation_deg)
+            vertical = rng.random() < config.vertical_prob
+            if rng.random() < config.shout_mark_prob:
+                mark, mark_gap = _ending(charset, LOOSE_MARKS, rng), rng.uniform(0.3, 0.9)
+            furigana_prob, furigana_above = 0.0, False
+        elif kind == "title":
+            lines = [text[:rng.randint(*config.title_chars)]]
+            font_px = rng.randint(*config.title_font_px)
+            style = _choose_style(rng, config)
+            rotation = 0.0
+            vertical = rng.random() < config.title_vertical_prob
+            furigana_prob, furigana_above = config.title_furigana_prob, True
+            frame = rng.random() < config.title_frame_prob
         else:
-            lines = wrap(text, rng.randint(*config.chars_per_line), rng.randint(*config.lines))
-            font_px = rng.randint(*config.font_px)
-        style = rng.choices(STYLES, weights=config.style_weights)[0]
-        rotation = rng.uniform(-config.rotation_deg, config.rotation_deg) \
-            if rng.random() < config.rotation_prob else 0.0
-        block = render_block(lines, font_path, font_px,
-                             vertical=rng.random() < config.vertical_prob, style=style,
-                             rng=rng, furigana_prob=config.furigana_prob, rotation=rotation)
-        bubble = style == "plain" and rng.random() < config.bubble_prob
+            big = rng.random() < config.big_text_prob
+            if big:
+                lines = [text[:rng.randint(*config.big_chars)]]
+                font_px = rng.randint(*config.big_font_px)
+            else:
+                lines = wrap(text, rng.randint(*config.chars_per_line),
+                             rng.randint(*config.lines))
+                font_px = rng.randint(*config.font_px)
+            style = _choose_style(rng, config)
+            rotation = rng.uniform(-config.rotation_deg, config.rotation_deg) \
+                if rng.random() < config.rotation_prob else 0.0
+            vertical = rng.random() < config.vertical_prob
+            furigana_prob, furigana_above = config.furigana_prob, False
+        if style in PATTERN_STYLES and font_px < MIN_PATTERN_PX:
+            style = "hollow"
+        block = render_block(lines, font_path, font_px, vertical=vertical, style=style,
+                             rng=rng, furigana_prob=furigana_prob, rotation=rotation,
+                             mark=mark, mark_gap=mark_gap, furigana_above=furigana_above)
+        bubble = style == "plain" and not frame and rng.random() < config.bubble_prob
+        panel = style == "panel"
         h, w = block.stroke.shape
-        grow = (round(h * 0.25) + 8, round(w * 0.35) + 8) if bubble else (0, 0)
+        if bubble:
+            grow = (round(h * 0.25) + 8, round(w * 0.35) + 8)
+        elif panel or frame:
+            grow = (round(h * 0.15) + 6, round(w * 0.15) + 6)
+        else:
+            grow = (0, 0)
         footprint = (h + 2 * grow[0] + 2 * config.margin_px,
                      w + 2 * grow[1] + 2 * config.margin_px)
         spot = find_free_spot(occupied, footprint, rng, config.placement_tries)
@@ -315,13 +503,19 @@ def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
             continue
         fx, fy = spot
         x, y = fx + config.margin_px + grow[1], fy + config.margin_px + grow[0]
-        if not bubble and not is_visible(gray[y:y + h, x:x + w], block, config):
+        backed = bubble or panel or frame
+        if not backed and not is_visible(gray[y:y + h, x:x + w], block, config):
             continue
         occupied[fy:fy + footprint[0], fx:fx + footprint[1]] = True
-        if bubble:
-            draw_bubble(gray, Box(fx + config.margin_px, fy + config.margin_px,
-                                  fx + footprint[1] - config.margin_px,
-                                  fy + footprint[0] - config.margin_px), rng)
+        if backed:
+            area = Box(fx + config.margin_px, fy + config.margin_px,
+                       fx + footprint[1] - config.margin_px, fy + footprint[0] - config.margin_px)
+            if panel:
+                draw_panel(gray, area, rng)
+            elif frame:
+                draw_frame(gray, area, rng)
+            else:
+                draw_bubble(gray, area, rng)
         boxes.append(composite(gray, mask, block, x, y))
         texts.append(block.text)
     return degrade(gray, rng, config), mask, boxes, texts
