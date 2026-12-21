@@ -238,16 +238,17 @@ def test_det_v3_tools_end_to_end(data_dir, tmp_path, capsys, make_font):
     assert cli_main(["train", "--run", str(first), *common]) == 0
     checkpoint = str(first / "best.pt")
     one, two = tmp_path / "h1.jsonl", tmp_path / "h2.jsonl"
-    # The tiny model only finds boxes at score 0, and marks all labelled ink,
-    # so a cut-off above 1 is what makes pages hard: the hints then carry
-    # regions and hard pages, and 1 vs 2 workers compares real content.
+    # Ink recall is at most 1, so a cut-off above 1 makes every inked page
+    # hard whatever the tiny model learned: 1 vs 2 workers then compares
+    # real content. (Which boxes it finds, and so its ignore regions,
+    # depends on the CPU thread count, so they are not asserted.)
     for path, workers in ((one, "1"), (two, "2")):
         assert cli_main(["hints", "--checkpoint", checkpoint, "--data", str(data_dir),
                          "--hints", str(path), "--score-threshold", "0.0",
                          "--hard-recall", "1.01", "--workers", workers]) == 0
     assert one.read_text() == two.read_text()
     hints = [json.loads(line) for line in one.read_text().splitlines()]
-    assert hints and any(h["ignore"] for h in hints) and any(h["hard"] for h in hints)
+    assert hints and any(h["hard"] for h in hints)
     capsys.readouterr()
 
     font = make_font(tmp_path / "fonts" / "T.ttf", "右左テキストです0123456789!?ーっ")
