@@ -228,8 +228,9 @@ def test_resuming_a_run_ignores_init_from(data_dir, tmp_path):
 
 def test_det_v3_tools_end_to_end(data_dir, tmp_path, capsys, make_font):
     """det-v3 path: hints with several workers (same file), synthetic pages with
-    shouts, titles and the new letter styles, a fine-tune, and the erase check
-    (same numbers with several workers)."""
+    shouts, titles and the new letter styles, and the erase check (same
+    numbers with several workers). The fine-tune itself is the det-v2 path
+    (test above)."""
     first = tmp_path / "v2"
     common = ["--data", str(data_dir), "--epochs", "1", "--batch-size", "2", "--crop", "128",
               "--workers", "0", "--limit-train", "4", "--val-pages", "2", "--log-every", "1",
@@ -256,13 +257,9 @@ def test_det_v3_tools_end_to_end(data_dir, tmp_path, capsys, make_font):
     assert cli_main(["synthetic", "--out", str(data_dir), "--count", "1", "--font-dir",
                      str(font.parent), "--fill-weight", "neon=1"]) == 2
 
-    second = tmp_path / "v3"
-    assert cli_main(["train", "--run", str(second), *common, "--init-from", checkpoint,
-                     "--hints", str(one), "--hard-repeat", "3", "--select-by", "score_v2"]) == 0
-    capsys.readouterr()
     results = []
     for workers in ("1", "2"):
-        assert cli_main(["erase-check", "--checkpoint", str(second / "best.pt"), "--data",
+        assert cli_main(["erase-check", "--checkpoint", checkpoint, "--data",
                          str(data_dir), "--split", "val", "--box-threshold", "0.05",
                          "--workers", workers]) == 0
         results.append(json.loads(capsys.readouterr().out))
