@@ -107,6 +107,11 @@ $PY -m training.detection erase-check --checkpoint $D/runs/det-v3/best.pt --devi
     --workers 12 [--box-threshold 0.3]
 ```
 
+Result (2026-12-21, all 2,384 val pages): det-v3 leaves 0.87 % of the ink
+with 3,569 erased art pixels per page (det-v2 1.06 % / 3,188, CTD 0.83 % /
+3,554). The whole run (hints 2 min, synthetic pages 1 min, training
+21 min, erase checks 2 min) took under half an hour on a B300.
+
 Bring back only `best.pt` (or the ONNX file) and `metrics.jsonl`. The pod's
 container disk may be wiped when the pod stops, so copy results off
 before stopping it. Delete the Manga109 data on the pod when you're done.

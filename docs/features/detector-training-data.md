@@ -145,6 +145,18 @@ page's unlabelled text. Page hints (`hints` command, `hints.py`) live in
 their own file; exported labels are unchanged. See
 `docs/features/detector-training.md` ("Fine-tuning for missed text").
 
+## det-v3 additions (2026-12-21)
+
+`synthetic` adds three letter styles, chosen with `--fill-weight STYLE=W`
+(default 0, so old settings give identical pages): `screentone` and
+`crosshatch` (thin outline, letters filled with dots or lines) and `panel`
+(light letters on a dark panel; only the letters are text). `--shout-prob`
+draws big slanted shouts with endings (`!!`, `っ!!`, `ー`) and sometimes a
+loose mark beside them; `--title-prob` draws heading lines, some with
+furigana above and a frame. `hints --workers N` makes hints in parallel
+(identical file). `PRESET=det-v3` in `training/runpod/setup.sh` sets all
+of these.
+
 ## Known limits
 
 - The `outlined` synthetic style (white outline) is only placed on darker

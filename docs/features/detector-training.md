@@ -86,6 +86,48 @@ unlabelled text (handwriting, titles, signs, chapter headings) with ~6 art
 patches (rope, lace, crowds); for those the model is only no longer
 punished. Commands: `training/README.md` ("Fine-tune for missed text").
 
+## Fine-tuning for shouts, titles and odd letters (det-v3)
+
+The erase check showed det-v2 still leaves ~1 % of the ink, about 3/4 of
+it in whole blocks it never boxes: big shouts, titles, pattern-filled and
+white-on-black letters, loose `!!`/`♡` marks. det-v3 fine-tunes det-v2 with
+more of those in the synthetic pages (the det-v2 recipe otherwise):
+
+1. **Hints from det-v2** (`hints --workers 6 --hard-recall 0.75
+   --manga109 <annotations_COO for the training books>`), made on the pod
+   this time: 6,503 pages with "don't know" regions (13,789 regions), 460
+   hard pages.
+2. **Synthetic pages** (`PRESET=det-v3` in `training/runpod/setup.sh`):
+   shouts (15 %), titles with furigana and frames (10 %), big text (10 %),
+   screentone/crosshatch-filled letters and white letters on dark panels.
+   20,000 pages, 52,769 blocks.
+3. **Train** from `det-v2/best.pt`, 10 epochs, same losses and
+   `--select-by score_v2`.
+4. **Judge by the erase check** (`erase-check`, `erase_check.py`): ink left
+   after the app's erase step and art erased by mistake, on all val pages.
+
+Commands: `training/README.md` ("Fine-tune for shouts, titles and odd
+letters (det-v3)").
+
+## Status (2026-12-21)
+
+- det-v3 trained on the B300 pod (PyTorch 2.16 + cu134): 10 epochs in
+  ~21 min, ~2 min per epoch, 37,632 items per epoch. `best.pt` = epoch 5
+  (`score_v2` 0.948; det-v2 0.955 on its run, the drop is mostly boxes
+  on text Manga109 leaves unlabelled).
+- Erase check on all 2,384 val pages (ink left / stray px per page):
+  det-v2 1.06 % / 3,188; **det-v3 0.87 % / 3,569** (box threshold 0.3);
+  det-v3 0.25: 0.81 % / 6,083; det-v3 last epoch: 0.92 % / 3,154; CTD
+  0.83 % / 3,554. Ink in blocks never found fell 0.79 % → 0.55 %; ink the
+  mask misses inside found boxes rose 0.27 % → 0.33 %. No threshold meets
+  both CTD numbers.
+- Gallery (local only): det-v3 fixes several pages (`PrismHeart__088_L`
+  24 % → 12 % left) but is worse on big titles where its mask is partial
+  (`BurariTessenTorimonocho__056_R`, `AkkeraKanjinchou__038_R`): det-v2
+  had no mask there, so the app erased the whole box.
+- Checkpoints in `~/datasets/manga109-detector/runs/det-v3/` (best.pt
+  sha256 `52f83102…46be9c`; never commit).
+
 ## Status (2026-12-20)
 
 - Code done and QA-passed (two QA rounds: per-epoch crops and thin-box
@@ -127,6 +169,14 @@ punished. Commands: `training/README.md` ("Fine-tune for missed text").
   effects, tiny boxes, padding), ink recall and hard pages, hints file,
   `paint_ignore`, base page ids, hard-page repeat, regions moved with the
   crop, dataset ignore mask/points, COO parsing from folder and zip.
+- det-v3: `tests/unit/test_training_synthetic_v3.py` (pattern styles,
+  panel letters only as `TEXT`, loose marks, furigana above, shouts,
+  framed titles, zero-weight styles unchanged, `fill_weights`);
+  `tests/unit/test_training_erase_check.py` (ink left inside/outside boxes
+  with literal counts, pinned `GROW_PX`/`LABEL_PAD`, stray rules);
+  `test_det_v3_tools_end_to_end` in the integration file (hints and erase
+  check give the same results with 1 and 2 workers on non-trivial output,
+  synthetic CLI with the new flags, bad `--fill-weight` exits 2).
 - `tests/unit/test_training_missed_text.py`: ignore points and their
   score loss, default mask loss = old BCE + Dice, recall-leaning losses,
   `mask_f1_1px`, `block_recall`, `score_v2`, font styles and weights,
@@ -140,6 +190,11 @@ punished. Commands: `training/README.md` ("Fine-tune for missed text").
   (distances are never negative); it trains toward the nearest it can.
 - The app does not load this detector yet (a `cv2.dnn` provider is a later
   step).
+- A partial mask is worse than none for the erase step: the app erases a
+  box whole only when its mask has < 8 pixels, so a mask covering part of
+  a big title leaves the rest (det-v3 gallery). Candidate fix: an
+  app-side rule that erases all dark ink in a box when the mask covers
+  only a small share of it; to be measured with the erase check first.
 - Ignore regions come from det-v1, which still misses some handwriting:
   that text stays "background" in training. A det-v2 hints pass could
   find more.
