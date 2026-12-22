@@ -136,3 +136,18 @@ def test_config_thresholds_are_respected():
     assert box_mask(gray, BOX).status is MaskStatus.FAIL
     relaxed = AutoMaskConfig(paper_min_mean=150)
     assert box_mask(gray, BOX, relaxed).status is MaskStatus.PASS
+
+
+def test_polarity_letters_takes_the_polarity_asked_for_without_a_quality_check():
+    from training.detection.dataset.automask import polarity_letters
+
+    gray = np.full((60, 80), 240, np.uint8)
+    cv2.rectangle(gray, (20, 20), (30, 40), 20, -1)    # one dark letter stroke
+    box = Box(10, 10, 70, 50)
+    region, dark = polarity_letters(gray, box, inverted=False)
+    _, light = polarity_letters(gray, box, inverted=True)
+    assert region == Box(0, 0, 80, 60)                 # grown by pad_px, clipped
+    assert dark[20:41, 20:31].all() and dark.sum() == 11 * 21
+    assert not light[20:41, 20:31].any()               # the paper is dropped as a border
+    tiny = Box(10, 10, 12, 12)
+    assert not polarity_letters(gray, tiny, inverted=False)[1].any()

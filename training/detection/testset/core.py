@@ -13,6 +13,16 @@ judge a model there. The test set fixes that:
 3. The user corrects and approves every page in the review tool
    (:mod:`training.detection.testset.review_tool`). Only ``approved`` pages count in evaluation.
 
+The **hard-case set** (:func:`build_hard_set`, default ``<export>/hardset``)
+uses the same layout and review tool for pages picked for what the
+detector finds hard: titles, outlined or two-tone letters, side text,
+handwriting. Manga109 boxes only cover ordinary dialogue there, so the
+user draws boxes for the rest and fills them (:func:`add_box`,
+:func:`fill_box`). Its pages can also come from outside Manga109 (the
+user's local sample pages), with no boxes at all. Labels: whole letters
+including their outline; arrows and hearts that belong to a note are
+text; sound effects are not.
+
 Layout under ``out`` (default ``<export>/testset``)::
 
     images/<id>.jpg   masks/<id>.png   drafts/<id>.png   review.json
@@ -28,6 +38,7 @@ import json
 import random
 import shutil
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -43,11 +54,16 @@ from ..dataset.automask import (
     MaskStatus,
     box_mask,
     page_mask,
+    polarity_letters,
 )
 from ..dataset.export import PageRecord, read_gray, read_labels, write_image
 from ..dataset.manga109 import Box
 
 DEFAULT_COUNT = 200
+MANUAL_STATUS = "manual"
+"""``box_status`` of a box the user drew in the review tool."""
+MIN_BOX_PX = 4
+"""Smallest width/height of a drawn box."""
 
 
 class ReviewStatus(str, Enum):
@@ -190,27 +206,202 @@ def build_test_set(export_dir: Path, out: Path | None = None, *,
     if (out / "review.json").exists():
         raise FileExistsError(f"Test set already exists: {out}")
     records = select_pages(read_labels(split_dir / "labels.jsonl"), count, seed)
-    reviews = {}
-    for record in records:
-        gray = read_gray(split_dir / record.image)
-        boxes = [Box(*box) for box in record.boxes]
-        # Gutter slivers (ignore regions in the export) stay ignore, except
-        # where a kept box's letters stick out into them (TEXT wins).
-        exported = read_gray(split_dir / record.mask)
-        mask, results = page_mask(gray, boxes, config=config, keep_failed=True)
-        sliver = (exported == IGNORE) & ~_inside_any(boxes, mask.shape) & (mask != TEXT)
-        mask[sliver] = IGNORE
-        record.box_status = [result.status.value for result in results]
-        (out / "images").mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(split_dir / record.image, out / "images" / f"{record.id}.jpg")
-        write_image(out / "masks" / f"{record.id}.png", mask)
-        write_image(out / "drafts" / f"{record.id}.png", mask)
-        record.image, record.mask = f"images/{record.id}.jpg", f"masks/{record.id}.png"
-        flagged = [i for i, r in enumerate(results) if r.status is MaskStatus.FAIL]
-        reviews[record.id] = PageReview(flagged=flagged)
+    reviews = {record.id: PageReview(flagged=_draft_manga109_page(split_dir, record, out, config))
+               for record in records}
     test_set = TestSet(out, records, reviews)
     test_set.save()
     return test_set
+
+
+def _draft_manga109_page(split_dir: Path, record: PageRecord, out: Path,
+                         config: AutoMaskConfig | None) -> list[int]:
+    """Copy one exported page into ``out`` with its draft mask; return flagged boxes.
+
+    ``record`` is updated in place (``box_status``, paths relative to ``out``).
+    """
+    gray = read_gray(split_dir / record.image)
+    boxes = [Box(*box) for box in record.boxes]
+    # Gutter slivers (ignore regions in the export) stay ignore, except
+    # where a kept box's letters stick out into them (TEXT wins).
+    exported = read_gray(split_dir / record.mask)
+    mask, results = page_mask(gray, boxes, config=config, keep_failed=True)
+    sliver = (exported == IGNORE) & ~_inside_any(boxes, mask.shape) & (mask != TEXT)
+    mask[sliver] = IGNORE
+    record.box_status = [result.status.value for result in results]
+    (out / "images").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(split_dir / record.image, out / "images" / f"{record.id}.jpg")
+    write_image(out / "masks" / f"{record.id}.png", mask)
+    write_image(out / "drafts" / f"{record.id}.png", mask)
+    record.image, record.mask = f"images/{record.id}.jpg", f"masks/{record.id}.png"
+    return [i for i, r in enumerate(results) if r.status is MaskStatus.FAIL]
+
+
+def build_hard_set(export_dir: Path, page_ids: Sequence[str], images: Sequence[Path] = (),
+                   out: Path | None = None, *, config: AutoMaskConfig | None = None,
+                   image_prefix: str = "samples") -> TestSet:
+    """Create the hard-case set from chosen test-split pages and outside images.
+
+    Manga109 pages get the same drafts as the test set (letters of their
+    dialogue boxes, failed boxes flagged). Each outside image is stored
+    grey as ``<image_prefix>__<file stem>`` with no boxes and an empty mask:
+    the user draws its boxes in the review tool. Pages keep the order given.
+
+    Args:
+        export_dir: The export folder (its ``manga109/test`` split is read).
+        page_ids: Test-split page ids, e.g. ``PrismHeart__088_L``.
+        images: Outside page images (any format OpenCV reads).
+        out: Output folder (default ``<export_dir>/hardset``).
+        image_prefix: Id prefix and ``book`` of the outside pages.
+
+    Raises:
+        FileExistsError: if ``out`` already has a ``review.json``.
+        KeyError: if a page id is not in the test split.
+        ValueError: if a page id or image appears twice, or an image can't be read.
+    """
+    split_dir = export_dir / "manga109" / "test"
+    out = out or export_dir / "hardset"
+    if (out / "review.json").exists():
+        raise FileExistsError(f"Hard-case set already exists: {out}")
+    by_id = {record.id: record for record in read_labels(split_dir / "labels.jsonl")}
+    ids = list(page_ids) + [f"{image_prefix}__{Path(path).stem}" for path in images]
+    if len(set(ids)) != len(ids):
+        raise ValueError("A page id or image appears twice")
+    missing = [pid for pid in page_ids if pid not in by_id]
+    if missing:
+        raise KeyError(f"Not in the test split: {missing}")
+    records: list[PageRecord] = []
+    reviews: dict[str, PageReview] = {}
+    for pid in page_ids:
+        record = by_id[pid]
+        reviews[pid] = PageReview(flagged=_draft_manga109_page(split_dir, record, out, config))
+        records.append(record)
+    for path in images:
+        gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if gray is None:
+            raise ValueError(f"Can't read image: {path}")
+        pid = f"{image_prefix}__{Path(path).stem}"
+        write_image(out / "images" / f"{pid}.jpg", gray)
+        empty = np.full(gray.shape, BACKGROUND, np.uint8)
+        write_image(out / "masks" / f"{pid}.png", empty)
+        write_image(out / "drafts" / f"{pid}.png", empty)
+        records.append(PageRecord(id=pid, image=f"images/{pid}.jpg", mask=f"masks/{pid}.png",
+                                  source=image_prefix, width=gray.shape[1],
+                                  height=gray.shape[0], book=image_prefix))
+        reviews[pid] = PageReview()
+    hard_set = TestSet(out, records, reviews)
+    hard_set.save()
+    return hard_set
+
+
+class FillMethod(str, Enum):
+    """How :func:`fill_box` finds the letters in a box."""
+
+    DARK = "dark"
+    """Dark letter shapes (on a lighter background)."""
+    LIGHT = "light"
+    """Light letter shapes (on a darker background)."""
+    OUTLINED = "outlined"
+    """Dark and light shapes together: letters with a contrasting outline, whole."""
+    LOCAL = "local"
+    """Darker than their surroundings (local threshold), for grey or uneven backgrounds."""
+
+
+def fill_box(gray: np.ndarray, mask: np.ndarray, box: Box, method: FillMethod,
+             config: AutoMaskConfig | None = None) -> np.ndarray:
+    """Add the letters ``method`` finds in ``box`` to the mask as ``TEXT``.
+
+    Unlike the auto masks, no polarity is chosen for the user: ``DARK`` and
+    ``LIGHT`` take one polarity each, ``OUTLINED`` both. Only adds; existing
+    paint stays. Letters may reach a few pixels past the
+    box (``config.pad_px``), as in the auto masks.
+
+    Returns:
+        A new mask; ``mask`` is not modified.
+    """
+    if method is FillMethod.LOCAL:
+        found = local_threshold_mask(gray, box, config) == TEXT
+    else:
+        found = np.zeros(gray.shape, dtype=bool)
+        polarities = {FillMethod.DARK: (False,), FillMethod.LIGHT: (True,),
+                      FillMethod.OUTLINED: (False, True)}[method]
+        for inverted in polarities:
+            r, kept = polarity_letters(gray, box, inverted, config)
+            found[r.y0:r.y1, r.x0:r.x1] |= kept
+    out = mask.copy()
+    out[found] = TEXT
+    return out
+
+
+def clear_box(mask: np.ndarray, box: Box, other_boxes: Sequence[Box] = (),
+              config: AutoMaskConfig | None = None) -> np.ndarray:
+    """Return a copy of ``mask`` with the ``TEXT`` around ``box`` set to ``BACKGROUND``.
+
+    Clears the box grown by ``config.pad_px`` (the area :func:`fill_box` can
+    paint, so a fill can always be cleared), except pixels inside
+    ``other_boxes``, whose letters are kept. ``IGNORE`` stays.
+    """
+    pad = (config or AutoMaskConfig()).pad_px
+    height, width = mask.shape
+    area = np.zeros(mask.shape, dtype=bool)
+    area[max(0, box.y0 - pad):min(height, box.y1 + pad),
+         max(0, box.x0 - pad):min(width, box.x1 + pad)] = True
+    area &= ~_inside_any(list(other_boxes), mask.shape)
+    area[box.y0:box.y1, box.x0:box.x1] = True          # the box itself always clears
+    out = mask.copy()
+    out[area & (out == TEXT)] = BACKGROUND
+    return out
+
+
+def add_box(test_set: TestSet, page_id: str, box: Box) -> int:
+    """Add a user-drawn box to a page (``box_status`` ``manual``); return its index.
+
+    The box is clipped to the page. Call :meth:`TestSet.save` afterwards.
+
+    Raises:
+        ValueError: if the clipped box is narrower or shorter than ``MIN_BOX_PX``.
+    """
+    record = test_set.record(page_id)
+    x0, y0 = max(0, min(box.x0, box.x1)), max(0, min(box.y0, box.y1))
+    x1, y1 = min(record.width, max(box.x0, box.x1)), min(record.height, max(box.y0, box.y1))
+    if x1 - x0 < MIN_BOX_PX or y1 - y0 < MIN_BOX_PX:
+        raise ValueError(f"Box too small: {(x0, y0, x1, y1)}")
+    _align_box_lists(record)
+    record.boxes.append([x0, y0, x1, y1])
+    record.texts.append("")
+    record.box_status.append(MANUAL_STATUS)
+    return len(record.boxes) - 1
+
+
+def remove_box(test_set: TestSet, page_id: str, index: int) -> None:
+    """Remove box ``index`` from a page (its paint stays); renumber flags.
+
+    Call :meth:`TestSet.save` afterwards.
+
+    Raises:
+        IndexError: if the page has no box ``index``.
+    """
+    record = test_set.record(page_id)
+    if not 0 <= index < len(record.boxes):
+        raise IndexError(f"{page_id} has {len(record.boxes)} boxes; asked for {index}")
+    _align_box_lists(record)
+    for items in (record.boxes, record.texts, record.box_status):
+        del items[index]
+    review = test_set.reviews[page_id]
+    review.flagged = [i - (i > index) for i in review.flagged if i != index]
+
+
+def box_at(boxes: list[list[int]], x: float, y: float) -> int | None:
+    """Index of the smallest box containing ``(x, y)``, or ``None``."""
+    hits = [(b[2] - b[0]) * (b[3] - b[1]) for b in boxes]
+    inside = [i for i, b in enumerate(boxes) if b[0] <= x < b[2] and b[1] <= y < b[3]]
+    return min(inside, key=lambda i: hits[i]) if inside else None
+
+
+def _align_box_lists(record: PageRecord) -> None:
+    """Pad ``texts``/``box_status`` to ``len(boxes)`` (old records may be short)."""
+    count = len(record.boxes)
+    record.texts[:] = (record.texts + [""] * count)[:count]
+    record.box_status[:] = (record.box_status + [MANUAL_STATUS] * count)[:count]
 
 
 def _inside_any(boxes: list[Box], shape: tuple[int, int]) -> np.ndarray:

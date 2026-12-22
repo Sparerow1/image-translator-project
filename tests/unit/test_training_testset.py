@@ -7,16 +7,29 @@ import numpy as np
 import pytest
 from conftest import draw_letters
 
-from training.detection.dataset.automask import TEXT, page_mask
+from training.detection.dataset.automask import (
+    BACKGROUND,
+    IGNORE,
+    TEXT,
+    AutoMaskConfig,
+    page_mask,
+)
 from training.detection.dataset.export import PageRecord, write_image
 from training.detection.dataset.manga109 import Box
 from training.detection.testset.core import (
+    MANUAL_STATUS,
     BoxFix,
+    FillMethod,
     PageReview,
     ReviewStatus,
     TestSet,
+    add_box,
     apply_box_fix,
+    box_at,
+    clear_box,
+    fill_box,
     local_threshold_mask,
+    remove_box,
     remove_tone,
     select_pages,
 )
@@ -295,3 +308,152 @@ def test_remove_tone_keeps_big_letters_whose_halo_is_thin():
     near = cv2.dilate(halo.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
     dots = (mask == TEXT) & ~letter & ~near
     assert (cleaned[dots] == TEXT).mean() < 0.1
+
+
+# --- Hard-case set: box editing and fills -------------------------------------
+
+def _one_page_set(tmp_path, boxes=((10, 10, 40, 40), (50, 10, 90, 40)), flagged=(1,)):
+    record = PageRecord(id="P__001_R", image="images/P__001_R.jpg", mask="masks/P__001_R.png",
+                        source="manga109", width=100, height=80,
+                        boxes=[list(b) for b in boxes], texts=["a"] * len(boxes),
+                        box_status=["pass"] * len(boxes))
+    return TestSet(tmp_path, [record], {record.id: PageReview(flagged=list(flagged))})
+
+
+def test_add_box_clips_to_the_page_and_marks_it_manual(tmp_path):
+    test_set = _one_page_set(tmp_path)
+    index = add_box(test_set, "P__001_R", Box(95, 70, 60, 120))   # drawn bottom-up, off the page
+    record = test_set.record("P__001_R")
+    assert index == 2 and record.boxes[2] == [60, 70, 95, 80]
+    assert record.texts[2] == "" and record.box_status[2] == MANUAL_STATUS
+    assert len(record.boxes) == len(record.texts) == len(record.box_status) == 3
+
+
+def test_add_box_refuses_a_box_thinner_than_the_minimum(tmp_path):
+    test_set = _one_page_set(tmp_path)
+    with pytest.raises(ValueError, match="too small"):
+        add_box(test_set, "P__001_R", Box(10, 10, 13, 50))
+    assert len(test_set.record("P__001_R").boxes) == 2
+
+
+def test_add_box_pads_short_status_lists_of_old_records(tmp_path):
+    test_set = _one_page_set(tmp_path)
+    record = test_set.record("P__001_R")
+    record.texts, record.box_status = [], []
+    add_box(test_set, "P__001_R", Box(0, 50, 20, 70))
+    assert len(record.texts) == len(record.box_status) == 3
+
+
+def test_remove_box_renumbers_the_flags(tmp_path):
+    test_set = _one_page_set(tmp_path, boxes=((0, 0, 10, 10), (20, 0, 30, 10), (40, 0, 50, 10)),
+                             flagged=(0, 2))
+    remove_box(test_set, "P__001_R", 0)
+    record, review = test_set.record("P__001_R"), test_set.reviews["P__001_R"]
+    assert record.boxes == [[20, 0, 30, 10], [40, 0, 50, 10]]
+    assert len(record.texts) == len(record.box_status) == 2
+    assert review.flagged == [1]                       # old box 2 is now box 1
+    with pytest.raises(IndexError):
+        remove_box(test_set, "P__001_R", 5)
+
+
+def test_box_edits_survive_save_and_load(tmp_path):
+    test_set = _one_page_set(tmp_path)
+    add_box(test_set, "P__001_R", Box(0, 50, 20, 70))
+    remove_box(test_set, "P__001_R", 0)
+    test_set.save()
+    loaded = TestSet.load(tmp_path)
+    assert loaded.record("P__001_R").boxes == [[50, 10, 90, 40], [0, 50, 20, 70]]
+    assert loaded.reviews["P__001_R"].flagged == [0]
+
+
+def test_box_at_picks_the_smallest_box_under_the_point():
+    boxes = [[0, 0, 100, 100], [10, 10, 30, 30], [50, 50, 60, 60]]
+    assert box_at(boxes, 15, 15) == 1
+    assert box_at(boxes, 80, 20) == 0
+    assert box_at(boxes, 100, 100) is None             # right/bottom edges are outside
+    assert box_at([], 1, 1) is None
+
+
+def _letters_page(ink, paper):
+    gray = np.full((80, 100), paper, np.uint8)
+    draw_letters(gray, (20, 20, 80, 60), value=ink)
+    return gray
+
+
+def test_fill_dark_adds_dark_letters_and_keeps_existing_paint():
+    gray = _letters_page(ink=20, paper=240)
+    mask = np.full(gray.shape, BACKGROUND, np.uint8)
+    mask[70:75, 5:10] = TEXT                           # earlier paint elsewhere
+    mask[0:3, 0:3] = IGNORE
+    out = fill_box(gray, mask, Box(15, 15, 85, 65), FillMethod.DARK)
+    letters = gray < 128
+    assert (out[letters] == TEXT).mean() > 0.9
+    assert ((out == TEXT) & ~letters).sum() < 0.5 * letters.sum()
+    assert (out[70:75, 5:10] == TEXT).all() and (out[0:3, 0:3] == IGNORE).all()
+    assert (mask[letters] == BACKGROUND).all()         # input untouched
+
+
+def test_fill_light_finds_white_letters_on_black_that_dark_misses():
+    gray = _letters_page(ink=235, paper=15)
+    empty = np.full(gray.shape, BACKGROUND, np.uint8)
+    box = Box(15, 15, 85, 65)
+    letters = gray > 128
+    light = fill_box(gray, empty, box, FillMethod.LIGHT)
+    dark = fill_box(gray, empty, box, FillMethod.DARK)
+    assert (light[letters] == TEXT).mean() > 0.9
+    assert (dark[letters] == TEXT).mean() < 0.1        # no automatic polarity switch
+
+
+def test_fill_outlined_takes_a_letter_and_its_contrasting_outline():
+    # Black letters with a white outline on a black panel: DARK alone gets
+    # nothing (the panel touches the box), LIGHT gets the outline, both
+    # together the whole letter.
+    gray = np.full((80, 100), 15, np.uint8)
+    cv2.rectangle(gray, (30, 25), (70, 55), 240, -1)   # white outline area
+    cv2.rectangle(gray, (34, 29), (66, 51), 10, -1)    # black letter body
+    empty = np.full(gray.shape, BACKGROUND, np.uint8)
+    box = Box(15, 15, 85, 65)
+    whole = np.zeros(gray.shape, bool)
+    whole[25:56, 30:71] = True
+    outlined = fill_box(gray, empty, box, FillMethod.OUTLINED) == TEXT
+    light = fill_box(gray, empty, box, FillMethod.LIGHT) == TEXT
+    assert outlined[whole].mean() > 0.95 and not outlined[~whole].any()
+    assert light[whole].mean() < outlined[whole].mean()
+
+
+def test_fill_local_finds_letters_on_grey():
+    gray = _letters_page(ink=60, paper=150)
+    out = fill_box(gray, np.full(gray.shape, BACKGROUND, np.uint8), Box(15, 15, 85, 65),
+                   FillMethod.LOCAL)
+    assert (out[gray < 100] == TEXT).mean() > 0.8
+
+
+def test_clear_box_removes_text_in_the_area_a_fill_can_paint():
+    pad = AutoMaskConfig().pad_px
+    mask = np.full((60, 60), TEXT, np.uint8)
+    mask[0:5, 0:5] = IGNORE
+    out = clear_box(mask, Box(10, 10, 30, 30))
+    assert (out[10 - pad:30 + pad, 10 - pad:30 + pad] != TEXT).all()
+    assert (out[0:5, 0:5] == IGNORE).all()             # unsure areas stay
+    assert (out[30 + pad:, :] == TEXT).all() and (out[:, 30 + pad:] == TEXT).all()
+    assert (mask[10:30, 10:30] == TEXT).all()          # input untouched
+
+
+def test_clear_box_keeps_letters_of_neighbouring_boxes():
+    pad = AutoMaskConfig().pad_px
+    mask = np.full((60, 80), TEXT, np.uint8)
+    neighbour = Box(32, 10, 60, 30)                    # 2 px right of the cleared box
+    out = clear_box(mask, Box(10, 10, 30, 30), [neighbour])
+    assert (out[10:30, 32:60] == TEXT).all()           # neighbour's letters stay
+    assert (out[10:30, 30:32] == BACKGROUND).all()     # the gap is cleared
+    assert (out[10 - pad:10, 10:30] == BACKGROUND).all()
+
+
+def test_a_fill_can_always_be_cleared():
+    gray = _letters_page(ink=20, paper=240)
+    gray[:, 78:84] = 20                                # a stroke running past the box edge
+    empty = np.full(gray.shape, BACKGROUND, np.uint8)
+    box = Box(15, 15, 80, 65)
+    filled = fill_box(gray, empty, box, FillMethod.OUTLINED)
+    assert (filled == TEXT).any()
+    assert (clear_box(filled, box) == BACKGROUND).all()

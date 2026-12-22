@@ -192,6 +192,32 @@ def box_mask(gray: np.ndarray, box: Box,
     return best
 
 
+def polarity_letters(gray: np.ndarray, box: Box, inverted: bool,
+                     config: AutoMaskConfig | None = None) -> tuple[Box, np.ndarray]:
+    """Letter-like shapes of one polarity in ``box``, with no quality check.
+
+    The same thresholding and shape sorting as :func:`box_mask`, but for the
+    polarity asked for: dark shapes (``inverted=False``) or light shapes
+    (``inverted=True``). Used to draft hand-checked masks, e.g. both
+    polarities together for letters with a contrasting outline.
+
+    Returns:
+        ``(region, kept)``: the box grown by ``config.pad_px`` (clipped to the
+        page) and a bool mask of the kept shapes over that region.
+    """
+    config = config or AutoMaskConfig()
+    height, width = gray.shape
+    region = Box(max(0, box.x0 - config.pad_px), max(0, box.y0 - config.pad_px),
+                 min(width, box.x1 + config.pad_px), min(height, box.y1 + config.pad_px))
+    crop = gray[region.y0:region.y1, region.x0:region.x1]
+    inner = (slice(box.y0 - region.y0, box.y1 - region.y0),
+             slice(box.x0 - region.x0, box.x1 - region.x0))
+    if box.area < config.min_box_px:
+        return region, np.zeros(crop.shape, dtype=bool)
+    raw_ink, _ = _polarity_mask(crop, inner, inverted)
+    return region, _sort_shapes(raw_ink, inner, config).kept
+
+
 def _check(paper: np.ndarray, ink_fraction: float, inverted: bool,
            config: AutoMaskConfig) -> str:
     """Return why the mask fails the quality check, or ``""`` if it passes."""
