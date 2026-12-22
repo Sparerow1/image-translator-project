@@ -597,8 +597,7 @@ def place_lettering(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
     Where the letters don't stand out from the art (:func:`is_readable`) they
     switch between plain and outlined. They shrink by 15 % when they fit
     nowhere or neither style stands out, but not below ``lettering_font_px``'s
-    minimum. Updates ``gray``, ``mask`` and
-    ``occupied`` in place.
+    minimum. Updates ``gray``, ``mask`` and ``occupied`` in place.
 
     Returns:
         The block's box and text, or ``None`` if it fits nowhere.

@@ -12,6 +12,7 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 from training.detection.dataset.automask import BACKGROUND, TEXT
 from training.detection.dataset.export import PageRecord
+from training.detection.synthetic import generate
 from training.detection.synthetic.generate import (
     STYLES,
     RenderedBlock,
@@ -20,6 +21,7 @@ from training.detection.synthetic.generate import (
     is_readable,
     make_synthetic_page,
     place_lettering,
+    place_note,
     place_side_text,
     render_block,
     visible_share,
@@ -151,6 +153,64 @@ def test_black_lettering_never_vanishes_in_black_bars(font):
             placed += 1
             assert (before[mask == TEXT] == 0).mean() <= 0.06     # letters lying on a bar
     assert placed >= 10
+
+
+def _most_hidden(page, block, x, y, size):
+    """Largest hidden share of any ``size`` px square of ``block`` with a fair bit of ink.
+
+    Measured on the bare ``page``, apart from the code under test.
+    """
+    h, w = block.stroke.shape
+    ink = block.stroke > 0.5
+    if block.stroke_value != block.fill_value:
+        ink &= block.fill <= 0.5                      # the outline borders the art
+    hidden = ink & (np.abs(page[y:y + h, x:x + w].astype(int) - block.stroke_value) < 60)
+    squares = [(ink[r:r + size, c:c + size].sum(), hidden[r:r + size, c:c + size].sum())
+               for r in range(0, h, size // 2) for c in range(0, w, size // 2)]
+    most = max(n for n, _ in squares)
+    return max(lost / n for n, lost in squares if n >= 0.4 * most)
+
+
+@pytest.mark.parametrize("kind", ["side text", "note"])
+def test_small_text_never_loses_a_letter_in_black_bars(font, monkeypatch, kind):
+    """Regression: a letter on a black bar was labelled but invisible."""
+    drawn = []
+    real = generate.composite
+    monkeypatch.setattr(generate, "composite",
+                        lambda gray, mask, block, x, y: drawn.append((block, x, y))
+                        or real(gray, mask, block, x, y))
+    place = place_side_text if kind == "side text" else place_note
+    config = SyntheticConfig(side_strip_prob=0.0, side_title_prob=0.0, note_box_prob=0.0,
+                             side_editorial_font_px=(28, 30), note_font_px=(28, 30),
+                             note_paragraph_prob=1.0, note_max_busy=0.3,
+                             note_paragraph_lines=(2, 3), note_paragraph_chars=(6, 9),
+                             margin_px=40 if kind == "note" else 6)
+    for seed in range(30):
+        gray, mask, occupied = _page(shape=(1000, 700) if kind == "side text" else (600, 500))
+        for y in range(100, gray.shape[0], 260):
+            gray[y:y + 45] = 0
+        before = gray.copy()
+        count = len(drawn)
+        if place(gray, mask, occupied, CORPUS, [font], random.Random(seed), config):
+            assert len(drawn) == count + 1
+            assert _most_hidden(before, *drawn[-1], 30) <= 0.5, seed
+    assert len(drawn) >= 15
+
+
+def test_only_the_strip_that_was_used_stays_on_the_page(font):
+    """Strips tried and given up are painted over with the art again."""
+    # A high contrast limit: many grey strips are given up.
+    config = SyntheticConfig(side_strip_prob=1.0, furigana_prob=0.0, min_contrast=130)
+    for seed in range(40):
+        gray, mask, occupied = _page(value=60)            # unlike any strip
+        placed = place_side_text(gray, mask, occupied, CORPUS, [font], random.Random(seed), config)
+        if placed is None:
+            assert (gray == 60).all()
+            continue
+        box = placed[0]
+        rows = np.flatnonzero((gray != 60).any(axis=1))
+        above, below = box.y0 - rows[0], rows[-1] + 1 - box.y1
+        assert above == below and 6 <= above <= 24, seed       # one strip, text centred in it
 
 
 @pytest.mark.parametrize("title", [0.0, 1.0])
