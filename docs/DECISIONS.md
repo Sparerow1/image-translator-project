@@ -163,6 +163,9 @@ art or screentone.
     arrows, harder outlined styles, side-text columns and bigger crops;
   - the partial-mask rule fills dark backgrounds of outlined titles, so it
     needs a background check before it can be considered for the app.
+  - (2026-12-22, while checking the labels) laughter written out
+    (「ぶぁっはっはっ」) and 「サン カーン」 (a bell) count as sound
+    effects: no paint, no box, even where Manga109 boxed them.
 - **`training/detection/` grouped into folders by function (2026-12-21).**
   The user asked for it: `dataset/`, `synthetic/`, `testset/`, `model/`,
   `train/`, `evaluate/`. Rule it sets: put new detection modules in the

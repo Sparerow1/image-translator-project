@@ -9,23 +9,27 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-22 (D10: hard-case set built, waiting for the user's labels; partial-mask rule measured).*
+*Last updated 2026-12-22 (D10: hard-case set labelled — all 61 pages approved; scoring it is next).*
 
-- **Latest (2026-12-22), D10: hard-case set built; the user labels it
-  next.** 61 pages in `~/datasets/manga109-detector/hardset` (41 test-split
-  pages + 20 local sample pages) for what the gallery showed the detectors
-  miss: handwriting (thin, crooked strokes, notes with arrows), outlined /
-  two-tone titles, side and editorial text. Open with
-  `python -m training.detection review --set hardset`: `B` draws boxes,
-  `1`–`4` fill them (dark / light / outlined / local), then brush. Drafts
-  only from Manga109 dialogue boxes (no model output). **Next:** (1) the
-  user paints and approves the pages; (2) extend the erase check to count
-  all painted letters, not just dark ink (white letters are invisible to
-  it now); (3) score det-v3 and CTD on the hard set; (4) det-v4 synthetic
-  pages: handwriting with thin/crooked strokes and loose arrows, harder
-  outlined styles, side-text columns, bigger crops; (5) make the
-  partial-mask rule skip dark backgrounds. See the session log entry
-  "Hard-case set".
+- **Latest (2026-12-22), D10: hard-case set labelled; score it next.**
+  All 61 pages of `~/datasets/manga109-detector/hardset` are approved
+  (547 boxes, ~420 drawn by the user; 41 test-split pages + 20 local
+  sample pages): handwriting, outlined / two-tone titles, side and
+  editorial text. Labels: whole letters incl. outline; note arrows and
+  hearts are text; sound effects are not (no paint, no box). Backup from
+  before the final label fixes: `hardset-backup-2026-12-22-before-fixes/`.
+  **Next session, in order:**
+  1. extend the erase check to count every painted letter pixel, not only
+     dark ink (≤170): white letters and light bodies of outlined letters
+     are invisible to it now (`evaluate/erase_check.py`);
+  2. score det-v3 (`runs/det-v3/best.pt`) and CTD on `--split hardset`
+     (`evaluate` and `erase-check`); local GPU is enough, no pod;
+  3. det-v4 synthetic pages: handwriting with thin/crooked strokes, loose
+     arrows and hearts, harder outlined styles, side-text columns, bigger
+     crops; then train det-v4 on the pod and compare on the hard set;
+  4. make the partial-mask rule skip dark backgrounds (it filled the
+     black background of 牡丹).
+  See the session log entry "Hard-case set".
 - **D10 step 1 (2026-12-21): partial-mask erase rule
   measured** (session log "Partial-mask erase rule"). det-v3 + rule
   (ratio 0.2, dark 120) leaves 0.82 % ink vs CTD's 0.83 %, but erases
@@ -501,8 +505,24 @@ them were moved to `../image-translator-archive/training/`, which has since been
   `CLICK_PX` = 6 screen pixels, fills report what they added, and the page
   stays fitted on resize until the user zooms (the first page opened at
   ~8 % zoom). The fills themselves found the letters on the user's boxes
-  (e.g. 28,572 px dark on `HarukaRefrain__017_L`'s title). The 3 pages the
-  user approved so far were painted by hand in broad strokes.
+  (e.g. 28,572 px dark on `HarukaRefrain__017_L`'s title).- Those 3 hand-painted pages were sent back (`reopen`) and the user's two
+  accidental tiny boxes deleted; backup `review.before-reopen-2026-12-22.json`.
+- The user labelled and approved all 61 pages. Label check before scoring
+  (paint on paper far from ink; paint outside every box) found a few
+  spots, fixed with the user's OK (backup
+  `hardset-backup-2026-12-22-before-fixes/`):
+  - `HarukaRefrain__017_L`: two leftover strokes at the page edge removed;
+  - `ParaisoRoad__103_L`: 「久米宏」 nameplate repainted letter by letter
+    (frame left out) and given a box; handwritten note trimmed to the ink
+    under the brush (short bits of background hatching under the letters
+    remain); 「サン カーン」 removed as SFX (box and paint);
+  - `PrismHeart__089_L`: 「ぶぁっはっはっ」 removed as SFX (the user's call);
+  - `HealingPlanet__046_L`: brush halo around the big shout letters
+    trimmed.
+  White letters on dark bands, which looked like "paint on paper" to the
+  check, were correct.
+- Left for the next session: erase check for all painted letters, then
+  det-v3 vs CTD on the hard set (see "Start here").
 
 ### 2026-12-21 — Partial-mask erase rule (D10 step 1)
 
