@@ -19,7 +19,10 @@ decided lives in `docs/DECISIONS.md`.
   "Hard-case set results". **Next, in order:**
   1. det-v4 synthetic pages. **Done:** large lettering, page-edge text
      columns, pen-written notes with arrows and hearts (`--lettering-prob`,
-     `--side-text-prob`, `--note-prob`). **Left:** harder outlined and
+     `--side-text-prob`, `--note-prob`), with every letter readable; make them
+     with `hints-det-v3.jsonl`. Local gallery:
+     `~/datasets/manga109-detector/gallery-det-v4-pages/index.html`.
+     **Left:** harder outlined and
      two-tone styles; decide on bigger crops; then `PRESET=det-v4` in
      `training/runpod/setup.sh`;
   - **Open for the user:** about 25 brush blobs on ~8 hard-set pages cover
@@ -468,6 +471,18 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-22 — det-v4 pages: readable letters, det-v3 hints (D10)
+
+- The user asked for a gallery of the new pages, then for two fixes: letters
+  vanishing in black art (now checked letter by letter, `is_readable`) and
+  drawn text on unlabelled titles (new `hints-det-v3.jsonl`). Numbers:
+  `docs/features/detector-training-data.md`, "det-v4 additions".
+- First QA round failed on a missing side-text regression test; added with
+  tests for notes and strips (`904a833`). Second round passed: **632 tests**,
+  0 failed, 0 skipped; 90 pages with older settings byte-identical.
+- Open: some unlabelled text is still missed by the hints. Merging the
+  det-v1 and det-v3 lists is an option; check det-v1's extra regions first.
 
 ### 2026-12-22 — det-v4 pages: pen-written notes (D10)
 
