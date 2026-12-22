@@ -67,6 +67,21 @@ def test_cli_scores_ctd_with_and_without_the_rule(data_dir, monkeypatch, capsys)
     assert rule["boxes"] == off["boxes"] and rule["box_recall"] == off["box_recall"]
 
 
+def test_ctd_runs_once_in_this_process_before_the_pages(data_dir, monkeypatch):
+    # Regression: 13 workers downloading CTD's weights at once clashed on
+    # the same temp file. The weights must be fetched here, before workers start.
+    seen = []
+
+    class _Recording(_TopRowsCTD):
+        def detect_with_mask(self, image):
+            seen.append(image.size)
+            return super().detect_with_mask(image)
+
+    monkeypatch.setattr(erase_check, "make_ctd", _Recording)
+    result = erase_check.erase_check(None, data_dir, "val", limit=2)
+    assert seen[0] == (64, 64) and len(seen) == 1 + result["pages"]
+
+
 def test_cli_refuses_bad_rule_settings_and_two_detectors(data_dir, tmp_path, capsys):
     assert cli_main(["erase-check", "--ctd", "--data", str(data_dir),
                      "--partial-ratio", "1.5"]) == 2

@@ -302,6 +302,10 @@ def erase_check(checkpoint: Path | None, data_dir: Path, split: str = "val", *,
     rules = list(rules) or [OFF]
     base, records = split_records(Path(data_dir), split, limit)
     ctd = checkpoint is None
+    if ctd:
+        # Run CTD once here first: it downloads its weights on first use, and
+        # several workers downloading at once clash on the same temp file.
+        ctd_predictor()(np.full((64, 64), 255, np.uint8))
 
     def predictions() -> Iterator[tuple[PageRecord, np.ndarray | None, np.ndarray | None]]:
         if ctd:
