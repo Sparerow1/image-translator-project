@@ -9,9 +9,24 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-21 (D10: partial-mask erase rule measured; det-v3 trained; `training/detection/` reorganized).*
+*Last updated 2026-12-22 (D10: hard-case set built, waiting for the user's labels; partial-mask rule measured).*
 
-- **Latest (2026-12-21), D10 step 1 done: partial-mask erase rule
+- **Latest (2026-12-22), D10: hard-case set built; the user labels it
+  next.** 61 pages in `~/datasets/manga109-detector/hardset` (41 test-split
+  pages + 20 local sample pages) for what the gallery showed the detectors
+  miss: handwriting (thin, crooked strokes, notes with arrows), outlined /
+  two-tone titles, side and editorial text. Open with
+  `python -m training.detection review --set hardset`: `B` draws boxes,
+  `1`–`4` fill them (dark / light / outlined / local), then brush. Drafts
+  only from Manga109 dialogue boxes (no model output). **Next:** (1) the
+  user paints and approves the pages; (2) extend the erase check to count
+  all painted letters, not just dark ink (white letters are invisible to
+  it now); (3) score det-v3 and CTD on the hard set; (4) det-v4 synthetic
+  pages: handwriting with thin/crooked strokes and loose arrows, harder
+  outlined styles, side-text columns, bigger crops; (5) make the
+  partial-mask rule skip dark backgrounds. See the session log entry
+  "Hard-case set".
+- **D10 step 1 (2026-12-21): partial-mask erase rule
   measured** (session log "Partial-mask erase rule"). det-v3 + rule
   (ratio 0.2, dark 120) leaves 0.82 % ink vs CTD's 0.83 %, but erases
   3,990 art px/page vs 3,554: no setting beats CTD on both. The rule hardly
@@ -446,6 +461,39 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-22 — Hard-case set (D10)
+
+- The user reviewed the rule gallery: the detectors (det-v1 to det-v3)
+  are weak on handwriting fonts (thin or crooked strokes, e.g.
+  `PrismHeart__088_L`: many small handwritten notes and arrows have no
+  box), mask outlined/two-tone letters only in part
+  (`BurariTessenTorimonocho__056_R`: 7 title characters; the PrismHeart
+  title) and box long side-text columns only partly (sample page 130).
+  Found while checking: on 牡丹 (black letters, white outline, black
+  background) the partial-mask rule filled the whole black background,
+  so its 48 % → 0 % there is not a real win; Manga109 has no boxes for
+  that kind of text, so val and test-set scores can't see these failures.
+- The user chose: build a hard-case test set first (yes to all three
+  proposals: whole-letter masks incl. outline, side text counts, the user
+  paints ~60 pages). Drafts from Manga109 only plus a box + fill tool (no
+  det-v3/CTD output); arrows and hearts belonging to a note are text, SFX
+  are not. det-v4 must add handwriting-like synthetic text with thin and
+  crooked strokes, and random arrows.
+- Built: `build_hard_set`, box editing (`add_box`/`remove_box`/`box_at`),
+  fills (`fill_box`: dark, light, outlined = both polarities, local;
+  `clear_box`), `automask.polarity_letters`; review tool box mode (`B`,
+  drag/click, `1`–`4`, `X`, `Del`); `hardset` command, `review --set`,
+  `--split hardset`. QA passed (540 tests); its three minor notes
+  (missing pages file traceback, partial writes on a bad image, float box
+  corners) fixed with tests and re-checked.
+- Pages: ranked 1,886 test-split pages with det-v3 (unboxed text found,
+  failed auto masks, tall edge columns; ranking only), picked 41 by eye
+  from contact sheets (all 11 books; none in the 200-page test set) plus
+  sample pages 101, 102, 103, 105, 107, 109, 112, 113, 116, 117, 119, 121,
+  122, 124, 125, 126, 129, 130, 131, 132. 128 Manga109 boxes drafted, 22
+  flagged. Local only (Manga109 and the user's samples are never
+  committed).
 
 ### 2026-12-21 — Partial-mask erase rule (D10 step 1)
 

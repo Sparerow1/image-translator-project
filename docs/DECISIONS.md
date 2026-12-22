@@ -148,6 +148,21 @@ art or screentone.
   rule (ratio 0.2, dark 120) leaves 0.82 % ink vs CTD's 0.83 % but erases
   ~12 % more art; the rule hardly helps CTD. Whether to put the rule in
   the app (our detector only) is open.
+- **Hard-case set before det-v4 (2026-12-22).** After the rule gallery the
+  user found the detectors weak on handwriting fonts (thin, crooked
+  strokes; notes with arrows), outlined/two-tone titles and side text,
+  which Manga109's boxes (and so our scores) don't cover. Decided:
+  - build a ~60-page hand-checked hard-case set first (test-split pages
+    plus the user's local samples), so det-v4 can be measured;
+  - drafts only from Manga109 dialogue boxes plus a box + fill tool in the
+    review tool, never from model output;
+  - labels: whole letters including their outline; arrows and hearts that
+    belong to a note are text; sound effects are not; side and editorial
+    text counts as text (the app decides later whether to translate it);
+  - det-v4 adds synthetic handwriting with thin and crooked strokes, loose
+    arrows, harder outlined styles, side-text columns and bigger crops;
+  - the partial-mask rule fills dark backgrounds of outlined titles, so it
+    needs a background check before it can be considered for the app.
 - **`training/detection/` grouped into folders by function (2026-12-21).**
   The user asked for it: `dataset/`, `synthetic/`, `testset/`, `model/`,
   `train/`, `evaluate/`. Rule it sets: put new detection modules in the
