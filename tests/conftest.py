@@ -61,13 +61,15 @@ def make_font():
     """Factory writing a tiny TrueType font that draws only ``chars``.
 
     Each glyph is a filled bar of a different width, so every character
-    renders differently from the (empty) missing-glyph shape.
+    renders differently from the (empty) missing-glyph shape. ``vertical``
+    adds vertical metrics (one em per letter), which columns need to get
+    their real height.
     """
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.ttGlyphPen import TTGlyphPen
 
     def _make(path: Path, chars: str = TEST_CJK_CHARS + "Ag",
-              family: str = "Test Sans") -> Path:
+              family: str = "Test Sans", vertical: bool = False) -> Path:
         names = {char: f"uni{ord(char):04X}" for char in dict.fromkeys(chars)}
         order = [".notdef", *names.values()]
         glyphs = {}
@@ -87,6 +89,9 @@ def make_font():
         builder.setupGlyf(glyphs)
         builder.setupHorizontalMetrics({name: (1000, 0) for name in order})
         builder.setupHorizontalHeader(ascent=800, descent=-200)
+        if vertical:
+            builder.setupVerticalMetrics({name: (1000, 150) for name in order})
+            builder.setupVerticalHeader(ascent=500, descent=-500)
         builder.setupNameTable({"familyName": family, "styleName": "Regular"})
         builder.setupOS2()
         builder.setupPost()

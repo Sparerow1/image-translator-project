@@ -38,6 +38,16 @@ Options for det-v3 (all off by default, so older runs reproduce):
   drawn a little apart but inside the block's box;
 - ``title_prob``: one heading line in heavy or decorated fonts, often with
   furigana above it and sometimes in a drawn frame.
+
+Options for det-v4 (off by default as well). The random spots above rarely
+fit big letters (about a third of the blocks over 130 px were placed), so
+these two are placed first, anywhere they fit, and shrink until they do:
+
+- ``lettering_prob`` (per page): one block of large letters, 1-4 lines set
+  close together, like chapter titles and brush lettering;
+- ``side_text_prob`` (per page): one tall column along the left or right page
+  edge: a title in large letters or a long line of small editorial text,
+  on the art or on a white, grey or black strip.
 """
 
 from __future__ import annotations
@@ -122,6 +132,35 @@ class SyntheticConfig:
         ("decorated", 3.0), ("display", 3.0), ("mincho", 2.0), ("gothic", 2.0))
     title_furigana_prob: float = 0.5
     title_frame_prob: float = 0.4
+    lettering_prob: float = 0.0
+    """Chance a page gets one block of large lettering."""
+    lettering_font_px: tuple[int, int] = (72, 220)
+    lettering_lines: tuple[int, int] = (1, 4)
+    lettering_chars: tuple[int, int] = (2, 7)
+    """Characters per line of lettering."""
+    lettering_line_spacing: tuple[float, float] = (1.0, 1.3)
+    lettering_vertical_prob: float = 0.6
+    lettering_style_weights: tuple[float, ...] = (0.35, 0.3, 0.1, 0.05, 0.05, 0.03, 0.12)
+    """Letter style weights (see :data:`STYLES`) for lettering."""
+    lettering_font_weights: tuple[tuple[str, float], ...] = (
+        ("display", 3.0), ("handwriting", 2.5), ("mincho", 2.0), ("rounded", 1.5),
+        ("decorated", 1.0), ("gothic", 0.5))
+    side_text_prob: float = 0.0
+    """Chance a page gets one column of text along its left or right edge."""
+    side_title_prob: float = 0.5
+    """Chance side text is a title in large letters rather than small editorial text."""
+    side_title_font_px: tuple[int, int] = (48, 120)
+    side_editorial_font_px: tuple[int, int] = (14, 28)
+    side_height: tuple[float, float] = (0.3, 0.92)
+    """Height of side text as a share of the page height."""
+    side_edge_gap: tuple[float, float] = (0.0, 0.03)
+    """Gap between side text and the page edge, as a share of the page width."""
+    side_strip_prob: float = 0.6
+    """Chance side text sits on a drawn strip instead of the page itself."""
+    fit_tries: int = 8
+    """Attempts to fit lettering or side text (smaller, or in another style)."""
+    min_visible_share: float = 0.85
+    """Least share of lettering or side text that must stand out from the art under it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +211,8 @@ def _draw_layer(size: tuple[int, int], placements: list[tuple[tuple[float, float
 def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: bool,
                  style: str, rng: random.Random, furigana_prob: float = 0.0,
                  rotation: float = 0.0, mark: str = "", mark_gap: float = 0.0,
-                 furigana_above: bool = False) -> RenderedBlock:
+                 furigana_above: bool = False,
+                 line_spacing: tuple[float, float] = (1.25, 1.6)) -> RenderedBlock:
     """Draw ``lines`` as one text block and return its coverage maps.
 
     Vertical blocks run top to bottom, columns right to left (Japanese
@@ -185,6 +225,7 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
             column to the left (vertical) or after the first line
             (horizontal), ``mark_gap`` font sizes further away. It is part of
             the block and its text.
+        line_spacing: Range of the distance between lines, in font sizes.
 
     Raises:
         ValueError: for an unknown style or when nothing was drawn.
@@ -201,7 +242,7 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
         stroke_px = max(1, round(font_px * rng.uniform(0.06, 0.16)))
     if style in ("hollow", *PATTERN_STYLES):
         stroke_px = max(1, round(font_px * 0.05))
-    step = round(font_px * rng.uniform(1.25, 1.6))
+    step = round(font_px * rng.uniform(*line_spacing))
     longest = max(len(line) for line in lines)
     pad = stroke_px + small_px + 4
     gap = round(font_px * mark_gap)
@@ -326,6 +367,23 @@ def is_visible(background: np.ndarray, block: RenderedBlock,
     return abs(mean - block.stroke_value) >= config.min_contrast
 
 
+def visible_share(background: np.ndarray, block: RenderedBlock, blur_px: float,
+                  config: SyntheticConfig) -> float:
+    """Share of ``block``'s outermost colour that stands out from the art under it.
+
+    :func:`is_visible` compares averages, so big black letters lying half on
+    black hair pass it. Here each pixel is compared with the background
+    around it, blurred by ``blur_px`` so screentone dots count as grey.
+    """
+    outer = block.stroke > 0.5
+    if block.stroke_value != block.fill_value:
+        outer &= block.fill <= 0.5      # the outline is what borders the art
+    if not outer.any():
+        return 0.0
+    around = cv2.GaussianBlur(background.astype(np.float32), (0, 0), max(1.0, blur_px))
+    return float((np.abs(around[outer] - block.stroke_value) >= config.min_contrast).mean())
+
+
 def draw_bubble(gray: np.ndarray, footprint: Box, rng: random.Random) -> None:
     """Draw a white speech bubble (black border) filling ``footprint``."""
     center = ((footprint.x0 + footprint.x1) // 2, (footprint.y0 + footprint.y1) // 2)
@@ -374,6 +432,24 @@ def find_free_spot(occupied: np.ndarray, size: tuple[int, int], rng: random.Rand
     return None
 
 
+def find_any_free_spot(occupied: np.ndarray, size: tuple[int, int],
+                       rng: random.Random) -> tuple[int, int] | None:
+    """Like :func:`find_free_spot`, but finds a spot whenever there is one.
+
+    Every position is checked, and one of the free ones is picked at random.
+    """
+    h, w = size
+    if h > occupied.shape[0] or w > occupied.shape[1]:
+        return None
+    total = cv2.integral(occupied.astype(np.uint8))
+    used = total[h:, w:] - total[:-h, w:] - total[h:, :-w] + total[:-h, :-w]
+    free = np.flatnonzero(used == 0)
+    if free.size == 0:
+        return None
+    y, x = divmod(int(free[rng.randrange(free.size)]), used.shape[1])
+    return x, y
+
+
 def degrade(gray: np.ndarray, rng: random.Random, config: SyntheticConfig) -> np.ndarray:
     """Blur a little and re-encode as JPEG so drawn text looks scanned like the page."""
     if rng.random() < config.blur_prob:
@@ -398,15 +474,146 @@ def _weighted_font(fonts: list[Path], rng: random.Random,
 
 
 def _choose_style(rng: random.Random, config: SyntheticConfig) -> str:
-    if len(config.style_weights) > len(STYLES):
-        raise ValueError(f"style_weights has {len(config.style_weights)} weights; "
+    return _weighted_style(rng, config.style_weights)
+
+
+def _weighted_style(rng: random.Random, weights: tuple[float, ...]) -> str:
+    if len(weights) > len(STYLES):
+        raise ValueError(f"style_weights has {len(weights)} weights; "
                          f"there are {len(STYLES)} styles")
-    return rng.choices(STYLES[:len(config.style_weights)], weights=config.style_weights)[0]
+    return rng.choices(STYLES[:len(weights)], weights=weights)[0]
 
 
 def _ending(charset: frozenset[str], choices: tuple[str, ...], rng: random.Random) -> str:
     usable = [c for c in choices if all(ch in charset for ch in c)]
     return rng.choice(usable) if usable else ""
+
+
+def _long_text(corpus: list[str], charset: frozenset[str], length: int,
+               rng: random.Random) -> str:
+    """``length`` drawable characters joined from random corpus lines (may be fewer)."""
+    text = ""
+    for _ in range(50):
+        if len(text) >= length:
+            break
+        text += usable_text(rng.choice(corpus), charset)
+    return text[:length]
+
+
+def _other_style(style: str) -> str:
+    """The style to try when ``style`` doesn't stand out: plain <-> outlined."""
+    return "outlined" if style == "plain" else "plain"
+
+
+def place_lettering(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
+                    corpus: list[str], fonts: list[Path], rng: random.Random,
+                    config: SyntheticConfig) -> tuple[Box, str] | None:
+    """Draw one block of large lettering where it fits (det-v4).
+
+    The letters shrink by 15 % when they fit nowhere, but not below
+    ``lettering_font_px``'s minimum; where they don't stand out from the art
+    they switch between plain and outlined. Updates ``gray``, ``mask`` and
+    ``occupied`` in place.
+
+    Returns:
+        The block's box and text, or ``None`` if it fits nowhere.
+    """
+    font_path = _weighted_font(fonts, rng, config.lettering_font_weights)
+    per_line = rng.randint(*config.lettering_chars)
+    count = rng.randint(*config.lettering_lines)
+    text = _long_text(corpus, font_charset(font_path), per_line * count, rng)
+    if not text:
+        return None
+    lines = wrap(text, per_line, count)
+    style = _weighted_style(rng, config.lettering_style_weights)
+    vertical = rng.random() < config.lettering_vertical_prob
+    rotation = rng.uniform(-config.rotation_deg, config.rotation_deg) \
+        if rng.random() < config.rotation_prob else 0.0
+    smallest = config.lettering_font_px[0]
+    font_px = rng.randint(*config.lettering_font_px)
+    for _ in range(config.fit_tries):
+        block = render_block(lines, font_path, font_px, vertical=vertical, style=style, rng=rng,
+                             rotation=rotation, line_spacing=config.lettering_line_spacing)
+        h, w = block.stroke.shape
+        panel = style == "panel"
+        pad = config.margin_px + (round(font_px * 0.4) if panel else 0)
+        spot = find_any_free_spot(occupied, (h + 2 * pad, w + 2 * pad), rng)
+        if spot is not None:
+            x, y = spot[0] + pad, spot[1] + pad
+            if panel or visible_share(gray[y:y + h, x:x + w], block, font_px * 0.1,
+                                      config) >= config.min_visible_share:
+                area = Box(spot[0], spot[1], x + w + pad, y + h + pad)
+                occupied[area.y0:area.y1, area.x0:area.x1] = True
+                if panel:   # a plain box: draw_panel's oval would cut off the corners
+                    gray[area.y0:area.y1, area.x0:area.x1] = rng.randint(0, 40)
+                return composite(gray, mask, block, x, y), block.text
+            style = _other_style(style)
+        elif font_px == smallest:
+            return None
+        else:
+            font_px = max(smallest, round(font_px * 0.85))
+    return None
+
+
+def place_side_text(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
+                    corpus: list[str], fonts: list[Path], rng: random.Random,
+                    config: SyntheticConfig) -> tuple[Box, str] | None:
+    """Draw one tall column of text along the left or right page edge (det-v4).
+
+    Either a title (large letters) or a long line of small editorial text,
+    drawn on the page itself or on a white, grey or black strip that reaches
+    the page edge. Each failed attempt tries the other edge with a column
+    15 % shorter; text that doesn't stand out from the art switches between
+    plain and outlined. Updates ``gray``, ``mask`` and ``occupied`` in place.
+
+    Returns:
+        The block's box and text, or ``None`` if it fits at neither edge.
+    """
+    page_h, page_w = gray.shape
+    title = rng.random() < config.side_title_prob
+    if title:
+        font_path = _weighted_font(fonts, rng, config.lettering_font_weights)
+        font_px = rng.randint(*config.side_title_font_px)
+    else:
+        font_path = pick_font(fonts, rng, config)
+        font_px = rng.randint(*config.side_editorial_font_px)
+    strip = rng.choice(("white", "grey", "black")) \
+        if rng.random() < config.side_strip_prob else ""
+    style = {"white": "plain", "black": "panel"}.get(strip) \
+        or rng.choice(("plain", "outlined", "inverted"))
+    height = page_h * rng.uniform(*config.side_height)
+    gap = round(page_w * rng.uniform(*config.side_edge_gap))
+    text = _long_text(corpus, font_charset(font_path), max(2, int(height / font_px)), rng)
+    right = rng.random() < 0.5
+    for _ in range(config.fit_tries):
+        if len(text) < 2:
+            return None
+        block = render_block([text], font_path, font_px, vertical=True, style=style, rng=rng,
+                             furigana_prob=config.furigana_prob if title else 0.0)
+        h, w = block.stroke.shape
+        pad = max(config.margin_px, round(font_px * 0.2))
+        x0 = page_w - gap - w - pad if right else 0
+        x1 = page_w if right else gap + w + pad
+        if 0 <= x0 and x1 <= page_w and h + 2 * pad <= page_h:
+            spot = find_any_free_spot(occupied[:, x0:x1], (h + 2 * pad, x1 - x0), rng)
+            if spot is not None:
+                y = spot[1] + pad
+                area = (slice(spot[1], y + h + pad), slice(x0, x1))
+                under = gray[area].copy()
+                if strip:
+                    gray[area] = {"white": rng.randint(240, 255), "grey": rng.randint(110, 200),
+                                  "black": rng.randint(0, 40)}[strip]
+                x = x0 + pad if right else gap
+                if strip and is_visible(gray[y:y + h, x:x + w], block, config) or (
+                        not strip and visible_share(gray[y:y + h, x:x + w], block, font_px * 0.1,
+                                                    config) >= config.min_visible_share):
+                    occupied[area] = True
+                    return composite(gray, mask, block, x, y), block.text
+                gray[area] = under
+                style = _other_style(style)
+        right = not right
+        text = text[:int(len(text) * 0.85)]
+    return None
 
 
 def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
@@ -432,6 +639,14 @@ def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
         occupied[y0:y1, x0:x1] = True
     boxes: list[Box] = []
     texts: list[str] = []
+    # Placed first, while there is room; nothing is drawn from rng when off.
+    for prob, place in ((config.side_text_prob, place_side_text),
+                        (config.lettering_prob, place_lettering)):
+        if prob > 0 and rng.random() < prob:
+            placed = place(gray, mask, occupied, corpus, fonts, rng, config)
+            if placed:
+                boxes.append(placed[0])
+                texts.append(placed[1])
     for _ in range(rng.randint(*config.blocks)):
         # Only draw for the det-v3 kinds when they are on, so older settings
         # make exactly the pages they made before.

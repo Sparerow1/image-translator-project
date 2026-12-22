@@ -69,6 +69,10 @@ def _parser() -> argparse.ArgumentParser:
                            help="share of blocks drawn as big slanted shouts")
     synthetic.add_argument("--title-prob", type=float, default=0.0,
                            help="share of blocks drawn as title lines")
+    synthetic.add_argument("--lettering-prob", type=float, default=0.0,
+                           help="share of pages with a block of large lettering (1-4 lines)")
+    synthetic.add_argument("--side-text-prob", type=float, default=0.0,
+                           help="share of pages with a tall text column at the page edge")
 
     hints = commands.add_parser("hints", help="ignore regions + hard pages from a checkpoint")
     hints.add_argument("--checkpoint", type=Path, required=True)
@@ -221,6 +225,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         config = SyntheticConfig(font_style_weights=weights, big_text_prob=args.big_text_prob,
                                  shout_prob=args.shout_prob, title_prob=args.title_prob,
+                                 lettering_prob=args.lettering_prob,
+                                 side_text_prob=args.side_text_prob,
                                  **({"style_weights": fills} if fills else {}))
         blocks = make_synthetic_set(args.out, args.out, args.count, fonts,
                                     split=args.split, seed=args.seed, workers=args.workers,
