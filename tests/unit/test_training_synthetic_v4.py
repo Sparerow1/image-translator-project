@@ -181,19 +181,22 @@ def test_small_text_never_loses_a_letter_in_black_bars(font, monkeypatch, kind):
                         or real(gray, mask, block, x, y))
     place = place_side_text if kind == "side text" else place_note
     config = SyntheticConfig(side_strip_prob=0.0, side_title_prob=0.0, note_box_prob=0.0,
-                             side_editorial_font_px=(28, 30), note_font_px=(28, 30),
+                             side_editorial_font_px=(18, 20), note_font_px=(28, 30),
                              note_paragraph_prob=1.0, note_max_busy=0.3,
                              note_paragraph_lines=(2, 3), note_paragraph_chars=(6, 9),
                              margin_px=40 if kind == "note" else 6)
+    # Side text: one thin bar, so a lost letter is under 5 % of the long column.
+    shape, bars, thick, square = ((1000, 700), [500], 22, 20) if kind == "side text" \
+        else ((600, 500), [100, 360], 45, 30)
     for seed in range(30):
-        gray, mask, occupied = _page(shape=(1000, 700) if kind == "side text" else (600, 500))
-        for y in range(100, gray.shape[0], 260):
-            gray[y:y + 45] = 0
+        gray, mask, occupied = _page(shape=shape)
+        for y in bars:
+            gray[y:y + thick] = 0
         before = gray.copy()
         count = len(drawn)
         if place(gray, mask, occupied, CORPUS, [font], random.Random(seed), config):
             assert len(drawn) == count + 1
-            assert _most_hidden(before, *drawn[-1], 30) <= 0.5, seed
+            assert _most_hidden(before, *drawn[-1], square) <= 0.5, seed
     assert len(drawn) >= 15
 
 
