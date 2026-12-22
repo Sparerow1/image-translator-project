@@ -10,7 +10,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication
 
 from training.detection.dataset.automask import BACKGROUND, TEXT
@@ -381,3 +382,16 @@ def test_the_page_refits_on_resize_until_the_user_zooms(qtbot, hard_set):
     win.go_to_next_pending()
     win.go(win.index)                                  # loading a page fits it again
     assert win.canvas._auto_fit and fill_share() > 0.9
+
+
+def test_a_wheel_zoom_stops_the_auto_fit(qtbot, hard_set):
+    win = _open(qtbot, hard_set.root)
+    centre = QPointF(win.canvas.viewport().rect().center())
+    wheel = QWheelEvent(centre, win.canvas.mapToGlobal(centre), QPoint(0, 0), QPoint(0, 120),
+                        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                        Qt.ScrollPhase.NoScrollPhase, False)
+    QApplication.sendEvent(win.canvas.viewport(), wheel)
+    zoomed = win.canvas.transform().m11()
+    win.resize(500, 600)
+    qtbot.wait(50)
+    assert win.canvas.transform().m11() == pytest.approx(zoomed)

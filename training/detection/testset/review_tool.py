@@ -105,9 +105,9 @@ class MaskCanvas(QGraphicsView):
         self._band: QGraphicsRectItem | None = None
         self._band_from: QPointF | None = None
         self._press_at: QPointF | None = None
+        """Where the box-mode press happened, in view (screen) coordinates."""
         self._auto_fit = True
         """Re-fit the page when the view resizes, until the user zooms or pans."""
-        """Where the box-mode press happened, in view (screen) coordinates."""
         self.box_mode = False
         """When on, left-drag draws a box and a click selects one."""
         self.on_box_drawn: Callable[[int, int, int, int], None] | None = None
