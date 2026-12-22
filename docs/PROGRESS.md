@@ -17,11 +17,15 @@ decided lives in `docs/DECISIONS.md`.
   page). det-v3's weak spot is partial masks on big lettering, CTD's is
   whole missed blocks. Table: `docs/features/detector-training.md`,
   "Hard-case set results". **Next, in order:**
-  1. det-v4 synthetic pages. **Done:** large lettering and page-edge text
-     columns (`--lettering-prob`, `--side-text-prob`). **Left:** handwriting
-     with thin/crooked strokes, loose arrows and hearts; harder outlined and
+  1. det-v4 synthetic pages. **Done:** large lettering, page-edge text
+     columns, pen-written notes with arrows and hearts (`--lettering-prob`,
+     `--side-text-prob`, `--note-prob`). **Left:** harder outlined and
      two-tone styles; decide on bigger crops; then `PRESET=det-v4` in
      `training/runpod/setup.sh`;
+  - **Open for the user:** about 25 brush blobs on ~8 hard-set pages cover
+    whole letters instead of their ink (e.g. `PrismHeart__089_L`). Trim them
+    (backup first) and re-score det-v3 and CTD before scoring det-v4? At
+    most 3 % of the labelled pixels;
   2. train det-v4 on the pod and compare on the hard set (`evaluate`,
      `erase-check`, `--split hardset`; baseline JSON in
      `runs/det-v3/erase/hardset-*.json`);
@@ -464,6 +468,17 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-22 — det-v4 pages: pen-written notes (D10)
+
+- New `synthetic/handwriting.py` and `--note-prob`; details in
+  `docs/features/detector-training-data.md`, "det-v4 additions".
+- First QA round failed on the white note box drawn 2 px outside its space;
+  it also found that tilting blurred thin strokes out of the mask (54.5 % of
+  the ink labelled at worst, now at least 75 %). Fixed (`094062c`), second
+  round passed: **625 tests**, 0 failed, 0 skipped; older settings identical.
+- Optional, from QA: tests that the tilt is passed on and doesn't clip; make
+  `test_notes_keep_off_line_art` check the busy share instead of a position.
 
 ### 2026-12-22 — det-v4 pages: large lettering and side columns (D10)
 
