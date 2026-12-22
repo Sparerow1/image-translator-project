@@ -11,14 +11,22 @@ A small PySide6 window to check and correct test-page masks:
 - ``A`` approves the page (saves it) and jumps to the next page that is not
   approved yet; ``U`` jumps there without approving; ``N``/``P`` step to the
   next/previous page in order, approved or not;
-  ``Ctrl+Z`` undoes the last stroke; ``Ctrl+S`` saves.
+  ``Ctrl+Z`` undoes the last stroke; ``Ctrl+S`` saves;
+- every box of the page has a thin yellow frame. ``B`` (Boxes) switches
+  left-drag to drawing a new box; a click selects the smallest box under
+  it (cyan). For the selected box: ``1`` fills dark letters, ``2`` light
+  letters, ``3`` both (letters with a contrasting outline, whole), ``4``
+  letters by local threshold (all add to the paint and can be undone),
+  ``X`` clears its paint, ``Del`` deletes the box (its paint stays). New
+  boxes are saved at once.
 
-Run with ``python -m training.detection review <testset folder>``.
+Run with ``python -m training.detection review [--set testset|hardset]``.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 import cv2
@@ -37,7 +45,18 @@ from PySide6.QtWidgets import (
 
 from ..dataset.automask import BACKGROUND, IGNORE, TEXT
 from ..dataset.export import read_gray, write_image
-from .core import ReviewStatus, TestSet
+from ..dataset.manga109 import Box
+from .core import (
+    MIN_BOX_PX,
+    FillMethod,
+    ReviewStatus,
+    TestSet,
+    add_box,
+    box_at,
+    clear_box,
+    fill_box,
+    remove_box,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +93,15 @@ class MaskCanvas(QGraphicsView):
         self.scene().addItem(self._page_item)
         self.scene().addItem(self._mask_item)
         self._frames: list[QGraphicsRectItem] = []
+        """Orange frames of the flagged boxes."""
+        self._box_items: list[QGraphicsRectItem] = []
+        """Thin frames of every box (the selected one cyan)."""
+        self._band: QGraphicsRectItem | None = None
+        self._band_from: QPointF | None = None
+        self.box_mode = False
+        """When on, left-drag draws a box and a click selects one."""
+        self.on_box_drawn: Callable[[int, int, int, int], None] | None = None
+        self.on_box_clicked: Callable[[float, float], None] | None = None
         self.mask: np.ndarray | None = None
         self.brush = 4
         self.erase_mode = False
@@ -90,17 +118,39 @@ class MaskCanvas(QGraphicsView):
         self._undo.clear()
         self.dirty = False
         self._page_item.setPixmap(QPixmap.fromImage(gray_to_qimage(gray)))
-        for frame in self._frames:
-            self.scene().removeItem(frame)
-        self._frames = []
-        pen = QPen(QColor(255, 140, 0), 3)
-        for x0, y0, x1, y1 in flagged:
-            frame = self.scene().addRect(x0, y0, x1 - x0, y1 - y0, pen)
-            self._frames.append(frame)
+        self.show_flagged(flagged)
         self.scene().setSceneRect(0, 0, gray.shape[1], gray.shape[0])
         self._refresh()
         self.resetTransform()
         self.fitInView(self.scene().sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def show_flagged(self, flagged: list[list[int]]) -> None:
+        """Replace the orange frames with frames around ``flagged`` boxes."""
+        for frame in self._frames:
+            self.scene().removeItem(frame)
+        pen = QPen(QColor(255, 140, 0), 3)
+        self._frames = [self.scene().addRect(x0, y0, x1 - x0, y1 - y0, pen)
+                        for x0, y0, x1, y1 in flagged]
+
+    def show_boxes(self, boxes: list[list[int]], selected: int | None = None) -> None:
+        """Draw a thin frame around every box; the ``selected`` one in cyan."""
+        for item in self._box_items:
+            self.scene().removeItem(item)
+        self._box_items = []
+        for i, (x0, y0, x1, y1) in enumerate(boxes):
+            pen = QPen(QColor(0, 200, 255) if i == selected else QColor(230, 200, 0),
+                       3 if i == selected else 1)
+            pen.setCosmetic(True)
+            self._box_items.append(self.scene().addRect(x0, y0, x1 - x0, y1 - y0, pen))
+
+    def set_mask(self, mask: np.ndarray) -> None:
+        """Replace the mask (e.g. after a fill), keeping the old one for undo."""
+        if self.mask is not None:
+            self._undo.append(self.mask.copy())
+            del self._undo[:-_UNDO_LIMIT]
+        self.mask = mask
+        self.dirty = True
+        self._refresh()
 
     def toggle_mask(self) -> None:
         self._mask_item.setVisible(not self._mask_item.isVisible())
@@ -134,6 +184,12 @@ class MaskCanvas(QGraphicsView):
         if event.button() == Qt.MouseButton.MiddleButton:
             self._pan_from = event.position()
             return
+        if self.box_mode and event.button() == Qt.MouseButton.LeftButton:
+            self._band_from = self.mapToScene(event.position().toPoint())
+            pen = QPen(QColor(0, 200, 255), 2, Qt.PenStyle.DashLine)
+            pen.setCosmetic(True)
+            self._band = self.scene().addRect(self._band_from.x(), self._band_from.y(), 0, 0, pen)
+            return
         if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton) \
                 and self.mask is not None:
             self._undo.append(self.mask.copy())
@@ -154,6 +210,12 @@ class MaskCanvas(QGraphicsView):
             self.verticalScrollBar().setValue(
                 self.verticalScrollBar().value() - round(delta.y()))
             return
+        if self._band is not None and self._band_from is not None:
+            point = self.mapToScene(event.position().toPoint())
+            start = self._band_from
+            self._band.setRect(min(start.x(), point.x()), min(start.y(), point.y()),
+                               abs(point.x() - start.x()), abs(point.y() - start.y()))
+            return
         if self._painting is not None and self._last is not None:
             point = self.mapToScene(event.position().toPoint())
             self.paint_line(self._last, point, self._painting)
@@ -162,6 +224,18 @@ class MaskCanvas(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
+        if self._band is not None and self._band_from is not None:
+            start, end = self._band_from, self.mapToScene(event.position().toPoint())
+            self.scene().removeItem(self._band)
+            self._band, self._band_from = None, None
+            x0, x1 = sorted((round(start.x()), round(end.x())))
+            y0, y1 = sorted((round(start.y()), round(end.y())))
+            if x1 - x0 >= MIN_BOX_PX and y1 - y0 >= MIN_BOX_PX:
+                if self.on_box_drawn:
+                    self.on_box_drawn(x0, y0, x1, y1)
+            elif self.on_box_clicked:
+                self.on_box_clicked(end.x(), end.y())
+            return
         self._painting = None
         self._last = None
         self._pan_from = None
@@ -176,7 +250,12 @@ class ReviewWindow(QMainWindow):
         self.test_set = test_set
         self.ids = [record.id for record in test_set.records]
         self.canvas = MaskCanvas(self)
+        self.canvas.on_box_drawn = self._box_drawn
+        self.canvas.on_box_clicked = self._box_clicked
         self.setCentralWidget(self.canvas)
+        self.selected: int | None = None
+        """Index of the selected box on the current page."""
+        self._gray: np.ndarray | None = None
         self.status_label = QLabel()
         self.statusBar().addWidget(self.status_label)
         toolbar = QToolBar("Review", self)
@@ -186,6 +265,11 @@ class ReviewWindow(QMainWindow):
         self.eraser_action.setShortcut(QKeySequence("E"))
         self.eraser_action.toggled.connect(self.set_erase_mode)
         toolbar.addAction(self.eraser_action)
+        self.box_action = QAction("Boxes (B)", self)
+        self.box_action.setCheckable(True)
+        self.box_action.setShortcut(QKeySequence("B"))
+        self.box_action.toggled.connect(self.set_box_mode)
+        toolbar.addAction(self.box_action)
         for text, keys, slot in (
             ("Previous (P)", "P", lambda: self.go(self.index - 1)),
             ("Next (N)", "N", lambda: self.go(self.index + 1)),
@@ -196,6 +280,12 @@ class ReviewWindow(QMainWindow):
             ("Brush + (])", "]", lambda: self.set_brush(self.canvas.brush + 1)),
             ("Undo", QKeySequence.StandardKey.Undo, self.canvas.undo),
             ("Save", QKeySequence.StandardKey.Save, self.save),
+            ("Fill dark (1)", "1", lambda: self.fill(FillMethod.DARK)),
+            ("Fill light (2)", "2", lambda: self.fill(FillMethod.LIGHT)),
+            ("Fill outlined (3)", "3", lambda: self.fill(FillMethod.OUTLINED)),
+            ("Fill local (4)", "4", lambda: self.fill(FillMethod.LOCAL)),
+            ("Clear box (X)", "X", self.clear_selected),
+            ("Delete box (Del)", QKeySequence.StandardKey.Delete, self.delete_selected),
         ):
             action = QAction(text, self)
             action.setShortcut(QKeySequence(keys))
@@ -225,7 +315,10 @@ class ReviewWindow(QMainWindow):
         review = self.test_set.reviews[self.page_id]
         gray = read_gray(self.test_set.image_path(self.page_id))
         mask = read_gray(self.test_set.mask_path(self.page_id))
+        self._gray = gray
+        self.selected = None
         self.canvas.load(gray, mask, [record.boxes[i] for i in review.flagged])
+        self.canvas.show_boxes(record.boxes)
         self._update_status()
 
     def save(self) -> None:
@@ -276,6 +369,62 @@ class ReviewWindow(QMainWindow):
             self.eraser_action.setChecked(on)
         self._update_status()
 
+    def set_box_mode(self, on: bool) -> None:
+        """Make left-drag draw boxes (``on``) or paint; kept when changing pages."""
+        self.canvas.box_mode = on
+        if self.box_action.isChecked() != on:
+            self.box_action.setChecked(on)
+        self._update_status()
+
+    def select(self, index: int | None) -> None:
+        """Select box ``index`` of the current page (``None``: no selection)."""
+        self.selected = index
+        self.canvas.show_boxes(self.test_set.record(self.page_id).boxes, index)
+        self._update_status()
+
+    def fill(self, method: FillMethod) -> None:
+        """Add the letters ``method`` finds in the selected box to the paint."""
+        box = self._selected_box()
+        if box is not None and self.canvas.mask is not None and self._gray is not None:
+            self.canvas.set_mask(fill_box(self._gray, self.canvas.mask, box, method))
+
+    def clear_selected(self) -> None:
+        """Erase the paint in and around the selected box (not in other boxes)."""
+        box = self._selected_box()
+        if box is not None and self.canvas.mask is not None:
+            others = [Box(*b) for i, b in enumerate(self.test_set.record(self.page_id).boxes)
+                      if i != self.selected]
+            self.canvas.set_mask(clear_box(self.canvas.mask, box, others))
+
+    def delete_selected(self) -> None:
+        """Delete the selected box (its paint stays) and save the page's boxes."""
+        if self.selected is None:
+            self.statusBar().showMessage("Select a box first (B, then click it)", 4000)
+            return
+        remove_box(self.test_set, self.page_id, self.selected)
+        self.test_set.save()
+        record, review = self.test_set.record(self.page_id), self.test_set.reviews[self.page_id]
+        self.canvas.show_flagged([record.boxes[i] for i in review.flagged])
+        self.select(None)
+
+    def _selected_box(self) -> Box | None:
+        if self.selected is None:
+            self.statusBar().showMessage("Select a box first (B, then click it)", 4000)
+            return None
+        return Box(*self.test_set.record(self.page_id).boxes[self.selected])
+
+    def _box_drawn(self, x0: int, y0: int, x1: int, y1: int) -> None:
+        try:
+            index = add_box(self.test_set, self.page_id, Box(x0, y0, x1, y1))
+        except ValueError as error:
+            self.statusBar().showMessage(str(error), 4000)
+            return
+        self.test_set.save()
+        self.select(index)
+
+    def _box_clicked(self, x: float, y: float) -> None:
+        self.select(box_at(self.test_set.record(self.page_id).boxes, x, y))
+
     def set_brush(self, size: int) -> None:
         self.canvas.brush = min(MAX_BRUSH, max(MIN_BRUSH, size))
         self._update_status()
@@ -293,13 +442,16 @@ class ReviewWindow(QMainWindow):
             f"{self.index + 1}/{len(self.ids)}  {self.page_id}  [{review.status.value}]"
             f"  flagged boxes: {len(review.flagged)}  brush: {self.canvas.brush}px"
             f"  {'ERASING' if self.canvas.erase_mode else 'painting'}"
+            f"{'  BOX MODE' if self.canvas.box_mode else ''}"
+            f"  boxes: {len(self.test_set.record(self.page_id).boxes)}"
+            f"{'' if self.selected is None else f' (selected {self.selected + 1})'}"
             f"  |  approved {counts['approved']}, checked {counts['checked']},"
             f" draft {counts['draft']}")
-        self.setWindowTitle(f"Test-set review — {self.page_id}")
+        self.setWindowTitle(f"Review ({self.test_set.root.name}) — {self.page_id}")
 
 
 def run(root: Path) -> int:
-    """Open the review window for the test set in ``root``."""
+    """Open the review window for the test set (or hard-case set) in ``root``."""
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])

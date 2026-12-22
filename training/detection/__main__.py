@@ -7,7 +7,8 @@ Usage (from the repo root)::
     python -m training.detection hints    --checkpoint RUN/best.pt --hints FILE [--manga109 ZIP]
     python -m training.detection synthetic --count 20000 [--out DIR] [--hints FILE] ...
     python -m training.detection testset  [--count 200] [--out DIR]
-    python -m training.detection review   [--out DIR]
+    python -m training.detection review   [--out DIR] [--set testset|hardset]
+    python -m training.detection hardset  --pages IDS.json [--images PNG ...] [--out DIR]
     python -m training.detection train    --run RUN [--data DIR] [--epochs 30] ...
     python -m training.detection evaluate --checkpoint RUN/best.pt [--split val]
     python -m training.detection erase-check --checkpoint RUN/best.pt [--split val] ...
@@ -30,6 +31,7 @@ from pathlib import Path
 from .synthetic.fonts import DEFAULT_FONT_DIR, download_fonts, find_fonts
 
 DEFAULT_OUT = Path.home() / "datasets" / "manga109-detector"
+SPLITS = ["train", "val", "test", "testset", "hardset"]
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -88,8 +90,17 @@ def _parser() -> argparse.ArgumentParser:
     testset.add_argument("--count", type=int, default=200)
     testset.add_argument("--seed", type=int, default=0)
 
+    hardset = commands.add_parser("hardset", help="draft the hard-case set from chosen pages")
+    hardset.add_argument("--pages", type=Path, required=True,
+                         help="JSON list of test-split page ids")
+    hardset.add_argument("--images", type=Path, nargs="*", default=[],
+                         help="outside page images to add (no boxes)")
+    hardset.add_argument("--out", type=Path, default=DEFAULT_OUT)
+
     review = commands.add_parser("review", help="open the test-set review tool")
     review.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    review.add_argument("--set", default="testset", choices=["testset", "hardset"],
+                        help="which review folder under --out to open")
 
     train = commands.add_parser("train", help="train the detector (resumes RUN/last.pt)")
     train.add_argument("--run", type=Path, required=True, help="folder for this run")
@@ -120,7 +131,7 @@ def _parser() -> argparse.ArgumentParser:
     evaluate = commands.add_parser("evaluate", help="score a checkpoint")
     evaluate.add_argument("--checkpoint", type=Path, required=True)
     evaluate.add_argument("--data", type=Path, default=DEFAULT_OUT)
-    evaluate.add_argument("--split", default="val", choices=["train", "val", "test", "testset"])
+    evaluate.add_argument("--split", default="val", choices=SPLITS)
     evaluate.add_argument("--limit", type=int, help="score only this many pages")
     evaluate.add_argument("--device", default="cpu")
 
@@ -130,7 +141,7 @@ def _parser() -> argparse.ArgumentParser:
     source.add_argument("--ctd", action="store_true",
                         help="score CTD at the app's settings instead (CPU, one per worker)")
     erase.add_argument("--data", type=Path, default=DEFAULT_OUT)
-    erase.add_argument("--split", default="val", choices=["train", "val", "test", "testset"])
+    erase.add_argument("--split", default="val", choices=SPLITS)
     erase.add_argument("--box-threshold", type=float, default=0.3)
     erase.add_argument("--mask-threshold", type=float, default=0.5)
     erase.add_argument("--limit", type=int, help="score only this many pages")
@@ -247,10 +258,22 @@ def main(argv: list[str] | None = None) -> int:
         flagged = sum(len(review.flagged) for review in test_set.reviews.values())
         print(f"{len(test_set.records)} test pages, {flagged} boxes flagged for checking "
               f"in {test_set.root}")
+    elif args.command == "hardset":
+        from .testset.core import build_hard_set
+
+        try:
+            page_ids = json.loads(args.pages.read_text(encoding="utf-8"))
+            hard_set = build_hard_set(args.out, page_ids, args.images)
+        except (FileExistsError, KeyError, ValueError) as error:
+            print(f"hardset: {error}", file=sys.stderr)
+            return 2
+        flagged = sum(len(review.flagged) for review in hard_set.reviews.values())
+        print(f"{len(hard_set.records)} hard-case pages, {flagged} boxes flagged for checking "
+              f"in {hard_set.root}")
     elif args.command == "review":
         from .testset.review_tool import run
 
-        return run(args.out / "testset")
+        return run(args.out / args.set)
     elif args.command == "train":
         from dataclasses import replace
 

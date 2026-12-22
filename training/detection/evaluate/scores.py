@@ -175,18 +175,23 @@ def evaluate_pages(detect: Callable[[np.ndarray], Detections], base_dir: Path,
     return scores
 
 
+HAND_CHECKED = ("testset", "hardset")
+"""Splits read from a review folder of the same name (approved pages only)."""
+
+
 def split_records(data_dir: Path, split: str, limit: int | None = None
                   ) -> tuple[Path, list[PageRecord]]:
     """Base folder and records for a Manga109 split, or the approved test set.
 
-    ``split`` is ``train``/``val``/``test`` (the exported Manga109 pages) or
-    ``testset`` (the hand-checked pages the user approved). Pages without
-    text are kept: false alarms on them count too.
+    ``split`` is ``train``/``val``/``test`` (the exported Manga109 pages),
+    ``testset`` (the hand-checked pages the user approved) or ``hardset``
+    (the approved pages of the hard-case set). Pages without text are kept:
+    false alarms on them count too.
     """
-    if split == "testset":
+    if split in HAND_CHECKED:
         from ..testset.core import ReviewStatus, TestSet
 
-        test_set = TestSet.load(data_dir / "testset")
+        test_set = TestSet.load(data_dir / split)
         records = [r for r in test_set.records
                    if test_set.reviews[r.id].status is ReviewStatus.APPROVED]
         base = test_set.root

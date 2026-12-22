@@ -16,7 +16,13 @@ from PySide6.QtWidgets import QApplication
 from training.detection.dataset.automask import BACKGROUND, TEXT
 from training.detection.dataset.export import export_manga109
 from training.detection.dataset.splits import make_splits
-from training.detection.testset.core import ReviewStatus, TestSet, build_test_set
+from training.detection.testset.core import (
+    MANUAL_STATUS,
+    ReviewStatus,
+    TestSet,
+    build_hard_set,
+    build_test_set,
+)
 from training.detection.testset.review_tool import MAX_BRUSH, MIN_BRUSH, ReviewWindow
 
 pytestmark = pytest.mark.e2e
@@ -211,3 +217,105 @@ def test_eraser_mode_makes_the_left_button_erase(qtbot, window, test_set):
     assert not window.canvas.erase_mode and "painting" in window.status_label.text()
     _drag(qtbot, window, _view_point(window, 5, 185), _view_point(window, 60, 185), left)
     assert (window.canvas.mask[185, 10:55] == TEXT).all()
+
+
+# --- Hard-case set: boxes and fills -------------------------------------------
+
+@pytest.fixture
+def hard_set(fake_manga109, tmp_path):
+    """One fake Manga109 test page plus an outside page with a white-on-black title."""
+    out = tmp_path / "out"
+    splits = make_splits([f"Book{i}" for i in range(5)], val_count=1, test_count=1)
+    export_manga109(fake_manga109, out, splits=splits)
+    page = np.full((300, 200), 250, np.uint8)
+    cv2.rectangle(page, (20, 20), (180, 80), 0, -1)
+    for x in range(40, 170, 30):
+        cv2.rectangle(page, (x, 35), (x + 15, 65), 255, -1)
+    path = tmp_path / "131.png"
+    cv2.imwrite(str(path), page)
+    return build_hard_set(out, [], [path])
+
+
+def _press(qtbot, win, key):
+    qtbot.keyClick(win, key)
+
+
+def test_draw_a_box_fill_it_and_the_box_and_paint_are_saved(qtbot, hard_set):
+    win = _open(qtbot, hard_set.root)
+    pid = win.page_id
+    assert pid == "samples__131" and win.test_set.record(pid).boxes == []
+    _press(qtbot, win, Qt.Key.Key_B)
+    assert win.canvas.box_mode and "BOX MODE" in win.status_label.text()
+    _drag(qtbot, win, _view_point(win, 25, 25), _view_point(win, 176, 76),
+          Qt.MouseButton.LeftButton)
+    boxes = win.test_set.record(pid).boxes
+    assert len(boxes) == 1 and win.selected == 0
+    x0, y0, x1, y1 = boxes[0]
+    assert abs(x0 - 25) <= 2 and abs(y0 - 25) <= 2 and abs(x1 - 176) <= 2 and abs(y1 - 76) <= 2
+    assert (win.canvas.mask == BACKGROUND).all()       # drawing a box paints nothing
+    on_disk = TestSet.load(hard_set.root).record(pid)  # the box is saved at once
+    assert on_disk.boxes == boxes and on_disk.box_status == [MANUAL_STATUS]
+
+    _press(qtbot, win, Qt.Key.Key_2)                   # fill light letters
+    gray = cv2.imread(str(hard_set.image_path(pid)), cv2.IMREAD_GRAYSCALE)
+    letters = gray > 128
+    letters[:25] = letters[77:] = False
+    letters[:, :20] = letters[:, 181:] = False
+    assert (win.canvas.mask[letters] == TEXT).mean() > 0.9
+    win.canvas.undo()
+    assert (win.canvas.mask == BACKGROUND).all()       # a fill is one undo step
+    _press(qtbot, win, Qt.Key.Key_2)
+    _press(qtbot, win, Qt.Key.Key_A)                   # approve saves the mask
+    assert (_mask_on_disk(hard_set, pid)[letters] == TEXT).mean() > 0.9
+    assert TestSet.load(hard_set.root).reviews[pid].status is ReviewStatus.APPROVED
+
+
+def test_click_selects_the_box_and_delete_removes_it_but_keeps_paint(qtbot, hard_set):
+    win = _open(qtbot, hard_set.root)
+    pid = win.page_id
+    win.set_box_mode(True)
+    _drag(qtbot, win, _view_point(win, 25, 25), _view_point(win, 176, 76),
+          Qt.MouseButton.LeftButton)
+    _drag(qtbot, win, _view_point(win, 30, 150), _view_point(win, 90, 200),
+          Qt.MouseButton.LeftButton)
+    assert len(win.test_set.record(pid).boxes) == 2 and win.selected == 1
+    _press(qtbot, win, Qt.Key.Key_3)                   # outlined fill on the empty box: nothing
+    qtbot.mouseClick(win.canvas.viewport(), Qt.MouseButton.LeftButton,
+                     pos=_view_point(win, 100, 50))
+    assert win.selected == 0                           # a click selects, it doesn't draw
+    assert len(win.test_set.record(pid).boxes) == 2
+    _press(qtbot, win, Qt.Key.Key_2)
+    painted = win.canvas.mask.copy()
+    assert (painted == TEXT).any()
+    _press(qtbot, win, Qt.Key.Key_Delete)
+    assert win.selected is None
+    assert TestSet.load(hard_set.root).record(pid).boxes == [win.test_set.record(pid).boxes[0]]
+    assert len(win.test_set.record(pid).boxes) == 1
+    assert np.array_equal(win.canvas.mask, painted)    # paint stays
+    qtbot.mouseClick(win.canvas.viewport(), Qt.MouseButton.LeftButton,
+                     pos=_view_point(win, 100, 50))
+    assert win.selected is None                        # nothing there any more
+
+
+def test_clear_box_and_fills_need_a_selection(qtbot, hard_set):
+    win = _open(qtbot, hard_set.root)
+    win.set_box_mode(True)
+    _press(qtbot, win, Qt.Key.Key_2)                   # no box selected: nothing happens
+    assert (win.canvas.mask == BACKGROUND).all()
+    assert "Select a box first" in win.statusBar().currentMessage()
+    _drag(qtbot, win, _view_point(win, 25, 25), _view_point(win, 176, 76),
+          Qt.MouseButton.LeftButton)
+    _press(qtbot, win, Qt.Key.Key_2)
+    assert (win.canvas.mask == TEXT).any()
+    _press(qtbot, win, Qt.Key.Key_X)
+    assert (win.canvas.mask == BACKGROUND).all()
+
+
+def test_box_mode_off_still_paints_and_every_box_is_framed(qtbot, window, test_set):
+    record = test_set.record(window.page_id)
+    assert len(window.canvas._box_items) == len(record.boxes)
+    assert not window.canvas.box_mode
+    _drag(qtbot, window, _view_point(window, 10, 185), _view_point(window, 55, 185),
+          Qt.MouseButton.LeftButton)
+    assert (window.canvas.mask[185, 10:55] == TEXT).all()
+    assert len(test_set.record(window.page_id).boxes) == len(record.boxes)
