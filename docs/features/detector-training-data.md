@@ -186,9 +186,10 @@ with arrows. The val split and the 200-page test set can't measure that
   ```
 
   Score approved pages with `--split hardset` (`evaluate`, `erase-check`).
-- **Not yet:** the erase check counts only dark ink, so white letters and
-  light letter bodies aren't scored; to be extended before the hard set is
-  scored.
+- **Which number to read:** `text_left_pct` counts every painted letter
+  pixel inside the labelled boxes, including white letters and light letter
+  bodies; `ink_left_pct` counts only the dark ones. First results:
+  `detector-training.md`, "Hard-case set results".
 
 ## Known limits
 

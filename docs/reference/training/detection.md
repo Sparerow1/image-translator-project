@@ -621,7 +621,10 @@ scored from one prediction per page. Results: `docs/features/detector-training.m
   dark (≤ `DARK_INK`) `TEXT` pixels inside the labelled boxes grown by
   `LABEL_PAD`; ink more than `GROW_PX` from the erase area is left, split
   into `left_outside` (outside every predicted box: a block never found)
-  and `left_inside` (the mask missed it); `stray` = erased pixels more than
+  and `left_inside` (the mask missed it). `text`, `text_left_outside` and
+  `text_left_inside` are the same counts for every `TEXT` pixel in those
+  boxes, whatever its grey level (white letters, light letter bodies).
+  Paint outside every padded labelled box is not counted. `stray` = erased pixels more than
   `GROW_PX` from any `TEXT`/`IGNORE` pixel and outside every labelled box;
   `pred`, `true`, `hits` (IoU-0.5 box matches). Rule off.
 - `NEAR_PX = 2`: dark pixels this close to the mask count as covered.
@@ -639,7 +642,9 @@ scored from one prediction per page. Results: `docs/features/detector-training.m
 - `page_counts_for_rules(gray, truth, label_boxes, boxes, mask, rules) ->
   list[dict]`: `page_counts` once per rule, sharing the label work.
 - `summarize(counts) -> dict`: `pages`, `ink_left_pct`,
-  `left_outside_box_pct`, `left_inside_box_pct`, `stray_px_per_page`,
+  `left_outside_box_pct`, `left_inside_box_pct`, the same three as
+  `text_left_pct`, `text_left_outside_box_pct`, `text_left_inside_box_pct`
+  (share of all letter pixels), `stray_px_per_page`,
   `boxes`, `box_precision`, `box_recall`.
 - `make_ctd()`: the app's `CTDDetector` at its default settings (weights
   download on first use). `ctd_predictor() -> Predictor`: page (grey) →

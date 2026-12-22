@@ -218,6 +218,31 @@ All 2,384 val pages, box threshold 0.3 (ink left / art erased per page):
   (48 % → 0 % ink left), but not `AkkeraKanjinchou__038_R` (37 %; its
   mask covers more than 20 % of the dark pixels).
 
+## Hard-case set results (2026-12-22)
+
+The 61 approved hard pages, app settings (box threshold 0.3 for det-v3),
+partial-mask rule off:
+
+| | det-v3 | CTD |
+|---|---|---|
+| Text left (`text_left_pct`, all letters) | **25.6 %** | 32.1 % |
+| – outside every box | 17.2 % | 31.2 % |
+| – inside a box (mask missed it) | 8.4 % | **0.8 %** |
+| Dark ink left (`ink_left_pct`) | **24.8 %** | 30.4 % |
+| Box recall / precision | **0.720 / 0.750** | 0.596 / 0.733 |
+| Art erased per page | 4,600 px | **3,137 px** |
+
+- det-v3 leaves less text on 36 pages, CTD on 17, 8 tie. On the ordinary
+  val pages both leave under 1 % of the ink.
+- det-v3 finds more blocks, but its mask often covers only part of big
+  lettering (`BurariTessenTorimonocho__110_R`: 42,049 px left vs CTD's
+  1,346). CTD misses whole blocks but masks the ones it finds well.
+- `MemorySeijin__063_R` alone explains most of det-v3's extra erased art
+  (91,392 px): a box with no mask around a hand-drawn shout (SFX, not
+  labelled) is erased whole. Without that page: 3,153 vs 3,141 px per page.
+- det-v3 mask scores: strict F1 0.610, 1-px-tolerant 0.727, block recall
+  0.731.
+
 ## Known limits
 
 - The test set's known flaws (D10 "Open") must be settled before the
