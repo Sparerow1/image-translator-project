@@ -7,6 +7,8 @@ import random
 import cv2
 import numpy as np
 import pytest
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 from training.detection.dataset.automask import BACKGROUND, TEXT
 from training.detection.dataset.export import PageRecord
@@ -18,6 +20,7 @@ from training.detection.synthetic.generate import (
     make_synthetic_page,
     place_lettering,
     place_side_text,
+    render_block,
     visible_share,
 )
 
@@ -107,6 +110,7 @@ def test_side_text_is_a_tall_column_at_a_page_edge(font, seed, title):
     box, _ = place_side_text(gray, mask, occupied, CORPUS, [font], random.Random(seed), config)
     assert _inside(mask, box)
     assert box.height >= 2 * box.width and box.height >= 0.15 * 1000
+    assert occupied[box.y0:box.y1, box.x0:box.x1].all()   # later text keeps off it
     widest = config.side_title_font_px[1] * 0.2 + 0.03 * 700
     assert min(box.x0, 700 - box.x1) <= widest + 1
 
@@ -156,6 +160,107 @@ def test_page_keeps_both_kinds_off_labels_and_avoid_regions(font, tmp_path):
             for x0, y0, x1, y1 in others:
                 assert a.x1 <= x0 or a.x0 >= x1 or a.y1 <= y0 or a.y0 >= y1
     assert both >= 4
+
+
+def _crossing_font(path):
+    """A font whose あ is one contour that crosses itself, as in brush-like fonts."""
+    names = [".notdef", "loop"]
+    pen = TTGlyphPen(None)
+    pen.moveTo((100, 100))
+    for point in ((100, 500), (900, 500), (900, 800), (500, 800), (500, 100)):
+        pen.lineTo(point)
+    pen.closePath()
+    builder = FontBuilder(1000, isTTF=True)
+    builder.setupGlyphOrder(names)
+    builder.setupCharacterMap({ord("あ"): "loop"})
+    builder.setupGlyf({".notdef": TTGlyphPen(None).glyph(), "loop": pen.glyph()})
+    builder.setupHorizontalMetrics({name: (1000, 0) for name in names})
+    builder.setupHorizontalHeader(ascent=900, descent=-100)
+    builder.setupNameTable({"familyName": "Loop", "styleName": "Regular"})
+    builder.setupOS2()
+    builder.setupPost()
+    builder.save(str(path))
+    return path
+
+
+def test_outlined_letters_that_cross_themselves_have_no_label_holes(tmp_path):
+    looped = _crossing_font(tmp_path / "Loop.ttf")
+
+    def holes(solid):
+        block = render_block(["あ"], looped, 160, vertical=False, style="outlined",
+                             rng=random.Random(0), solid=solid)
+        return int(((block.fill > 0.5) & (block.stroke <= 0.5)).sum())
+
+    assert holes(False) > 0                           # the font really shows the problem
+    assert holes(True) == 0
+    gray, mask, occupied = _page(value=128)
+    config = SyntheticConfig(lettering_style_weights=_only("outlined"))
+    place_lettering(gray, mask, occupied, ["ああああ"], [looped], random.Random(0), config)
+    assert (mask == TEXT).any() and (mask[gray < 60] == TEXT).all()
+
+
+def test_nothing_is_drawn_from_rng_when_both_kinds_are_off(font, tmp_path):
+    gray, mask, _ = _page()
+    cv2.imwrite(str(tmp_path / "p.png"), gray)
+    cv2.imwrite(str(tmp_path / "m.png"), mask)
+    base = PageRecord(id="B__000_R", image="p.png", mask="m.png", source="manga109", width=700,
+                      height=1000, boxes=[], texts=[], box_status=[], book="B", index=0, side="R")
+    config = SyntheticConfig(blocks=(0, 0), blur_prob=0.0)
+    used, expected = random.Random(3), random.Random(3)
+    make_synthetic_page(base, tmp_path, CORPUS, [font], used, config)
+    expected.randint(*config.blocks)                  # block count, blur, JPEG quality only
+    expected.random()
+    expected.randint(*config.jpeg_quality)
+    assert used.getstate() == expected.getstate()
+
+
+def test_side_text_tries_the_other_edge(font):
+    for blocked, free_left in ((slice(0, 350), False), (slice(350, 700), True)):
+        for seed in range(4):
+            gray, mask, occupied = _page()
+            occupied[:, blocked] = True
+            box, _ = place_side_text(gray, mask, occupied, CORPUS, [font], random.Random(seed),
+                                     SyntheticConfig())
+            assert (box.x1 <= 350) == free_left
+
+
+def test_side_text_is_shortened_to_fit(font):
+    gray, mask, occupied = _page()
+    occupied[:] = True
+    occupied[200:620] = False
+    config = SyntheticConfig(side_height=(0.9, 0.9), side_title_prob=0.0)
+    box, _ = place_side_text(gray, mask, occupied, CORPUS, [font], random.Random(0), config)
+    assert box.y0 >= 200 and box.y1 <= 620
+
+
+def test_text_without_letters_is_not_used(font, make_font, tmp_path):
+    dots = make_font(tmp_path / "f" / "Dots.ttf", "…あい", vertical=True)
+    gray, mask, occupied = _page()
+    config = SyntheticConfig()
+    assert place_side_text(gray, mask, occupied, ["………"], [dots], random.Random(0), config) is None
+    assert place_lettering(gray, mask, occupied, ["………"], [dots], random.Random(0), config) is None
+
+
+def test_panel_lettering_is_white_on_a_drawn_dark_box(font):
+    gray, mask, occupied = _page()
+    config = SyntheticConfig(lettering_style_weights=_only("panel"), rotation_prob=0.0)
+    box, _ = place_lettering(gray, mask, occupied, CORPUS, [font], random.Random(0), config)
+    assert gray[box.y0 - 8, box.x0 - 8] <= 40 and mask[box.y0 - 8, box.x0 - 8] == BACKGROUND
+    assert (gray[mask == TEXT] > 110).all()
+
+
+def test_lettering_uses_the_configured_lines_and_spacing(font):
+    def width(lines, spacing):
+        gray, mask, occupied = _page()
+        config = SyntheticConfig(lettering_style_weights=_only("plain"), rotation_prob=0.0,
+                                 lettering_font_px=(60, 60), lettering_lines=(lines, lines),
+                                 lettering_chars=(3, 3), lettering_vertical_prob=1.0,
+                                 lettering_line_spacing=(spacing, spacing))
+        return place_lettering(gray, mask, occupied, ["あああ"], [font], random.Random(0),
+                               config)[0].width
+
+    assert width(3, 1.0) - width(1, 1.0) == 120       # two more columns, one em apart
+    assert width(3, 1.5) - width(1, 1.5) == 180
 
 
 def test_cli_passes_both_options_on(monkeypatch, tmp_path, font):

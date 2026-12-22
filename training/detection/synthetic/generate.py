@@ -77,6 +77,8 @@ STYLES = ("plain", "outlined", "inverted", "hollow", "screentone", "crosshatch",
 PATTERN_STYLES = ("screentone", "crosshatch")
 MIN_PATTERN_PX = 32
 """Smaller letters can't show a fill pattern; they are drawn ``hollow``."""
+MIN_SIDE_ASPECT = 2
+"""Side text is at least this many times as tall as it is wide."""
 SHOUT_ENDINGS = ("!!", "!?", "!", "ー!!", "っ!!", "!!!", "ー")
 LOOSE_MARKS = ("!!", "!?", "!", "♡", "～", "!!!", "?")
 _HIRAGANA = "".join(chr(c) for c in range(0x3042, 0x3094))
@@ -150,7 +152,8 @@ class SyntheticConfig:
     side_title_prob: float = 0.5
     """Chance side text is a title in large letters rather than small editorial text."""
     side_title_font_px: tuple[int, int] = (48, 120)
-    side_editorial_font_px: tuple[int, int] = (14, 28)
+    side_editorial_font_px: tuple[int, int] = (18, 30)
+    """Smaller letters in thin fonts are mostly too faint for the mask to mark."""
     side_height: tuple[float, float] = (0.3, 0.92)
     """Height of side text as a share of the page height."""
     side_edge_gap: tuple[float, float] = (0.0, 0.03)
@@ -212,7 +215,8 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
                  style: str, rng: random.Random, furigana_prob: float = 0.0,
                  rotation: float = 0.0, mark: str = "", mark_gap: float = 0.0,
                  furigana_above: bool = False,
-                 line_spacing: tuple[float, float] = (1.25, 1.6)) -> RenderedBlock:
+                 line_spacing: tuple[float, float] = (1.25, 1.6),
+                 solid: bool = False) -> RenderedBlock:
     """Draw ``lines`` as one text block and return its coverage maps.
 
     Vertical blocks run top to bottom, columns right to left (Japanese
@@ -226,6 +230,10 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
             (horizontal), ``mark_gap`` font sizes further away. It is part of
             the block and its text.
         line_spacing: Range of the distance between lines, in font sizes.
+        solid: Count the letters as part of the outline layer everywhere. The
+            outline of glyphs whose contour crosses itself has holes, which
+            would stay unlabelled in the mask. Off by default, as it changes the
+            pages of older settings.
 
     Raises:
         ValueError: for an unknown style or when nothing was drawn.
@@ -285,6 +293,8 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
     direction = "ttb" if vertical else "ltr"
     fill = _draw_layer(size, placements, direction, 0)
     stroke = _draw_layer(size, placements, direction, stroke_px) if stroke_px else fill.copy()
+    if solid:
+        stroke = np.maximum(stroke, fill)
     if rotation:
         fill, stroke = (_rotate(layer, rotation) for layer in (fill, stroke))
     ys, xs = np.nonzero(stroke > 0.02)
@@ -491,12 +501,17 @@ def _ending(charset: frozenset[str], choices: tuple[str, ...], rng: random.Rando
 
 def _long_text(corpus: list[str], charset: frozenset[str], length: int,
                rng: random.Random) -> str:
-    """``length`` drawable characters joined from random corpus lines (may be fewer)."""
+    """``length`` drawable characters joined from random corpus lines (may be fewer).
+
+    Lines without any letter or digit (``………``) are skipped.
+    """
     text = ""
     for _ in range(50):
         if len(text) >= length:
             break
-        text += usable_text(rng.choice(corpus), charset)
+        line = usable_text(rng.choice(corpus), charset)
+        if any(ch.isalnum() for ch in line):
+            text += line
     return text[:length]
 
 
@@ -533,7 +548,8 @@ def place_lettering(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
     font_px = rng.randint(*config.lettering_font_px)
     for _ in range(config.fit_tries):
         block = render_block(lines, font_path, font_px, vertical=vertical, style=style, rng=rng,
-                             rotation=rotation, line_spacing=config.lettering_line_spacing)
+                             rotation=rotation, line_spacing=config.lettering_line_spacing,
+                             solid=True)
         h, w = block.stroke.shape
         panel = style == "panel"
         pad = config.margin_px + (round(font_px * 0.4) if panel else 0)
@@ -589,8 +605,10 @@ def place_side_text(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
         if len(text) < 2:
             return None
         block = render_block([text], font_path, font_px, vertical=True, style=style, rng=rng,
-                             furigana_prob=config.furigana_prob if title else 0.0)
+                             furigana_prob=config.furigana_prob if title else 0.0, solid=True)
         h, w = block.stroke.shape
+        if h < MIN_SIDE_ASPECT * w:
+            return None
         pad = max(config.margin_px, round(font_px * 0.2))
         x0 = page_w - gap - w - pad if right else 0
         x1 = page_w if right else gap + w + pad
