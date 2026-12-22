@@ -182,7 +182,7 @@ letters (det-v3)").
   `mask_f1_1px`, `block_recall`, `score_v2`, font styles and weights,
   avoid regions, big text.
 
-## Partial-mask rule (erase check, 2026-12-22)
+## Partial-mask rule (erase check, 2026-12-21)
 
 An app-side idea, measured before any app change: in a box where the
 mask covers less than a share `ratio` of the box's dark pixels (grey ≤

@@ -9,22 +9,30 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-21 (det-v3 trained; `training/detection/` reorganized into folders, D10).*
+*Last updated 2026-12-21 (D10: partial-mask erase rule measured; det-v3 trained; `training/detection/` reorganized).*
 
+- **Latest (2026-12-21), D10 step 1 done: partial-mask erase rule
+  measured** (session log "Partial-mask erase rule"). det-v3 + rule
+  (ratio 0.2, dark 120) leaves 0.82 % ink vs CTD's 0.83 %, but erases
+  3,990 art px/page vs 3,554: no setting beats CTD on both. The rule hardly
+  helps CTD. Not in the app. Gallery of all four detectors with and
+  without it (local only): `runs/det-v3/gallery-rule/index.html`.
+  **Open for the user:** adopt the rule in the app for our detector only?
+  **Next (plan agreed 2026-12-21):** step 2, settle the test-set flaws
+  (suggested: score boxes only on the flawed pages), then step 3, the full
+  det-v3 vs CTD comparison on the 200 test pages (boxes, mask, erase, OCR
+  error, CPU speed via ONNX + `cv2.dnn`), then step 4: app provider or
+  det-v4. The pod was restored from `/workspace` for this run; the user
+  was told it can be stopped.
 - **Done (2026-12-21):** `training/detection/` is now split into folders
   by function (`dataset/`, `synthetic/`, `testset/`, `model/`, `train/`,
-  `evaluate/`). QA passed, docs updated, pushed. The command line is
-  unchanged. See the session log entry "Reorganizing `training/detection/`".
+  `evaluate/`). See the session log entry "Reorganizing `training/detection/`".
 
-- **Latest (2026-12-21), D10 detector:** det-v3 is trained and is the
+- **D10 detector (2026-12-21):** det-v3 is trained and is the
   recommended checkpoint: ink left after the app's erase step 0.87 % (det-v2
   1.06 %, CTD 0.83 %), art erased 3,569 px/page (CTD 3,554). Checkpoints in
   `~/datasets/manga109-detector/runs/det-v3/`; gallery (local only)
-  `runs/det-v3/gallery/index.html`. **Next:** test an app-side erase rule
-  for partial masks (erase all dark ink in a box when the mask covers only
-  a small share of it) with `erase-check` on the pod, before changing
-  `build_restoration_mask`. The det-v3 pod still holds the
-  data and a `/workspace` backup (code, checkpoints, logs and, by the
+  `runs/det-v3/gallery/index.html`. The det-v3 pod's `/workspace` holds a backup (code, checkpoints, logs and, by the
   user's request, Manga109 train/val + hints, which the user will remove).
   The older det-v2 pod may still hold data; the user was
   asked to terminate it.
@@ -438,6 +446,37 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-21 — Partial-mask erase rule (D10 step 1)
+
+- User's plan for detection: (1) test the partial-mask erase rule, (2)
+  settle the test-set flaws, (3) full det-v3 vs CTD comparison on the
+  test pages, (4) app provider or det-v4. The user approved step 1 on the
+  pod.
+- `erase-check` gained `--ctd` (the app's CTD at its settings, one copy
+  per worker) and `--partial-ratio` / `--dark-level` (rule settings, all
+  scored from one prediction per page). Bug found on the pod: 13 workers
+  downloading CTD's weights at once clashed on the same temp file; CTD now
+  runs once in the main process first (regression test). QA passed (517
+  tests, one file at a time). The app's `build_restoration_mask` is
+  unchanged.
+- Pod: the container had restarted (empty disk), so val pages, det-v2/v3
+  checkpoints and code were restored from the `/workspace` backup
+  (checksums OK; det-v1 uploaded) and a fresh venv (torch 2.16 + cu134)
+  built: ~10 min instead of a full upload.
+- Results (2,384 val pages, box threshold 0.3; table in
+  `docs/features/detector-training.md`, JSON in
+  `runs/det-v3/erase/rule-*.json`): rule off reproduces every earlier
+  number exactly. det-v3 0.87 % / 3,569 → 0.82 % / 3,990 at ratio 0.2,
+  dark 120; 0.59 % / 4,725 at 0.8/170. CTD 0.83 % / 3,554 → 0.83 % /
+  3,794 at 0.2 (its wide mask already covers the ink). det-v3 box
+  threshold 0.35–0.5 with or without the rule: far more ink left (blocks
+  missed).
+- Gallery (local only, `runs/det-v3/gallery-rule/`, det-v1/v2/v3 and CTD,
+  each with and without the rule at 0.2/120, same 80 pages as before):
+  fixes `BurariTessenTorimonocho__056_R` (48 % → 0 %), not
+  `AkkeraKanjinchou__038_R` (37 %).
+- Open for the user: adopt the rule in the app for our detector only.
 
 ### 2026-12-21 — Reorganizing `training/detection/` (done, D10)
 

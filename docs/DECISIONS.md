@@ -140,6 +140,14 @@ art or screentone.
   Manga109 train/val pages, masks, training-book COO files and hints, and
   will remove the Manga109 part themselves later. Test books are not on
   the pod and stay local.
+- **Detection plan after det-v3 (2026-12-21).** The user agreed the order:
+  (1) measure the partial-mask erase rule with the erase check, (2)
+  settle the test-set flaws, (3) full det-v3 vs CTD comparison on the
+  test pages (boxes, mask, erase, OCR error, CPU speed), (4) add our
+  detector to the app if it wins, else det-v4. Step 1 is done: det-v3 +
+  rule (ratio 0.2, dark 120) leaves 0.82 % ink vs CTD's 0.83 % but erases
+  ~12 % more art; the rule hardly helps CTD. Whether to put the rule in
+  the app (our detector only) is open.
 - **`training/detection/` grouped into folders by function (2026-12-21).**
   The user asked for it: `dataset/`, `synthetic/`, `testset/`, `model/`,
   `train/`, `evaluate/`. Rule it sets: put new detection modules in the
@@ -148,6 +156,8 @@ art or screentone.
 
 ### Open
 
+- Put the partial-mask rule in the app's erase step for our detector
+  (numbers: `docs/features/detector-training.md`, "Partial-mask rule")?
 - How trained weights reach users (opt-in download / private only).
   The user chose to decide this later. Full Manga109 is academic-only.
 - Before scoring against CTD, decide what to do with the flaws still in
