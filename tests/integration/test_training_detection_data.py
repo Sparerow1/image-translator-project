@@ -123,6 +123,31 @@ def test_synthetic_set_is_reproducible_with_a_seed(exported, tmp_path, make_font
     assert a == b
 
 
+def test_lettering_and_side_text_are_labelled_for_any_number_of_workers(exported, tmp_path,
+                                                                       make_font):
+    out, _ = exported
+    font = make_font(tmp_path / "fonts" / "T.ttf", "右左テキストです0123456789", vertical=True)
+    config = SyntheticConfig(blocks=(0, 0), lettering_prob=1.0, side_text_prob=1.0,
+                             lettering_font_px=(12, 30), side_title_font_px=(12, 20),
+                             side_editorial_font_px=(8, 12), min_contrast=20)
+    blocks = make_synthetic_set(out, tmp_path / "one", 4, [font], seed=2, config=config)
+    assert make_synthetic_set(out, tmp_path / "two", 4, [font], seed=2, config=config,
+                              workers=2) == blocks > 0
+    base = {r.id: r for r in read_labels(out / "manga109" / "train" / "labels.jsonl")}
+    one, two = (tmp_path / n / "synthetic" / "train" for n in ("one", "two"))
+    records = read_labels(one / "labels.jsonl")
+    assert (one / "labels.jsonl").read_text() == (two / "labels.jsonl").read_text()
+    for record in records:
+        mask = _read(one / record.mask)
+        assert np.array_equal(mask, _read(two / record.mask))
+        assert np.array_equal(_read(one / record.image), _read(two / record.image))
+        real = base[f"{record.book}__{record.index:03d}_{record.side}"].boxes
+        for x0, y0, x1, y1 in record.boxes[len(real):]:
+            assert (mask[y0:y1, x0:x1] == TEXT).any()
+            for ox0, oy0, ox1, oy1 in real:
+                assert x1 <= ox0 or ox1 <= x0 or y1 <= oy0 or oy1 <= y0
+
+
 def test_test_set_uses_only_test_books_and_flags_failed_boxes(exported, splits):
     out, _ = exported
     test_set = build_test_set(out, count=10)
