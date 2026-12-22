@@ -16,7 +16,8 @@ from training.detection.synthetic.generate import (
     STYLES,
     RenderedBlock,
     SyntheticConfig,
-    find_any_free_spot,
+    find_any_free_spots,
+    is_readable,
     make_synthetic_page,
     place_lettering,
     place_side_text,
@@ -52,10 +53,13 @@ def _inside(mask, box):
 def test_any_free_spot_finds_the_only_gap():
     occupied = np.ones((60, 80), bool)
     occupied[20:30, 50:65] = False
-    assert find_any_free_spot(occupied, (10, 15), random.Random(0)) == (50, 20)
-    assert find_any_free_spot(occupied, (11, 15), random.Random(0)) is None
-    assert find_any_free_spot(occupied, (61, 5), random.Random(0)) is None
-    assert find_any_free_spot(np.zeros((60, 80), bool), (60, 80), random.Random(0)) == (0, 0)
+    assert find_any_free_spots(occupied, (10, 15), random.Random(0), 3) == [(50, 20)]
+    assert find_any_free_spots(occupied, (11, 15), random.Random(0), 3) == []
+    assert find_any_free_spots(occupied, (61, 5), random.Random(0), 3) == []
+    assert find_any_free_spots(np.zeros((60, 80), bool), (60, 80), random.Random(0), 3) == [(0, 0)]
+    several = find_any_free_spots(np.zeros((60, 80), bool), (10, 15), random.Random(0), 4)
+    assert len(set(several)) == 4                     # different spots, all on the page
+    assert all(0 <= x <= 65 and 0 <= y <= 50 for x, y in several)
 
 
 @pytest.mark.parametrize("seed", range(6))
@@ -100,6 +104,53 @@ def test_visible_share_counts_the_letters_lost_in_dark_art():
     page = np.full((40, 100), 255, np.uint8)
     page[:, :50] = 0                                  # left half lies on black
     assert visible_share(page, block, 1.0, SyntheticConfig()) == pytest.approx(0.5, abs=0.05)
+
+
+def _row_of_letters(count, value=0):
+    """``count`` square 40 px "letters" in a row, 50 px apart."""
+    ink = np.zeros((40, 50 * count), np.float32)
+    for i in range(count):
+        ink[:, 50 * i:50 * i + 40] = 1
+    return RenderedBlock(ink, ink, value, value, "x" * count)
+
+
+def test_one_lost_letter_makes_a_long_block_unreadable():
+    block = _row_of_letters(25)
+    page = np.full(block.stroke.shape, 255, np.uint8)
+    config = SyntheticConfig()
+    assert is_readable(page, block, 40, 1.0, config)
+    page[:, 500:540] = 0                              # the 11th letter lies on black
+    assert visible_share(page, block, 1.0, config) >= config.min_visible_share
+    assert not is_readable(page, block, 40, 1.0, config)
+
+
+def test_a_small_dark_line_under_a_letter_stays_readable():
+    block = _row_of_letters(5)
+    page = np.full(block.stroke.shape, 255, np.uint8)
+    page[:, 100:104] = 0                              # a tenth of one letter
+    assert is_readable(page, block, 40, 1.0, SyntheticConfig())
+
+
+def test_nothing_drawn_is_not_readable():
+    ink = np.zeros((40, 40), np.float32)
+    page = np.full((40, 40), 255, np.uint8)
+    assert not is_readable(page, RenderedBlock(ink, ink, 0, 0, ""), 40, 1.0, SyntheticConfig())
+
+
+def test_black_lettering_never_vanishes_in_black_bars(font):
+    """Regression: black letters crossing a black bar were labelled but invisible."""
+    config = SyntheticConfig(lettering_style_weights=_only("plain"), rotation_prob=0.0,
+                             lettering_font_px=(72, 100))
+    placed = 0
+    for seed in range(25):
+        gray, mask, occupied = _page()
+        for y in range(150, 1000, 300):
+            gray[y:y + 60] = 0
+        before = gray.copy()
+        if place_lettering(gray, mask, occupied, CORPUS, [font], random.Random(seed), config):
+            placed += 1
+            assert (before[mask == TEXT] == 0).mean() <= 0.06     # letters lying on a bar
+    assert placed >= 10
 
 
 @pytest.mark.parametrize("title", [0.0, 1.0])

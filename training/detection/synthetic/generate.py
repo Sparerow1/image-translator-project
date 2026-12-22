@@ -188,8 +188,13 @@ class SyntheticConfig:
     it can be read."""
     fit_tries: int = 8
     """Attempts to fit lettering or side text (smaller, or in another style)."""
-    min_visible_share: float = 0.85
-    """Least share of lettering or side text that must stand out from the art under it."""
+    spot_tries: int = 6
+    """Spots tried for each attempt before the block changes style."""
+    min_visible_share: float = 0.95
+    """Least share of lettering, side text or a note that must stand out from
+    the art under it."""
+    min_letter_visible: float = 0.75
+    """The same for every letter-sized part of it, so no single letter vanishes."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,6 +408,16 @@ def is_visible(background: np.ndarray, block: RenderedBlock,
     return abs(mean - block.stroke_value) >= config.min_contrast
 
 
+def _visible_ink(background: np.ndarray, block: RenderedBlock, blur_px: float,
+                 config: SyntheticConfig) -> tuple[np.ndarray, np.ndarray]:
+    """``(ink, visible)`` bool maps: ``block``'s outermost colour, and where it stands out."""
+    ink = block.stroke > 0.5
+    if block.stroke_value != block.fill_value:
+        ink &= block.fill <= 0.5      # the outline is what borders the art
+    around = cv2.GaussianBlur(background.astype(np.float32), (0, 0), max(1.0, blur_px))
+    return ink, ink & (np.abs(around - block.stroke_value) >= config.min_contrast)
+
+
 def visible_share(background: np.ndarray, block: RenderedBlock, blur_px: float,
                   config: SyntheticConfig) -> float:
     """Share of ``block``'s outermost colour that stands out from the art under it.
@@ -411,13 +426,27 @@ def visible_share(background: np.ndarray, block: RenderedBlock, blur_px: float,
     black hair pass it. Here each pixel is compared with the background
     around it, blurred by ``blur_px`` so screentone dots count as grey.
     """
-    outer = block.stroke > 0.5
-    if block.stroke_value != block.fill_value:
-        outer &= block.fill <= 0.5      # the outline is what borders the art
-    if not outer.any():
-        return 0.0
-    around = cv2.GaussianBlur(background.astype(np.float32), (0, 0), max(1.0, blur_px))
-    return float((np.abs(around[outer] - block.stroke_value) >= config.min_contrast).mean())
+    ink, visible = _visible_ink(background, block, blur_px, config)
+    return float(visible.sum() / ink.sum()) if ink.any() else 0.0
+
+
+def is_readable(background: np.ndarray, block: RenderedBlock, font_px: int, blur_px: float,
+                config: SyntheticConfig) -> bool:
+    """Whether all of ``block`` stands out from the art under it, letter by letter.
+
+    ``min_visible_share`` applies to the whole block and ``min_letter_visible``
+    to every ``font_px`` square in it: in a long block one letter can vanish in
+    black art while the block's own share stays high. Squares with little ink
+    (under 30 % of the fullest one, e.g. the tip of a stroke) are not judged.
+    """
+    ink, visible = _visible_ink(background, block, blur_px, config)
+    if not ink.any() or visible.sum() < config.min_visible_share * ink.sum():
+        return False
+    inked, seen = (cv2.boxFilter(layer.astype(np.float32), -1, (font_px, font_px),
+                                 normalize=False, borderType=cv2.BORDER_CONSTANT)
+                   for layer in (ink, visible))
+    judged = inked >= 0.3 * inked.max()
+    return bool((seen[judged] >= config.min_letter_visible * inked[judged]).all())
 
 
 def draw_bubble(gray: np.ndarray, footprint: Box, rng: random.Random) -> None:
@@ -480,25 +509,24 @@ def busy_map(gray: np.ndarray) -> np.ndarray:
     return np.abs(fine - cv2.GaussianBlur(fine, (0, 0), 10)) > 35
 
 
-def find_any_free_spot(occupied: np.ndarray, size: tuple[int, int], rng: random.Random,
-                       busy: np.ndarray | None = None, max_busy: float = 1.0
-                       ) -> tuple[int, int] | None:
+def find_any_free_spots(occupied: np.ndarray, size: tuple[int, int], rng: random.Random,
+                        count: int, busy: np.ndarray | None = None, max_busy: float = 1.0
+                        ) -> list[tuple[int, int]]:
     """Like :func:`find_free_spot`, but finds a spot whenever there is one.
 
-    Every position is checked, and one of the free ones is picked at random.
-    With a ``busy`` map, at most ``max_busy`` of the spot may be busy.
+    Every position is checked, and up to ``count`` of the free ones are picked
+    at random (``(x, y)`` corners; empty if there are none). With a ``busy``
+    map, at most ``max_busy`` of a spot may be busy.
     """
     h, w = size
     if h > occupied.shape[0] or w > occupied.shape[1]:
-        return None
+        return []
     fits = _window_sums(occupied, h, w) == 0
     if busy is not None:
         fits &= _window_sums(busy, h, w) <= max_busy * h * w
     free = np.flatnonzero(fits)
-    if free.size == 0:
-        return None
-    y, x = divmod(int(free[rng.randrange(free.size)]), fits.shape[1])
-    return x, y
+    picks = rng.sample(range(free.size), min(count, free.size))
+    return [divmod(int(free[i]), fits.shape[1])[::-1] for i in picks]
 
 
 def degrade(gray: np.ndarray, rng: random.Random, config: SyntheticConfig) -> np.ndarray:
@@ -566,9 +594,10 @@ def place_lettering(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
                     config: SyntheticConfig) -> tuple[Box, str] | None:
     """Draw one block of large lettering where it fits (det-v4).
 
-    The letters shrink by 15 % when they fit nowhere, but not below
-    ``lettering_font_px``'s minimum; where they don't stand out from the art
-    they switch between plain and outlined. Updates ``gray``, ``mask`` and
+    Where the letters don't stand out from the art (:func:`is_readable`) they
+    switch between plain and outlined. They shrink by 15 % when they fit
+    nowhere or neither style stands out, but not below ``lettering_font_px``'s
+    minimum. Updates ``gray``, ``mask`` and
     ``occupied`` in place.
 
     Returns:
@@ -587,6 +616,7 @@ def place_lettering(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
         if rng.random() < config.rotation_prob else 0.0
     smallest = config.lettering_font_px[0]
     font_px = rng.randint(*config.lettering_font_px)
+    unreadable = 0
     for _ in range(config.fit_tries):
         block = render_block(lines, font_path, font_px, vertical=vertical, style=style, rng=rng,
                              rotation=rotation, line_spacing=config.lettering_line_spacing,
@@ -594,20 +624,21 @@ def place_lettering(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
         h, w = block.stroke.shape
         panel = style == "panel"
         pad = config.margin_px + (round(font_px * 0.4) if panel else 0)
-        spot = find_any_free_spot(occupied, (h + 2 * pad, w + 2 * pad), rng)
-        if spot is not None:
-            x, y = spot[0] + pad, spot[1] + pad
-            if panel or visible_share(gray[y:y + h, x:x + w], block, font_px * 0.1,
-                                      config) >= config.min_visible_share:
-                area = Box(spot[0], spot[1], x + w + pad, y + h + pad)
+        spots = find_any_free_spots(occupied, (h + 2 * pad, w + 2 * pad), rng, config.spot_tries)
+        for left, top in spots:
+            x, y = left + pad, top + pad
+            if panel or is_readable(gray[y:y + h, x:x + w], block, font_px, font_px * 0.1, config):
+                area = Box(left, top, x + w + pad, y + h + pad)
                 occupied[area.y0:area.y1, area.x0:area.x1] = True
                 if panel:   # a plain box: draw_panel's oval would cut off the corners
                     gray[area.y0:area.y1, area.x0:area.x1] = rng.randint(0, 40)
                 return composite(gray, mask, block, x, y), block.text
-            style = _other_style(style)
-        elif font_px == smallest:
+        if not spots and font_px == smallest:
             return None
-        else:
+        if spots:
+            style = _other_style(style)
+            unreadable += 1
+        if not spots or unreadable % 2 == 0:    # neither style stood out at this size
             font_px = max(smallest, round(font_px * 0.85))
     return None
 
@@ -654,21 +685,23 @@ def place_side_text(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
         x0 = page_w - gap - w - pad if right else 0
         x1 = page_w if right else gap + w + pad
         if 0 <= x0 and x1 <= page_w and h + 2 * pad <= page_h:
-            spot = find_any_free_spot(occupied[:, x0:x1], (h + 2 * pad, x1 - x0), rng)
-            if spot is not None:
-                y = spot[1] + pad
-                area = (slice(spot[1], y + h + pad), slice(x0, x1))
+            spots = find_any_free_spots(occupied[:, x0:x1], (h + 2 * pad, x1 - x0), rng,
+                                        config.spot_tries)
+            for _, top in spots:
+                y = top + pad
+                area = (slice(top, y + h + pad), slice(x0, x1))
                 under = gray[area].copy()
                 if strip:
                     gray[area] = {"white": rng.randint(240, 255), "grey": rng.randint(110, 200),
                                   "black": rng.randint(0, 40)}[strip]
                 x = x0 + pad if right else gap
                 if strip and is_visible(gray[y:y + h, x:x + w], block, config) or (
-                        not strip and visible_share(gray[y:y + h, x:x + w], block, font_px * 0.1,
-                                                    config) >= config.min_visible_share):
+                        not strip and is_readable(gray[y:y + h, x:x + w], block, font_px,
+                                                  font_px * 0.1, config)):
                     occupied[area] = True
                     return composite(gray, mask, block, x, y), block.text
                 gray[area] = under
+            if spots:
                 style = _other_style(style)
         right = not right
         text = text[:int(len(text) * 0.85)]
@@ -731,19 +764,21 @@ def place_note(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray, corpus:
         block = _note_block(ink, looks[0], "".join(lines), rng)
         h, w = block.stroke.shape
         pad = config.margin_px + (font_px // 2 if boxed else 0)
-        spot = find_any_free_spot(occupied, (h + 2 * pad, w + 2 * pad), rng, busy,
-                                  config.note_max_busy)
-        if spot is None:
+        spots = find_any_free_spots(occupied, (h + 2 * pad, w + 2 * pad), rng,
+                                    config.spot_tries, busy, config.note_max_busy)
+        if not spots:
             if len(lines) > 1:
                 lines = lines[:len(lines) * 2 // 3]
             else:
                 lines = [lines[0][:len(lines[0]) * 2 // 3]] if len(lines[0]) > 2 else []
             continue
-        x, y = spot[0] + pad, spot[1] + pad
-        if not boxed and visible_share(gray[y:y + h, x:x + w], block, font_px * 0.2,
-                                       config) < config.min_visible_share:
+        spot = next(((left, top) for left, top in spots if boxed or is_readable(
+            gray[top + pad:top + pad + h, left + pad:left + pad + w], block, font_px,
+            font_px * 0.2, config)), None)
+        if spot is None:
             looks.append(looks.pop(0))
             continue
+        x, y = spot[0] + pad, spot[1] + pad
         area = Box(spot[0], spot[1], x + w + pad, y + h + pad)
         occupied[area.y0:area.y1, area.x0:area.x1] = True
         if boxed:       # inset, as the border is drawn on both sides of the edge

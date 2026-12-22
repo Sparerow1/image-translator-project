@@ -15,7 +15,7 @@ from training.detection.synthetic import generate, handwriting
 from training.detection.synthetic.generate import (
     SyntheticConfig,
     busy_map,
-    find_any_free_spot,
+    find_any_free_spots,
     make_synthetic_page,
     place_note,
 )
@@ -142,9 +142,11 @@ def test_spots_with_too_much_drawing_are_skipped():
     busy = busy_map(gray)
     assert busy[:, 230:].mean() > 0.2 and busy[:, :170].mean() == 0
     for seed in range(10):
-        x, _ = find_any_free_spot(np.zeros_like(busy), (40, 60), random.Random(seed), busy, 0.05)
+        [(x, _)] = find_any_free_spots(np.zeros_like(busy), (40, 60), random.Random(seed), 1,
+                                       busy, 0.05)
         assert x + 60 <= 230
-    assert find_any_free_spot(np.zeros_like(busy), (40, 390), random.Random(0), busy, 0.05) is None
+    assert find_any_free_spots(np.zeros_like(busy), (40, 390), random.Random(0), 1,
+                               busy, 0.05) == []
 
 
 def test_flat_grey_black_and_fine_screentone_are_calm():
