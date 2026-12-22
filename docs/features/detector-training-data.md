@@ -165,17 +165,23 @@ columns. Cause: its synthetic pages had few big letters. Blocks go to
 random spots and are dropped when they don't fit, so only 32 % of the
 blocks over 130 px were placed (18 on 300 pages).
 
-`synthetic` therefore has two new block kinds, placed before all others:
+`synthetic` therefore has new block kinds, placed before all others:
 
 - `--lettering-prob P`: share of pages with one block of large lettering
   (1-4 close-set lines); placed on 85 % of the pages that ask for it;
 - `--side-text-prob P`: share of pages with a tall column at the page edge
   (big title or long editorial line, with or without a strip); 95 %.
 
-Both default to 0; older settings give identical pages. Still to add before
-the det-v4 run: thin/crooked handwriting with loose arrows and hearts,
-harder outlined and two-tone letters, perhaps bigger crops, and then
-`PRESET=det-v4` in `training/runpod/setup.sh`.
+- `--note-prob P`: share of pages with 1-4 pen-written notes: paragraphs
+  like diary pages and author comments, and short tilted asides with
+  hand-drawn arrows and hearts (labelled, as they belong to the note).
+  Letters are uneven, strokes thin and crooked; notes go where little is
+  drawn. 99.7 % find a place. det-v3 covers 77 % of their pixels; 24 % of
+  the notes are less than half covered.
+
+All default to 0; older settings give identical pages. Still to add before
+the det-v4 run: harder outlined and two-tone letters, perhaps bigger crops,
+and then `PRESET=det-v4` in `training/runpod/setup.sh`.
 
 Known limits: a side column can cover real edge text that has no label and
 no hint; about 1 % of the new blocks are only dots (「……」).

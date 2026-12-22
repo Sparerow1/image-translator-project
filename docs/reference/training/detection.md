@@ -27,7 +27,7 @@ Layout (since 2026-12-21; module names in the flow above are short forms):
 | Folder | Modules |
 |--------|---------|
 | `dataset/` | `manga109`, `splits`, `pages`, `automask`, `export`, `sfx` |
-| `synthetic/` | `fonts`, `generate` (the synthetic page maker) |
+| `synthetic/` | `fonts`, `generate`, `handwriting` (the synthetic page maker) |
 | `testset/` | `core` (test-set logic), `review_tool` |
 | `model/` | `network` (the detector), `losses`, `inference`, `onnx_export` |
 | `train/` | `loop` (training loop, checkpoints), `data`, `hints` |
@@ -166,7 +166,9 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   det-v4 options (also off by default, older settings unchanged):
   `lettering_prob` and `side_text_prob`, chances **per page**, with their
   `lettering_*` and `side_*` sizes, lines, spacing, fonts and styles;
-  `fit_tries=8`, `min_visible_share=0.85`.
+  `fit_tries=8`, `min_visible_share=0.85`; `note_prob` (per page) with
+  `notes=(1, 4)` and the `note_*` sizes, lengths and chances
+  (`note_max_busy=0.08`: most drawn lines under a note).
 - Styles: `screentone`/`crosshatch` (`PATTERN_STYLES`) draw a thin dark
   outline and fill the letters with a dot or 45° line pattern
   (`fill_pattern(style, shape, rng)`, `RenderedBlock.pattern`); letters
@@ -197,8 +199,15 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   block's outermost colour that differs by `min_contrast` from the
   (blurred) art right under it. Stricter than `is_visible`, which big
   letters lying half on black hair pass.
-- `find_any_free_spot(occupied, size, rng)`: a random one of all free
-  positions, so it finds a spot whenever there is one (integral image).
+- `find_any_free_spot(occupied, size, rng, busy=None, max_busy=1.0)`: a
+  random one of all free positions, so it finds a spot whenever there is one
+  (integral image); with a `busy` map, only where at most `max_busy` of the
+  spot is busy. `busy_map(gray)`: drawn lines and edges; flat tone, black and
+  fine screentone are calm.
+- `place_note(...)` (same signature as `place_lettering`): one pen-written
+  note, a paragraph (3-9 lines, sometimes in a drawn white box) or a tilted
+  aside with an arrow or heart, in a handwriting font. Loses lines, then
+  letters, until it fits; black, else white, else with a white rim.
 - `place_lettering(gray, mask, occupied, corpus, fonts, rng, config) ->
   (Box, str) | None`: one block of 1-4 close-set lines of 72-220 px
   letters; shrinks 15 % per try when it fits nowhere, switches between
@@ -228,6 +237,23 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
     Each worker runs one OpenCV thread, and `OMP/OPENBLAS/MKL_NUM_THREADS`
     are set to 1 for the pool and restored afterwards: on a 128-CPU pod, 120
     workers with full thread pools hit the thread limit.
+
+## `synthetic/handwriting.py`
+
+Pen-written notes from a font (det-v4), drawn at `SCALE=3` times the size.
+
+- `PenConfig`: size jitter, tilt, offset, line drift, warp, stroke weight,
+  line spacing, arrow length (in font sizes; `weight_px` in pixels).
+- `render_note(lines, font_path, font_px, *, vertical, rng, arrow=False,
+  heart=False, stagger=0.0, rotation=0.0, config=None) -> float32 array`:
+  tightly cropped coverage map (0..1). Letters are drawn one by one, the
+  note is bent by a smooth warp, strokes swell and fade, the note is tilted,
+  then thickened until `MIN_LABELLED_INK=0.75` of its ink is in pixels at
+  least half covered (the ones the mask labels). Tilting must stay before
+  that step: done afterwards it blurred thin strokes out of the mask.
+  Raises `ValueError` when nothing was drawn.
+- `draw_arrow`, `draw_heart`: pen shapes; part of the note, so labelled.
+- `labelled_ink(ink) -> float`.
 
 ## `testset/core.py` (was `testset.py`)
 
@@ -374,7 +400,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `synthetic [--count 20000] [--split train] [--seed 0] [--workers N]
   [--hints FILE] [--style-weight STYLE=W ...] [--big-text-prob P]
   [--fill-weight STYLE=W ...] [--shout-prob P] [--title-prob P]
-  [--lettering-prob P] [--side-text-prob P]`
+  [--lettering-prob P] [--side-text-prob P] [--note-prob P]`
   (workers default: CPUs − 1): exits with 1 if no fonts are found, 2 on a
   malformed `--style-weight` or `--fill-weight` (`fill_weights(items)`
   turns the `--fill-weight` items into a 7-weight tuple: the default
