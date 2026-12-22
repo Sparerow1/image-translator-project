@@ -13,6 +13,8 @@ python -m training.detection fonts
 python -m training.detection synthetic --count 20000
 python -m training.detection testset
 python -m training.detection review
+python -m training.detection hardset --pages ids.json --images <page images>  # hard cases
+python -m training.detection review --set hardset
 ```
 
 Output goes to `~/datasets/manga109-detector`. See

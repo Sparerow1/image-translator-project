@@ -102,6 +102,12 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   - `keep_failed=True` writes failing drafts as `TEXT` instead (used for
     test-set drafts).
   - Precedence: `TEXT` > `IGNORE` > `BACKGROUND`.
+- `polarity_letters(gray, box, inverted, config=None) -> (region, kept)`:
+  the letter shapes of one polarity (dark, or light with `inverted=True`)
+  by the same threshold and shape sorting as `box_mask`, with no quality
+  check and no automatic polarity choice. `region` is the box grown by
+  `pad_px`; `kept` a bool mask over it (empty for boxes under
+  `min_box_px`). Used by the review tool's fills.
 
 ## `dataset/export.py`
 
@@ -250,6 +256,37 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
     user.
   - It only clears pixels, only in the box plus `config.pad_px`, and never
     inside `other_boxes`. `IGNORE` pixels are not touched.
+- **Hard-case set** (D10, 2026-12-22): same layout and review tool, for
+  pages picked for titles, outlined/two-tone letters, side text and
+  handwriting. Labels: whole letters including their outline; arrows and
+  hearts belonging to a note are text; sound effects are not. No model
+  output in drafts.
+  - `build_hard_set(export_dir, page_ids, images=(), out=None, *,
+    config=None, image_prefix="samples") -> TestSet`: test-split pages get
+    the test set's drafts (`_draft_manga109_page`, shared with
+    `build_test_set`); each outside image is stored grey as
+    `<image_prefix>__<stem>` with no boxes and an empty mask. Keeps the
+    order given. Checks everything (existing set → `FileExistsError`,
+    unknown id → `KeyError`, duplicate or unreadable image →
+    `ValueError`) before writing anything.
+  - `MANUAL_STATUS = "manual"` (`box_status` of a drawn box),
+    `MIN_BOX_PX = 4`.
+  - `add_box(test_set, page_id, box) -> index`: corners rounded, box
+    clipped to the page (reversed corners allowed), `texts`/`box_status`
+    kept the same length; `ValueError` if under `MIN_BOX_PX`.
+  - `remove_box(test_set, page_id, index)`: drops the box (its paint
+    stays) and renumbers `flagged`; `IndexError` for a bad index.
+  - `box_at(boxes, x, y) -> index | None`: smallest box containing the
+    point (right/bottom edges outside).
+  - `FillMethod`: `dark`, `light`, `outlined` (both polarities: a letter
+    and its contrasting outline, whole), `local` (local threshold).
+  - `fill_box(gray, mask, box, method, config=None) -> mask`: adds the
+    letters found as `TEXT` (they may reach `pad_px` past the box); never
+    removes paint.
+  - `clear_box(mask, box, other_boxes=(), config=None) -> mask`: clears
+    `TEXT` in the box plus `pad_px` (everything a fill can paint), except
+    inside `other_boxes`; `IGNORE` stays.
+  The callers save (`TestSet.save`).
 - `apply_box_fix(test_set, page_id, box_index, fix, config=None)`:
   - `invert` / `local` first remove this box's own draft letters (including
     those sticking out of the box), then add the redo;
@@ -267,12 +304,24 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
     always erases, the wheel zooms and
     middle-drag pans;
   - has an undo stack (30 strokes), `paint_line`, `toggle_mask` and
-    `undo`.
+    `undo`;
+  - `box_mode`: left-drag draws a box (dashed while dragging; calls
+    `on_box_drawn(x0, y0, x1, y1)` when at least `MIN_BOX_PX` each way),
+    a click calls `on_box_clicked(x, y)`; right-drag still erases;
+  - `show_flagged(boxes)` (orange frames, kept in `_frames`),
+    `show_boxes(boxes, selected=None)` (thin yellow frame per box, cyan
+    for the selected one), `set_mask(mask)` (one undo step, for fills).
 - `ReviewWindow(QMainWindow)`:
   - keys: `P`/`N` previous/next in order (saves edits first), `A` approve,
     `U` next page to check, `E` eraser toggle (`eraser_action`,
     `set_erase_mode(on)`; kept across pages), `M` mask on/off, `[`/`]` brush size (1–60),
     Ctrl+Z, Ctrl+S;
+  - boxes: `B` box mode (`box_action`, `set_box_mode(on)`; kept across
+    pages); `select(index)`; `1`–`4` `fill(method)` (dark, light,
+    outlined, local) on the selected box; `X` `clear_selected()` (spares
+    other boxes); `Del` `delete_selected()`. New and deleted boxes are
+    saved to `review.json` at once; the selection resets on each page;
+    without a selection the status bar says "Select a box first";
   - `next_pending()` returns the index of the next page after the current
     one that isn't approved (wrapping), or `None`. `go_to_next_pending()`
     shows it, or stays put if there is none;
@@ -282,7 +331,8 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
     window opened earlier can overwrite changes made since;
   - opens at the first page that isn't approved and saves on close;
   - approving clears the page's flags and writes its mask.
-- `gray_to_qimage`, `mask_to_overlay`, `run(root)`.
+- `gray_to_qimage`, `mask_to_overlay`, `run(root)` (any review folder:
+  `testset` or `hardset`).
 
 ## `__main__.py`
 
@@ -311,14 +361,17 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   the partial-mask rule settings to score (every ratio × level; 0 = rule
   off, one `off` entry); a ratio outside 0–1 exits with code 2
 - `testset [--count 200] [--seed 0]`
-- `review`: opens the tool on `<out>/testset`
+- `hardset --pages IDS.json [--images IMG ...]`: builds `<out>/hardset`
+  (`build_hard_set`); exits 2 with a message on a missing/bad pages file,
+  an existing set, an unknown id or an unreadable image
+- `review [--set testset|hardset]`: opens the tool on `<out>/<set>`
 - `train --run RUN [--data DIR] [--epochs 30] [--batch-size 16] [--lr 1e-3]
   [--crop 768] [--workers 8] [--limit-train N] [--val-pages 300]
   [--log-every 50] [--no-pretrained] [--no-synthetic] [--device]
   [--warmup-steps 500] [--init-from PT] [--hints FILE] [--hard-repeat 1]
   [--mask-pos-weight 1] [--tversky-beta 0.5] [--select-by score|score_v2]`:
   prints the last validation scores as JSON; resumes `RUN/last.pt` if present
-- `evaluate --checkpoint PT [--data DIR] [--split val|train|test|testset]
+- `evaluate --checkpoint PT [--data DIR] [--split val|train|test|testset|hardset]
   [--limit N] [--device cpu]`: prints scores as JSON
 - `export-onnx --checkpoint PT --onnx OUT`: writes the ONNX file and checks
   it in `cv2.dnn`
@@ -450,7 +503,8 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   `mask_f1_1px` and `block_recall`.
 - `evaluate_pages(detect, base_dir, records, *, iou)`.
 - `split_records(data_dir, split, limit=None)`: `train`/`val`/`test` from
-  the export, or `testset` = the hand-checked pages with status `approved`
+  the export, or a hand-checked set (`HAND_CHECKED` = `testset`,
+  `hardset`, read from the folder of that name) with status `approved`
   only. `limit` takes an even spread across the list.
 - `scores_as_dict(scores)`: summary + raw totals for JSON.
 

@@ -157,6 +157,39 @@ furigana above and a frame. `hints --workers N` makes hints in parallel
 (identical file). `PRESET=det-v3` in `training/runpod/setup.sh` sets all
 of these.
 
+## Hard-case set (2026-12-22)
+
+The gallery showed the detectors failing on text Manga109 rarely boxes:
+outlined and two-tone titles, side and editorial text, handwritten notes
+with arrows. The val split and the 200-page test set can't measure that
+(the text has no box there), so a second hand-checked set targets it.
+
+- **Pages (61):** 41 test-split pages (all 11 test books, none in the test
+  set), picked by eye from a ranking of pages with text det-v3 found
+  outside Manga109's boxes, failed auto masks and tall columns at the page
+  edge (titles 14, handwriting/notes 12, side/editorial text 8, shouts 5,
+  a dark page, an SFX-only page); plus 20 of the user's local modern
+  sample pages. det-v3 only chose pages; it is not in the labels. The
+  ranking script and picks live in `~/datasets/manga109-detector/hardset-pick/`
+  (local only).
+- **Drafts:** the test set's drafts for Manga109's dialogue boxes; nothing
+  else. The user draws a box around every other text block in the review
+  tool and fills it (`1` dark, `2` light, `3` outlined = letter and
+  outline, `4` local threshold), then corrects with the brush.
+- **Labels:** whole letters including their outline; arrows and hearts
+  that belong to a note are text; sound effects are not (no paint, no box).
+- **Build and review:**
+
+  ```bash
+  python -m training.detection hardset --pages ids.json --images page1.png page2.png
+  python -m training.detection review --set hardset
+  ```
+
+  Score approved pages with `--split hardset` (`evaluate`, `erase-check`).
+- **Not yet:** the erase check counts only dark ink, so white letters and
+  light letter bodies aren't scored; to be extended before the hard set is
+  scored.
+
 ## Known limits
 
 - The `outlined` synthetic style (white outline) is only placed on darker
