@@ -11,6 +11,7 @@ Usage (from the repo root)::
     python -m training.detection train    --run RUN [--data DIR] [--epochs 30] ...
     python -m training.detection evaluate --checkpoint RUN/best.pt [--split val]
     python -m training.detection erase-check --checkpoint RUN/best.pt [--split val] ...
+    python -m training.detection erase-check --ctd [--partial-ratio 0 0.3 0.5] ...
     python -m training.detection export-onnx --checkpoint RUN/best.pt --onnx OUT.onnx
 
 ``--out`` defaults to ``~/datasets/manga109-detector``: keep generated data
@@ -124,7 +125,10 @@ def _parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--device", default="cpu")
 
     erase = commands.add_parser("erase-check", help="ink left / art erased by the app's erase")
-    erase.add_argument("--checkpoint", type=Path, required=True)
+    source = erase.add_mutually_exclusive_group(required=True)
+    source.add_argument("--checkpoint", type=Path)
+    source.add_argument("--ctd", action="store_true",
+                        help="score CTD at the app's settings instead (CPU, one per worker)")
     erase.add_argument("--data", type=Path, default=DEFAULT_OUT)
     erase.add_argument("--split", default="val", choices=["train", "val", "test", "testset"])
     erase.add_argument("--box-threshold", type=float, default=0.3)
@@ -132,6 +136,13 @@ def _parser() -> argparse.ArgumentParser:
     erase.add_argument("--limit", type=int, help="score only this many pages")
     erase.add_argument("--device", default="cpu")
     erase.add_argument("--workers", type=int, default=1, help="scoring processes")
+    erase.add_argument("--partial-ratio", type=float, nargs="+", default=[0.0],
+                       help="partial-mask rule: fill a box's dark pixels when the mask "
+                            "covers less than this share of them (0 = off); several "
+                            "values are scored in one run")
+    erase.add_argument("--dark-level", type=int, nargs="+",
+                       help="grey levels at or below which a pixel is dark (rule only; "
+                            "default: the labels' dark-ink level, 170)")
 
     onnx = commands.add_parser("export-onnx", help="export a checkpoint for cv2.dnn")
     onnx.add_argument("--checkpoint", type=Path, required=True)
@@ -271,12 +282,17 @@ def main(argv: list[str] | None = None) -> int:
         scores = evaluate_pages(lambda g: predict(model, g, device=args.device), base, records)
         print(json.dumps(scores_as_dict(scores), indent=2))
     elif args.command == "erase-check":
-        from .evaluate.erase_check import erase_check
+        from .evaluate.erase_check import erase_check, rules_for
+        from .train.hints import DARK_INK
 
-        result = erase_check(args.checkpoint, args.data, args.split,
+        if not all(0 <= r <= 1 for r in args.partial_ratio):
+            print("--partial-ratio values must be between 0 and 1", file=sys.stderr)
+            return 2
+        result = erase_check(None if args.ctd else args.checkpoint, args.data, args.split,
                              box_threshold=args.box_threshold,
                              mask_threshold=args.mask_threshold, limit=args.limit,
-                             device=args.device, workers=args.workers)
+                             device=args.device, workers=args.workers,
+                             rules=rules_for(args.partial_ratio, args.dark_level or [DARK_INK]))
         print(json.dumps(result, indent=2))
     elif args.command == "export-onnx":
         from .model.onnx_export import check_onnx, export_onnx

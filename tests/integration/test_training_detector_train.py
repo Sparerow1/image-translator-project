@@ -267,12 +267,17 @@ def test_det_v3_tools_end_to_end(data_dir, tmp_path, capsys, make_font):
     for workers in ("1", "2"):
         assert cli_main(["erase-check", "--checkpoint", checkpoint, "--data",
                          str(data_dir), "--split", "val", "--box-threshold", "0.0",
-                         "--workers", workers]) == 0
+                         "--workers", workers, "--partial-ratio", "0", "0.5"]) == 0
         results.append(json.loads(capsys.readouterr().out))
     assert results[0] == results[1]
     result = results[0]
     val_pages = sum(1 for _ in (data_dir / "manga109" / "val" / "labels.jsonl").open())
     assert result["pages"] == val_pages and result["box_threshold"] == 0.0
+    # The partial-mask rule is scored in the workers too, from the same predictions.
+    off, rule = result["variants"]
+    assert (off["rule"], rule["rule"]) == ("off", "ratio0.5-dark170")
+    assert off["ink_left_pct"] == result["ink_left_pct"]
+    assert rule["boxes"] == off["boxes"] and rule["pages"] == val_pages
     # Non-trivial numbers, so the 1 vs 2 workers comparison means something.
     assert result["boxes"] > 0 and result["stray_px_per_page"] > 0
     assert result["ink_left_pct"] > 0

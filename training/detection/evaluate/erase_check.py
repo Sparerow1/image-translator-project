@@ -14,14 +14,23 @@ the way a reader would judge the result:
   outside every labelled box (drawing erased by mistake).
 
 It replaces the one-off det-v1/det-v2 vs CTD comparison scripts (same
-definitions), so later checkpoints are judged the same way.
+definitions), so later checkpoints are judged the same way. CTD itself
+(the app's default detector) can be scored the same way.
+
+**Partial-mask rule (experiment, not in the app):** when a box's mask
+covers less than a share ``ratio`` of the box's dark pixels (pixels at most
+``dark_level``), the app would erase all of them, not just the mask. Big
+titles where the mask finds only part of the letters are the target.
+Several rule settings are scored from one prediction per page
+(:func:`fill_partial_masks`, :class:`Rule`).
 """
 
 from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -39,7 +48,42 @@ GROW_PX = 6
 LABEL_PAD = 4
 """Labelled boxes are grown this much when collecting their ink."""
 
+NEAR_PX = 2
+"""Dark pixels this close to the mask count as covered by it (partial-mask rule)."""
+
 COUNT_KEYS = ("ink", "left_outside", "left_inside", "stray", "pred", "true", "hits")
+
+
+@dataclass(frozen=True)
+class Rule:
+    """One setting of the partial-mask rule; ``ratio`` 0 turns it off.
+
+    Attributes:
+        ratio: Fill a box's dark pixels when the mask covers less than this
+            share of them (0-1).
+        dark_level: Grey level at or below which a pixel counts as dark.
+    """
+
+    ratio: float = 0.0
+    dark_level: int = DARK_INK
+
+    @property
+    def name(self) -> str:
+        """``off``, or e.g. ``ratio0.5-dark170``."""
+        return "off" if self.ratio <= 0 else f"ratio{self.ratio:g}-dark{self.dark_level}"
+
+
+OFF = Rule()
+
+
+def rules_for(ratios: Sequence[float], dark_levels: Sequence[int]) -> list[Rule]:
+    """Every ``ratio`` x ``dark_level`` setting, in order; ratio 0 gives one ``off``."""
+    out: list[Rule] = []
+    for ratio in ratios:
+        for rule in ([OFF] if ratio <= 0 else [Rule(ratio, level) for level in dark_levels]):
+            if rule not in out:
+                out.append(rule)
+    return out or [OFF]
 
 
 def _union(boxes: Iterable[Iterable[float]], shape: tuple[int, int], pad: int = 0) -> np.ndarray:
@@ -79,9 +123,53 @@ def app_erase_mask(shape: tuple[int, int], boxes: np.ndarray, mask: np.ndarray) 
     return np.asarray(build_restoration_mask(page, regions, text)) > 0
 
 
+def fill_partial_masks(gray: np.ndarray, boxes: np.ndarray, mask: np.ndarray,
+                       rule: Rule) -> np.ndarray:
+    """Apply the partial-mask rule: the text mask the app would then use.
+
+    For each box whose mask ink would be used by the app (at least its
+    ``MIN_MASK_PIXELS``), count the box's dark pixels and how many lie
+    within ``NEAR_PX`` of the mask. If that share is below ``rule.ratio``,
+    every dark pixel in the box is added to the mask. Boxes the app erases
+    whole anyway (too little mask ink) are left alone. Each box is judged on
+    the original mask, so the order of boxes doesn't matter. Box edges
+    follow :func:`~image_translator.pipeline.cropper.build_restoration_mask`.
+
+    Args:
+        gray: The page.
+        boxes: ``(N, 4)`` predicted boxes ``x0, y0, x1, y1``.
+        mask: Page-sized text mask, non-zero = text.
+        rule: The setting; ``ratio`` 0 returns the mask unchanged (as 0/1).
+
+    Returns:
+        A ``uint8`` 0/1 mask the size of ``mask``.
+    """
+    from image_translator.pipeline.cropper import MIN_MASK_PIXELS
+
+    source = (np.asarray(mask) > 0).astype(np.uint8)
+    out = source.copy()
+    if rule.ratio <= 0:
+        return out
+    height, width = source.shape
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * NEAR_PX + 1,) * 2)
+    for x0, y0, x1, y1 in np.asarray(boxes, np.float32).reshape(-1, 4):
+        left, top = max(0, int(round(x0))), max(0, int(round(y0)))
+        right, bottom = min(width, int(round(x1)) + 1), min(height, int(round(y1)) + 1)
+        if left >= right or top >= bottom:
+            continue
+        ink = source[top:bottom, left:right]
+        if np.count_nonzero(ink) < MIN_MASK_PIXELS:
+            continue
+        dark = gray[top:bottom, left:right] <= rule.dark_level
+        total = np.count_nonzero(dark)
+        if total and np.count_nonzero(dark & (cv2.dilate(ink, kernel) > 0)) < rule.ratio * total:
+            out[top:bottom, left:right][dark] = 1
+    return out
+
+
 def page_counts(gray: np.ndarray, truth: np.ndarray, label_boxes: np.ndarray,
                 boxes: np.ndarray, mask: np.ndarray) -> dict[str, int]:
-    """Erase counts for one page (see the module docstring).
+    """Erase counts for one page, rule off (see the module docstring).
 
     Args:
         gray: The page.
@@ -94,18 +182,31 @@ def page_counts(gray: np.ndarray, truth: np.ndarray, label_boxes: np.ndarray,
         Pixel counts ``ink``, ``left_outside``, ``left_inside``, ``stray`` and
         box counts ``pred``, ``true``, ``hits`` (IoU 0.5 matches).
     """
+    return page_counts_for_rules(gray, truth, label_boxes, boxes, mask, [OFF])[0]
+
+
+def page_counts_for_rules(gray: np.ndarray, truth: np.ndarray, label_boxes: np.ndarray,
+                          boxes: np.ndarray, mask: np.ndarray,
+                          rules: Sequence[Rule]) -> list[dict[str, int]]:
+    """:func:`page_counts` once per partial-mask rule setting, in order."""
     label_boxes = np.asarray(label_boxes, np.float32).reshape(-1, 4)
     boxes = np.asarray(boxes, np.float32).reshape(-1, 4)
     shape = truth.shape
     ink = (truth == TEXT) & (gray <= DARK_INK) & _union(label_boxes, shape, LABEL_PAD)
-    erased = app_erase_mask(shape, boxes, mask)
-    left = ink & (_distance(erased) > GROW_PX)
     in_box = _union(boxes, shape)
     labelled = (truth == TEXT) | (truth == IGNORE)
-    stray = erased & (_distance(labelled) > GROW_PX) & ~_union(label_boxes, shape)
-    return {"ink": int(ink.sum()), "left_outside": int((left & ~in_box).sum()),
-            "left_inside": int((left & in_box).sum()), "stray": int(stray.sum()),
-            "pred": len(boxes), "true": len(label_boxes), "hits": match_boxes(boxes, label_boxes)}
+    far_from_labels = (_distance(labelled) > GROW_PX) & ~_union(label_boxes, shape)
+    boxed = {"ink": int(ink.sum()), "pred": len(boxes), "true": len(label_boxes),
+             "hits": match_boxes(boxes, label_boxes)}
+    out = []
+    for rule in rules:
+        erased = app_erase_mask(shape, boxes, fill_partial_masks(gray, boxes, mask, rule))
+        left = ink & (_distance(erased) > GROW_PX)
+        out.append({"ink": boxed["ink"], "left_outside": int((left & ~in_box).sum()),
+                    "left_inside": int((left & in_box).sum()),
+                    "stray": int((erased & far_from_labels).sum()),
+                    "pred": boxed["pred"], "true": boxed["true"], "hits": boxed["hits"]})
+    return out
 
 
 def summarize(counts: Iterable[dict[str, int]]) -> dict[str, float | int]:
@@ -129,47 +230,93 @@ def summarize(counts: Iterable[dict[str, int]]) -> dict[str, float | int]:
     }
 
 
+Predictor = Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]
+"""Page (grey) -> ``(boxes (N, 4) most confident first, page mask non-zero = text)``."""
+
+
+def make_ctd():  # noqa: ANN201 - returns image_translator's CTDDetector
+    """CTD at the app's default settings (weights download on first use)."""
+    from image_translator.providers.detection import CTDDetector
+
+    return CTDDetector()
+
+
+def ctd_predictor() -> Predictor:
+    """A :data:`Predictor` running CTD the way the app does (CPU, ``cv2.dnn``)."""
+    from PIL import Image
+
+    detector = make_ctd()
+
+    def predict(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        regions, mask = detector.detect_with_mask(Image.fromarray(gray).convert("RGB"))
+        regions = sorted(regions, key=lambda r: -(r.confidence or 0.0))
+        boxes = np.array([[r.bbox.x, r.bbox.y, r.bbox.x2, r.bbox.y2] for r in regions],
+                         np.float32).reshape(-1, 4)
+        return boxes, mask
+
+    return predict
+
+
 _WORKER: dict = {}
 
 
-def _init_worker(base_dir: Path) -> None:
+def _init_worker(base_dir: Path, rules: Sequence[Rule], ctd: bool = False) -> None:
     cv2.setNumThreads(1)
-    _WORKER["base_dir"] = base_dir
+    _WORKER.update(base_dir=base_dir, rules=list(rules),
+                   predict=ctd_predictor() if ctd else None)
 
 
-def _score(item: tuple[PageRecord, np.ndarray, np.ndarray]) -> dict[str, int]:
+def _score(item: tuple[PageRecord, np.ndarray | None, np.ndarray | None]
+           ) -> list[dict[str, int]]:
     record, boxes, mask = item
     base = _WORKER["base_dir"]
-    return page_counts(read_gray(base / record.image), read_gray(base / record.mask),
-                       np.asarray(record.boxes, np.float32).reshape(-1, 4), boxes, mask)
+    gray = read_gray(base / record.image)
+    if boxes is None:   # predicted here (CTD runs on CPU, one page per worker)
+        boxes, mask = _WORKER["predict"](gray)
+    return page_counts_for_rules(gray, read_gray(base / record.mask),
+                                 np.asarray(record.boxes, np.float32).reshape(-1, 4),
+                                 boxes, mask, _WORKER["rules"])
 
 
-def erase_check(checkpoint: Path, data_dir: Path, split: str = "val", *,
+def erase_check(checkpoint: Path | None, data_dir: Path, split: str = "val", *,
                 box_threshold: float = 0.3, mask_threshold: float = 0.5,
-                limit: int | None = None, device: str = "cpu",
-                workers: int = 1) -> dict[str, float | int]:
-    """Run ``checkpoint`` over a split and score the app's erase step.
+                limit: int | None = None, device: str = "cpu", workers: int = 1,
+                rules: Sequence[Rule] = (OFF,)) -> dict:
+    """Run a detector over a split and score the app's erase step.
 
-    Pages are predicted one at a time in this process (``device``) and
-    scored in ``workers`` spawned processes; the result does not depend on
-    ``workers``.
+    With a ``checkpoint``, pages are predicted one at a time in this process
+    (``device``); with ``checkpoint=None`` CTD is scored instead, at the
+    app's settings, each worker running its own copy on CPU (the
+    thresholds below then don't apply). Pages are scored in ``workers``
+    spawned processes; the result does not depend on ``workers``.
+
+    Args:
+        rules: Partial-mask rule settings to score, from one prediction per
+            page; the first one also fills the top-level numbers.
 
     Returns:
-        :func:`summarize` of all pages, plus the settings used.
+        :func:`summarize` of all pages for ``rules[0]``, the settings used,
+        and ``variants``: one summary per rule (with its ``rule`` name,
+        ``partial_ratio`` and ``dark_level``).
     """
-    from ..model.inference import predict
-    from ..train.loop import load_model
-
+    rules = list(rules) or [OFF]
     base, records = split_records(Path(data_dir), split, limit)
-    model = load_model(checkpoint, device)
+    ctd = checkpoint is None
 
-    def predictions() -> Iterator[tuple[PageRecord, np.ndarray, np.ndarray]]:
+    def predictions() -> Iterator[tuple[PageRecord, np.ndarray | None, np.ndarray | None]]:
+        if ctd:
+            yield from ((record, None, None) for record in records)
+            return
+        from ..model.inference import predict
+        from ..train.loop import load_model
+
+        model = load_model(checkpoint, device)
         for record in records:
             found = predict(model, read_gray(base / record.image),
                             score_threshold=box_threshold, device=device)
             yield record, found.boxes, (found.mask > mask_threshold).astype(np.uint8)
 
-    counts = []
+    counts: list[list[dict[str, int]]] = []
     if workers > 1:
         import multiprocessing
 
@@ -179,7 +326,7 @@ def erase_check(checkpoint: Path, data_dir: Path, split: str = "val", *,
             os.environ.setdefault(name, "1")
         try:
             with multiprocessing.get_context("spawn").Pool(workers, _init_worker,
-                                                            (base,)) as pool:
+                                                            (base, rules, ctd)) as pool:
                 for n, page in enumerate(pool.imap(_score, predictions(), chunksize=2), 1):
                     counts.append(page)
                     if n % 500 == 0:
@@ -191,7 +338,14 @@ def erase_check(checkpoint: Path, data_dir: Path, split: str = "val", *,
                 else:
                     os.environ[name] = value
     else:
-        _init_worker(base)
+        _init_worker(base, rules, ctd)
         counts = [_score(item) for item in predictions()]
-    return {**summarize(counts), "split": split, "box_threshold": box_threshold,
-            "mask_threshold": mask_threshold}
+    variants = [{"rule": rule.name, "partial_ratio": rule.ratio,
+                 "dark_level": rule.dark_level,
+                 **summarize(page[i] for page in counts)}
+                for i, rule in enumerate(rules)]
+    settings = ({"detector": "ctd"} if ctd else
+                {"detector": "checkpoint", "box_threshold": box_threshold,
+                 "mask_threshold": mask_threshold})
+    return {**summarize(page[0] for page in counts), "split": split, **settings,
+            "variants": variants}
