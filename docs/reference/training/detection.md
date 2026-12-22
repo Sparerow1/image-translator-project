@@ -166,7 +166,8 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   det-v4 options (also off by default, older settings unchanged):
   `lettering_prob` and `side_text_prob`, chances **per page**, with their
   `lettering_*` and `side_*` sizes, lines, spacing, fonts and styles;
-  `fit_tries=8`, `min_visible_share=0.85`; `note_prob` (per page) with
+  `fit_tries=8`, `spot_tries=6`, `min_visible_share=0.95`,
+  `min_letter_visible=0.75` (see `is_readable`); `note_prob` (per page) with
   `notes=(1, 4)` and the `note_*` sizes, lengths and chances
   (`note_max_busy=0.08`: most drawn lines under a note).
 - Styles: `screentone`/`crosshatch` (`PATTERN_STYLES`) draw a thin dark
@@ -199,10 +200,14 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   block's outermost colour that differs by `min_contrast` from the
   (blurred) art right under it. Stricter than `is_visible`, which big
   letters lying half on black hair pass.
-- `find_any_free_spot(occupied, size, rng, busy=None, max_busy=1.0)`: a
-  random one of all free positions, so it finds a spot whenever there is one
-  (integral image); with a `busy` map, only where at most `max_busy` of the
-  spot is busy. `busy_map(gray)`: drawn lines and edges; flat tone, black and
+- `is_readable(background, block, font_px, blur_px, config) -> bool`: the
+  test all det-v4 blocks must pass. At least `min_visible_share` of the
+  whole block and `min_letter_visible` of every letter-sized square must
+  stand out, so no single letter vanishes in black art while labelled.
+- `find_any_free_spots(occupied, size, rng, count, busy=None, max_busy=1.0)
+  -> list[(x, y)]`: up to `count` random free positions, so it finds a spot
+  whenever there is one (integral image; empty list if none); with a `busy`
+  map, only where at most `max_busy` of the spot is busy. `busy_map(gray)`: drawn lines and edges; flat tone, black and
   fine screentone are calm.
 - `place_note(...)` (same signature as `place_lettering`): one pen-written
   note, a paragraph (3-9 lines, sometimes in a drawn white box) or a tilted

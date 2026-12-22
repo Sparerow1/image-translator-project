@@ -168,7 +168,7 @@ blocks over 130 px were placed (18 on 300 pages).
 `synthetic` therefore has new block kinds, placed before all others:
 
 - `--lettering-prob P`: share of pages with one block of large lettering
-  (1-4 close-set lines); placed on 85 % of the pages that ask for it;
+  (1-4 close-set lines); placed on 72 % of the pages that ask for it;
 - `--side-text-prob P`: share of pages with a tall column at the page edge
   (big title or long editorial line, with or without a strip); 95 %.
 
@@ -178,6 +178,21 @@ blocks over 130 px were placed (18 on 300 pages).
   Letters are uneven, strokes thin and crooked; notes go where little is
   drawn. 99.7 % find a place. det-v3 covers 77 % of their pixels; 24 % of
   the notes are less than half covered.
+
+**Every letter must be readable (2026-12-22).** Drawn text used to be judged
+by its average, so single letters vanished in black art but stayed labelled:
+21 of 125 lettering blocks had a letter more than half hidden, now 1 of 108
+(150 pages, QA's measure). Several spots are tried, then plain/outlined is
+switched, then lettering shrinks. The cost is fewer pages with lettering
+(83 % before, 72 % now); a higher `--lettering-prob` makes up for it.
+
+**Use the det-v3 hints** (`--hints .../hints-det-v3.jsonl`) for these pages, so
+drawn text keeps off real titles Manga109 left unlabelled: 12,108 regions on
+5,859 pages, against 8,439 on 4,778 from det-v1. det-v3 still misses some
+(e.g. the header on `TotteokiNoABC__003_L`), and 15 % of det-v1's regions are
+not in its list (not checked whether those are real text). The file is local
+only, made with `hints --checkpoint .../det-v3/best.pt --hard-recall 0.75
+--manga109 <folder with annotations_COO>`.
 
 All default to 0; older settings give identical pages. Still to add before
 the det-v4 run: harder outlined and two-tone letters, perhaps bigger crops,
