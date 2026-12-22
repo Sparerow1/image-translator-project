@@ -9,27 +9,23 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-22 (D10: hard-case set labelled — all 61 pages approved; scoring it is next).*
+*Last updated 2026-12-22 (D10: hard-case set scored; det-v4 synthetic pages are next).*
 
-- **Latest (2026-12-22), D10: hard-case set labelled; score it next.**
-  All 61 pages of `~/datasets/manga109-detector/hardset` are approved
-  (547 boxes, ~420 drawn by the user; 41 test-split pages + 20 local
-  sample pages): handwriting, outlined / two-tone titles, side and
-  editorial text. Labels: whole letters incl. outline; note arrows and
-  hearts are text; sound effects are not (no paint, no box). Backup from
-  before the final label fixes: `hardset-backup-2026-12-22-before-fixes/`.
-  **Next session, in order:**
-  1. extend the erase check to count every painted letter pixel, not only
-     dark ink (≤170): white letters and light bodies of outlined letters
-     are invisible to it now (`evaluate/erase_check.py`);
-  2. score det-v3 (`runs/det-v3/best.pt`) and CTD on `--split hardset`
-     (`evaluate` and `erase-check`); local GPU is enough, no pod;
-  3. det-v4 synthetic pages: handwriting with thin/crooked strokes, loose
+- **Latest (2026-12-22), D10: hard-case set scored.** On the 61 approved
+  hard pages det-v3 leaves 25.6 % of the letter pixels and CTD 32.1 %
+  (box recall 0.72 vs 0.60; art erased 4,600 vs 3,137 px/page, mostly one
+  page). det-v3's weak spot is partial masks on big lettering, CTD's is
+  whole missed blocks. Table: `docs/features/detector-training.md`,
+  "Hard-case set results". **Next, in order:**
+  1. det-v4 synthetic pages: handwriting with thin/crooked strokes, loose
      arrows and hearts, harder outlined styles, side-text columns, bigger
-     crops; then train det-v4 on the pod and compare on the hard set;
-  4. make the partial-mask rule skip dark backgrounds (it filled the
+     crops. Suggested from the scores: big lettering first;
+  2. train det-v4 on the pod and compare on the hard set (`evaluate`,
+     `erase-check`, `--split hardset`; baseline JSON in
+     `runs/det-v3/erase/hardset-*.json`);
+  3. make the partial-mask rule skip dark backgrounds (it filled the
      black background of 牡丹).
-  See the session log entry "Hard-case set".
+  See the session log entry "Hard-case set scored".
 - **D10 step 1 (2026-12-21): partial-mask erase rule
   measured** (session log "Partial-mask erase rule"). det-v3 + rule
   (ratio 0.2, dark 120) leaves 0.82 % ink vs CTD's 0.83 %, but erases
@@ -465,6 +461,22 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-22 — Hard-case set scored (D10)
+
+- `erase-check` also counts every painted letter pixel inside the labelled
+  boxes (`text`, `text_left_*`); about 9.5 % of the hard set's letter
+  pixels are light and were invisible before. The old numbers are
+  unchanged (QA compared old and new code on 400 random pages).
+- Scored det-v3 (local GPU) and CTD on all 61 hard pages; results and the
+  reading of them are in `docs/features/detector-training.md`, JSON in
+  `runs/det-v3/erase/hardset-{det-v3-0.3,ctd}.json`.
+- QA passed: 548 tests, 0 failed, 0 skipped, all 43 files. Its two test
+  notes were then added (white letters in the hard-set integration test,
+  label padding), making 549.
+- Local test runs: light files can run three at a time (~85 s together);
+  `test_training_detector_train.py` still needs two processes, one after
+  the other (~5 min).
 
 ### 2026-12-22 — Hard-case set (D10)
 

@@ -172,6 +172,12 @@ art or screentone.
   folder that matches what they do, and keep the command line
   (`python -m training.detection …`) stable across such moves.
 
+- **Hard-case set scored (2026-12-22):** det-v3 leaves 25.6 % of the
+  letter pixels, CTD 32.1 %; det-v3 finds more blocks, CTD's mask is far
+  more complete inside its boxes. The erase check now reports
+  `text_left_*` (all painted letters) next to `ink_left_*`; use the former
+  on the hard set. Table in `docs/features/detector-training.md`.
+
 ### Open
 
 - Put the partial-mask rule in the app's erase step for our detector
