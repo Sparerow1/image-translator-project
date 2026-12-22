@@ -146,8 +146,10 @@ art or screentone.
   test pages (boxes, mask, erase, OCR error, CPU speed), (4) add our
   detector to the app if it wins, else det-v4. Step 1 is done: det-v3 +
   rule (ratio 0.2, dark 120) leaves 0.82 % ink vs CTD's 0.83 % but erases
-  ~12 % more art; the rule hardly helps CTD. Whether to put the rule in
-  the app (our detector only) is open.
+  ~12 % more art; the rule hardly helps CTD. **On hold
+  (user, 2026-12-22):** the rule stays out of the app for now. Keep its
+  code (`Rule`, `fill_partial_masks`, `erase-check --partial-ratio`) so it
+  can be measured again later, e.g. on det-v4; don't remove it as unused.
 - **Hard-case set before det-v4 (2026-12-22).** After the rule gallery the
   user found the detectors weak on handwriting fonts (thin, crooked
   strokes; notes with arrows), outlined/two-tone titles and side text,
@@ -180,8 +182,6 @@ art or screentone.
 
 ### Open
 
-- Put the partial-mask rule in the app's erase step for our detector
-  (numbers: `docs/features/detector-training.md`, "Partial-mask rule")?
 - How trained weights reach users (opt-in download / private only).
   The user chose to decide this later. Full Manga109 is academic-only.
 - Before scoring against CTD, decide what to do with the flaws still in

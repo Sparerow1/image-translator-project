@@ -23,8 +23,8 @@ decided lives in `docs/DECISIONS.md`.
   2. train det-v4 on the pod and compare on the hard set (`evaluate`,
      `erase-check`, `--split hardset`; baseline JSON in
      `runs/det-v3/erase/hardset-*.json`);
-  3. make the partial-mask rule skip dark backgrounds (it filled the
-     black background of 牡丹).
+  3. only if we return to the partial-mask rule (on hold): make it skip
+     dark backgrounds first (it filled the black background of 牡丹).
   See the session log entry "Hard-case set scored".
 - **D10 step 1 (2026-12-21): partial-mask erase rule
   measured** (session log "Partial-mask erase rule"). det-v3 + rule
@@ -32,7 +32,8 @@ decided lives in `docs/DECISIONS.md`.
   3,990 art px/page vs 3,554: no setting beats CTD on both. The rule hardly
   helps CTD. Not in the app. Gallery of all four detectors with and
   without it (local only): `runs/det-v3/gallery-rule/index.html`.
-  **Open for the user:** adopt the rule in the app for our detector only?
+  **On hold (user, 2026-12-22):** not in the app for now; keep the code
+  and re-check later whether we need it (D10).
   **Next (plan agreed 2026-12-21):** step 2, settle the test-set flaws
   (suggested: score boxes only on the flawed pages), then step 3, the full
   det-v3 vs CTD comparison on the 200 test pages (boxes, mask, erase, OCR
@@ -565,7 +566,8 @@ them were moved to `../image-translator-archive/training/`, which has since been
   each with and without the rule at 0.2/120, same 80 pages as before):
   fixes `BurariTessenTorimonocho__056_R` (48 % → 0 %), not
   `AkkeraKanjinchou__038_R` (37 %).
-- Open for the user: adopt the rule in the app for our detector only.
+- Adopting the rule in the app: put on hold by the user on 2026-12-22;
+  the code stays for later.
 
 ### 2026-12-21 — Reorganizing `training/detection/` (done, D10)
 
