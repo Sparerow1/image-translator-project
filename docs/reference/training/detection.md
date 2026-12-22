@@ -302,10 +302,14 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   [--manga109 RELEASE_DIR_OR_ZIP] [--score-threshold 0.2] [--hard-recall 0.6]
   [--limit N] [--device cpu] [--workers 1]`: writes page hints and prints
   counts as JSON; `--workers > 1` uses `make_hints_parallel` (same file)
-- `erase-check --checkpoint PT [--data DIR] [--split val] [--box-threshold
-  0.3] [--mask-threshold 0.5] [--limit N] [--device cpu] [--workers 1]`:
-  scores the app's erase step with the checkpoint (`evaluate/erase_check.py`) and
-  prints JSON
+- `erase-check (--checkpoint PT | --ctd) [--data DIR] [--split val]
+  [--box-threshold 0.3] [--mask-threshold 0.5] [--limit N] [--device cpu]
+  [--workers 1] [--partial-ratio 0 [R ...]] [--dark-level 170 [L ...]]`:
+  scores the app's erase step with the checkpoint, or with CTD at the app's
+  settings (`--ctd`; the thresholds then don't apply), and prints JSON
+  (`evaluate/erase_check.py`). `--partial-ratio` and `--dark-level` give
+  the partial-mask rule settings to score (every ratio × level; 0 = rule
+  off, one `off` entry); a ratio outside 0–1 exits with code 2
 - `testset [--count 200] [--seed 0]`
 - `review`: opens the tool on `<out>/testset`
 - `train --run RUN [--data DIR] [--epochs 30] [--batch-size 16] [--lr 1e-3]
@@ -533,10 +537,16 @@ per exported page.
 
 ## `evaluate/erase_check.py`
 
-How clean the app's erase step is with a checkpoint (D10, det-v3). It
-replaced the one-off det-v1/det-v2 vs CTD comparison scripts and uses the
-same definitions, so checkpoints are judged the same way (det-v2 re-scored
-1.064 % / 3,188, exactly the earlier numbers).
+How clean the app's erase step is with a checkpoint or with CTD (D10,
+det-v3). It replaced the one-off det-v1/det-v2 vs CTD comparison scripts
+and uses the same definitions, so detectors are judged the same way
+(det-v1 1.840 % / 1,803, det-v2 1.064 % / 3,188 and CTD 0.832 % / 3,554
+re-scored to exactly the earlier numbers).
+
+It also scores the **partial-mask rule**, an experiment for the app's
+erase step (not in the app): in a box where the mask covers less than
+`ratio` of the box's dark pixels, erase all of them. Several settings are
+scored from one prediction per page. Results: `docs/features/detector-training.md`.
 
 - `GROW_PX = 6` (erase-area growth assumed; the app's restorer grows its
   mask 6–8 px), `LABEL_PAD = 4`, `COUNT_KEYS`. Both constants are pinned
@@ -552,13 +562,37 @@ same definitions, so checkpoints are judged the same way (det-v2 re-scored
   into `left_outside` (outside every predicted box: a block never found)
   and `left_inside` (the mask missed it); `stray` = erased pixels more than
   `GROW_PX` from any `TEXT`/`IGNORE` pixel and outside every labelled box;
-  `pred`, `true`, `hits` (IoU-0.5 box matches).
+  `pred`, `true`, `hits` (IoU-0.5 box matches). Rule off.
+- `NEAR_PX = 2`: dark pixels this close to the mask count as covered.
+- `Rule(ratio=0.0, dark_level=DARK_INK)`: frozen; one rule setting, ratio 0
+  = off. `name` is `off` or e.g. `ratio0.2-dark120`. `OFF = Rule()`.
+- `rules_for(ratios, dark_levels) -> list[Rule]`: every ratio × level in
+  order, ratio 0 giving a single `OFF`; `[OFF]` when empty.
+- `fill_partial_masks(gray, boxes, mask, rule) -> uint8 0/1 array`: the
+  text mask the app would use with the rule. Per box (edges as in
+  `build_restoration_mask`: rounded, inclusive right/bottom): skipped if
+  its mask has fewer than the app's `MIN_MASK_PIXELS` (the app erases it
+  whole anyway); otherwise, if fewer than `ratio` of its dark pixels
+  (≤ `dark_level`) lie within `NEAR_PX` of the mask, all of them are added.
+  Each box is judged on the original mask, so box order doesn't matter.
+- `page_counts_for_rules(gray, truth, label_boxes, boxes, mask, rules) ->
+  list[dict]`: `page_counts` once per rule, sharing the label work.
 - `summarize(counts) -> dict`: `pages`, `ink_left_pct`,
   `left_outside_box_pct`, `left_inside_box_pct`, `stray_px_per_page`,
   `boxes`, `box_precision`, `box_recall`.
+- `make_ctd()`: the app's `CTDDetector` at its default settings (weights
+  download on first use). `ctd_predictor() -> Predictor`: page (grey) →
+  `(boxes most confident first, page mask)`, run as the app does (RGB
+  page, CPU `cv2.dnn`).
 - `erase_check(checkpoint, data_dir, split="val", *, box_threshold=0.3,
-  mask_threshold=0.5, limit=None, device="cpu", workers=1) -> dict`:
-  predicts each page in this process and scores in `workers` spawned
-  processes (same result for any `workers`); returns `summarize(...)` plus
-  `split`, `box_threshold`, `mask_threshold`. 2,384 val pages take about
-  25 s on the B300 pod with 12 workers.
+  mask_threshold=0.5, limit=None, device="cpu", workers=1, rules=(OFF,))
+  -> dict`: with a checkpoint, predicts each page in this process; with
+  `checkpoint=None`, scores CTD, which runs once in this process first (so
+  its weights download once; workers downloading at once clashed on the
+  same temp file) and then in each worker. Scores in `workers` spawned
+  processes (same result for any `workers`). Returns `summarize(...)` for
+  `rules[0]`, `split`, `detector` (`checkpoint` or `ctd`), the thresholds
+  (checkpoint only), and `variants`: one summary per rule with `rule`,
+  `partial_ratio`, `dark_level`. On the B300 pod, 2,384 val pages take
+  about 25 s with a checkpoint (12 workers) and 7.5 min with CTD (13
+  workers).

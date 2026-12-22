@@ -182,6 +182,42 @@ letters (det-v3)").
   `mask_f1_1px`, `block_recall`, `score_v2`, font styles and weights,
   avoid regions, big text.
 
+## Partial-mask rule (erase check, 2026-12-22)
+
+An app-side idea, measured before any app change: in a box where the
+mask covers less than a share `ratio` of the box's dark pixels (grey ≤
+`dark_level`), erase all of those dark pixels, not just the mask.
+`erase-check --partial-ratio … --dark-level …` scores several settings
+from one prediction per page, and `--ctd` scores CTD the same way
+(`evaluate/erase_check.py`).
+
+All 2,384 val pages, box threshold 0.3 (ink left / art erased per page):
+
+| Detector | Rule off | ratio 0.2, dark 120 | ratio 0.5, dark 120 | ratio 0.8, dark 170 |
+|---|---|---|---|---|
+| det-v1 | 1.84 % / 1,803 | 1.63 % / 1,970 | 1.41 % / 2,112 | 1.29 % / 2,262 |
+| det-v2 | 1.06 % / 3,188 | 0.99 % / 3,485 | 0.93 % / 3,742 | 0.85 % / 4,041 |
+| **det-v3** | 0.87 % / 3,569 | **0.82 % / 3,990** | 0.73 % / 4,303 | 0.59 % / 4,725 |
+| CTD | 0.83 % / 3,554 | 0.83 % / 3,794 | 0.82 % / 4,458 | 0.75 % / 5,124 |
+
+- det-v3 + rule at 0.2/120 leaves less ink than CTD (0.82 % vs 0.83 %) but
+  erases ~12 % more art; no setting beats CTD on both numbers. It is a
+  much better trade than a lower box threshold (det-v3 0.27: 0.83 % /
+  4,965).
+- With the rule on both, det-v3 leaves less ink than CTD for the same art
+  erased (e.g. 0.79 % / 4,204 vs 0.83 % / 4,141).
+- The rule hardly helps CTD: its mask is wide and already covers the ink.
+  If adopted, it should apply to our detector only.
+- It only reaches ink inside boxes; det-v3's ink in blocks it never finds
+  (0.55 %) stays. A higher box threshold makes that worse (0.35: 1.08 %
+  ink left).
+- Dark level 120 vs 170 changes little; 120 erases a bit less art.
+- Gallery (local only, `runs/det-v3/gallery-rule/`, all four detectors
+  with and without the rule at 0.2/120, 80 pages): the rule changed 3 of
+  35 test pages for det-v3 and fixed `BurariTessenTorimonocho__056_R`
+  (48 % → 0 % ink left), but not `AkkeraKanjinchou__038_R` (37 %; its
+  mask covers more than 20 % of the dark pixels).
+
 ## Known limits
 
 - The test set's known flaws (D10 "Open") must be settled before the
@@ -192,9 +228,8 @@ letters (det-v3)").
   step).
 - A partial mask is worse than none for the erase step: the app erases a
   box whole only when its mask has < 8 pixels, so a mask covering part of
-  a big title leaves the rest (det-v3 gallery). Candidate fix: an
-  app-side rule that erases all dark ink in a box when the mask covers
-  only a small share of it; to be measured with the erase check first.
+  a big title leaves the rest (det-v3 gallery). The partial-mask rule
+  (below) fixes the worst such page but not all; it is not in the app.
 - Ignore regions come from det-v1, which still misses some handwriting:
   that text stays "background" in training. A det-v2 hints pass could
   find more.

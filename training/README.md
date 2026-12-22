@@ -112,6 +112,16 @@ with 3,569 erased art pixels per page (det-v2 1.06 % / 3,188, CTD 0.83 % /
 3,554). The whole run (hints 2 min, synthetic pages 1 min, training
 21 min, erase checks 2 min) took under half an hour on a B300.
 
+The erase check also scores CTD (`--ctd`, CPU, ~7.5 min with 13 workers)
+and the partial-mask rule (fill a box's dark pixels when its mask covers
+less than RATIO of them; several settings in one run):
+
+```bash
+$PY -m training.detection erase-check --checkpoint $D/runs/det-v3/best.pt --device cuda \
+    --workers 12 --partial-ratio 0 0.2 0.5 --dark-level 120 170
+$PY -m training.detection erase-check --ctd --workers 13 --partial-ratio 0 0.2 0.5
+```
+
 Bring back only `best.pt` (or the ONNX file) and `metrics.jsonl`. The pod's
 container disk may be wiped when the pod stops, so copy results off
 before stopping it. Delete the Manga109 data on the pod when you're done.
