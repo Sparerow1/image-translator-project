@@ -136,9 +136,10 @@ def test_only_approved_hard_pages_are_scored_and_erase_check_runs(exported, outs
     result = json.loads(capsys.readouterr().out)
     assert result["pages"] == 2 and result["boxes"] == 0
     assert result["box_recall"] == 0 and result["stray_px_per_page"] == 0
-    # Dark labelled ink of the Manga109 page is all left (the white letters
-    # of the outside page are not "dark ink" for the erase check).
+    # All labelled text is left: the Manga109 page's dark ink, and (only in
+    # text_left) the white letters of the outside page.
     assert result["ink_left_pct"] == 100.0
+    assert result["text_left_pct"] == result["text_left_outside_box_pct"] == 100.0
 
 
 def test_cli_hardset_and_review_set_choice(exported, outside_page, capsys, monkeypatch):

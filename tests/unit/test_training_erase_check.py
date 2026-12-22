@@ -109,6 +109,14 @@ def test_unsure_pixels_and_paint_outside_labels_are_not_text():
     assert page_counts(gray, truth, LABEL, LABEL, _mask())["text"] == 250
 
 
+def test_letters_just_past_a_labelled_box_still_count():
+    gray, truth = _page()
+    gray[25:55, 41:48] = 10                   # the label ends at column 40, padded to 43
+    truth[25:55, 41:48] = TEXT
+    counts = page_counts(gray, truth, LABEL, LABEL, _mask())
+    assert counts["text"] == counts["ink"] == 300 + 3 * 30
+
+
 def test_a_box_on_art_with_no_mask_ink_is_erased_whole_as_stray():
     gray, truth = _page()
     art_box = np.array([[60, 80, 90, 100]], np.float32)       # far from any label
