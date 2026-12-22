@@ -157,6 +157,29 @@ furigana above and a frame. `hints --workers N` makes hints in parallel
 (identical file). `PRESET=det-v3` in `training/runpod/setup.sh` sets all
 of these.
 
+## det-v4 additions (in progress, 2026-12-22)
+
+On the hard-case set det-v3's mask covers 91 % of the letter pixels in
+20-35 px letters, but 36 % at 100-160 px, 26 % above that and 56 % in side
+columns. Cause: its synthetic pages had few big letters. Blocks go to
+random spots and are dropped when they don't fit, so only 32 % of the
+blocks over 130 px were placed (18 on 300 pages).
+
+`synthetic` therefore has two new block kinds, placed before all others:
+
+- `--lettering-prob P`: share of pages with one block of large lettering
+  (1-4 close-set lines); placed on 85 % of the pages that ask for it;
+- `--side-text-prob P`: share of pages with a tall column at the page edge
+  (big title or long editorial line, with or without a strip); 95 %.
+
+Both default to 0; older settings give identical pages. Still to add before
+the det-v4 run: thin/crooked handwriting with loose arrows and hearts,
+harder outlined and two-tone letters, perhaps bigger crops, and then
+`PRESET=det-v4` in `training/runpod/setup.sh`.
+
+Known limits: a side column can cover real edge text that has no label and
+no hint; about 1 % of the new blocks are only dots (「……」).
+
 ## Hard-case set (2026-12-22)
 
 The gallery showed the detectors failing on text Manga109 rarely boxes:

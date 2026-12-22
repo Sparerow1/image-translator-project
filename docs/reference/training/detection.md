@@ -163,6 +163,10 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   `title_font_px=(36, 96)`, `title_chars=(2, 8)`, `title_vertical_prob=0.3`,
   decorated/display/mincho/gothic fonts, furigana above with
   `title_furigana_prob=0.5`, a frame with `title_frame_prob=0.4`).
+  det-v4 options (also off by default, older settings unchanged):
+  `lettering_prob` and `side_text_prob`, chances **per page**, with their
+  `lettering_*` and `side_*` sizes, lines, spacing, fonts and styles;
+  `fit_tries=8`, `min_visible_share=0.85`.
 - Styles: `screentone`/`crosshatch` (`PATTERN_STYLES`) draw a thin dark
   outline and fill the letters with a dot or 45° line pattern
   (`fill_pattern(style, shape, rng)`, `RenderedBlock.pattern`); letters
@@ -173,8 +177,10 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `font_charset(path)` (cached), `usable_text(text, charset)`,
   `wrap(text, per_line, max_lines)`.
 - `render_block(lines, font_path, font_px, *, vertical, style, rng,
-  furigana_prob=0, rotation=0, mark="", mark_gap=0.0, furigana_above=False)
-  -> RenderedBlock`: `mark` draws a loose mark (e.g. `!!`) `mark_gap` × size
+  furigana_prob=0, rotation=0, mark="", mark_gap=0.0, furigana_above=False,
+  line_spacing=(1.25, 1.6), solid=False) -> RenderedBlock`: `solid` closes
+  the holes that the outline of self-crossing glyphs has (they would stay
+  unlabelled); only the det-v4 blocks use it, older settings keep the holes; `mark` draws a loose mark (e.g. `!!`) `mark_gap` × size
   beside the text; `furigana_above` puts furigana over a horizontal line
   (titles);
   - vertical text uses raqm `ttb`, with columns right to left;
@@ -187,6 +193,23 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   differ from the mean background under it by `min_contrast`. This keeps
   invisible text out of the labels. Known limit: the `outlined` style
   (white outline) is only placed on darker areas.
+- `visible_share(background, block, blur_px, config) -> float`: share of the
+  block's outermost colour that differs by `min_contrast` from the
+  (blurred) art right under it. Stricter than `is_visible`, which big
+  letters lying half on black hair pass.
+- `find_any_free_spot(occupied, size, rng)`: a random one of all free
+  positions, so it finds a spot whenever there is one (integral image).
+- `place_lettering(gray, mask, occupied, corpus, fonts, rng, config) ->
+  (Box, str) | None`: one block of 1-4 close-set lines of 72-220 px
+  letters; shrinks 15 % per try when it fits nowhere, switches between
+  plain and outlined when it doesn't stand out. Edits the arrays in place;
+  leaves them unchanged when it returns `None`.
+- `place_side_text(...)` (same signature): one column along the left or
+  right page edge, 30-92 % of the page height before fitting: a title
+  (48-120 px) or editorial text (18-30 px), on the page or on a white, grey
+  or black strip reaching the edge. Each failed try switches edge and
+  shortens the text; columns under `MIN_SIDE_ASPECT=2` times as tall as
+  wide are dropped. The strip is never labelled.
 - `draw_bubble`, `draw_panel`, `draw_frame` (title frame),
   `find_free_spot(occupied, size, rng, tries)`, `degrade` (blur + JPEG
   round trip). Blocks on a bubble, panel or frame skip `is_visible`.
@@ -350,7 +373,8 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `fonts [--font-dir]`
 - `synthetic [--count 20000] [--split train] [--seed 0] [--workers N]
   [--hints FILE] [--style-weight STYLE=W ...] [--big-text-prob P]
-  [--fill-weight STYLE=W ...] [--shout-prob P] [--title-prob P]`
+  [--fill-weight STYLE=W ...] [--shout-prob P] [--title-prob P]
+  [--lettering-prob P] [--side-text-prob P]`
   (workers default: CPUs − 1): exits with 1 if no fonts are found, 2 on a
   malformed `--style-weight` or `--fill-weight` (`fill_weights(items)`
   turns the `--fill-weight` items into a 7-weight tuple: the default
