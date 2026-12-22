@@ -10,6 +10,9 @@ the way a reader would judge the result:
   inside a labelled box) more than ``GROW_PX`` from the erase area. It is
   split into ink outside every predicted box (a block the detector never
   found) and ink inside a box (the mask missed it).
+- **Text left:** the same for every painted letter pixel, whatever its grey
+  level. Ink left can't see white letters or the light bodies of outlined
+  letters; this can, so use it on the hard-case set.
 - **Stray:** erased pixels more than ``GROW_PX`` from any labelled text and
   outside every labelled box (drawing erased by mistake).
 
@@ -51,7 +54,8 @@ LABEL_PAD = 4
 NEAR_PX = 2
 """Dark pixels this close to the mask count as covered by it (partial-mask rule)."""
 
-COUNT_KEYS = ("ink", "left_outside", "left_inside", "stray", "pred", "true", "hits")
+COUNT_KEYS = ("ink", "left_outside", "left_inside", "text", "text_left_outside",
+              "text_left_inside", "stray", "pred", "true", "hits")
 
 
 @dataclass(frozen=True)
@@ -179,8 +183,9 @@ def page_counts(gray: np.ndarray, truth: np.ndarray, label_boxes: np.ndarray,
         mask: Page-sized predicted text mask, non-zero = text.
 
     Returns:
-        Pixel counts ``ink``, ``left_outside``, ``left_inside``, ``stray`` and
-        box counts ``pred``, ``true``, ``hits`` (IoU 0.5 matches).
+        Pixel counts ``ink``, ``left_outside``, ``left_inside`` (dark letter
+        pixels), ``text``, ``text_left_outside``, ``text_left_inside`` (all
+        letter pixels) and ``stray``, and box counts ``pred``, ``true``, ``hits`` (IoU 0.5 matches).
     """
     return page_counts_for_rules(gray, truth, label_boxes, boxes, mask, [OFF])[0]
 
@@ -192,37 +197,46 @@ def page_counts_for_rules(gray: np.ndarray, truth: np.ndarray, label_boxes: np.n
     label_boxes = np.asarray(label_boxes, np.float32).reshape(-1, 4)
     boxes = np.asarray(boxes, np.float32).reshape(-1, 4)
     shape = truth.shape
-    ink = (truth == TEXT) & (gray <= DARK_INK) & _union(label_boxes, shape, LABEL_PAD)
+    text = (truth == TEXT) & _union(label_boxes, shape, LABEL_PAD)
+    ink = text & (gray <= DARK_INK)
     in_box = _union(boxes, shape)
     labelled = (truth == TEXT) | (truth == IGNORE)
     far_from_labels = (_distance(labelled) > GROW_PX) & ~_union(label_boxes, shape)
-    boxed = {"ink": int(ink.sum()), "pred": len(boxes), "true": len(label_boxes),
-             "hits": match_boxes(boxes, label_boxes)}
+    boxed = {"ink": int(ink.sum()), "text": int(text.sum()), "pred": len(boxes),
+             "true": len(label_boxes), "hits": match_boxes(boxes, label_boxes)}
     out = []
     for rule in rules:
         erased = app_erase_mask(shape, boxes, fill_partial_masks(gray, boxes, mask, rule))
-        left = ink & (_distance(erased) > GROW_PX)
+        text_left = text & (_distance(erased) > GROW_PX)
+        left = ink & text_left
         out.append({"ink": boxed["ink"], "left_outside": int((left & ~in_box).sum()),
                     "left_inside": int((left & in_box).sum()),
+                    "text": boxed["text"],
+                    "text_left_outside": int((text_left & ~in_box).sum()),
+                    "text_left_inside": int((text_left & in_box).sum()),
                     "stray": int((erased & far_from_labels).sum()),
                     "pred": boxed["pred"], "true": boxed["true"], "hits": boxed["hits"]})
     return out
 
 
 def summarize(counts: Iterable[dict[str, int]]) -> dict[str, float | int]:
-    """Totals over pages: ink left (%), its split, stray px per page, boxes."""
+    """Totals over pages: ink and text left (%), their splits, stray px per page, boxes."""
     total = dict.fromkeys(COUNT_KEYS, 0)
     pages = 0
     for page in counts:
         pages += 1
         for key in COUNT_KEYS:
             total[key] += page[key]
-    ink = max(1, total["ink"])
+    ink, text = max(1, total["ink"]), max(1, total["text"])
     return {
         "pages": pages,
         "ink_left_pct": round(100 * (total["left_outside"] + total["left_inside"]) / ink, 3),
         "left_outside_box_pct": round(100 * total["left_outside"] / ink, 3),
         "left_inside_box_pct": round(100 * total["left_inside"] / ink, 3),
+        "text_left_pct": round(
+            100 * (total["text_left_outside"] + total["text_left_inside"]) / text, 3),
+        "text_left_outside_box_pct": round(100 * total["text_left_outside"] / text, 3),
+        "text_left_inside_box_pct": round(100 * total["text_left_inside"] / text, 3),
         "stray_px_per_page": round(total["stray"] / max(1, pages), 1),
         "boxes": total["pred"],
         "box_precision": round(total["hits"] / max(1, total["pred"]), 4),

@@ -41,8 +41,9 @@ def _mask(*areas):
 def test_a_found_block_leaves_no_ink_and_erases_no_art():
     gray, truth = _page()
     counts = page_counts(gray, truth, LABEL, LABEL, _mask((25, 25, 35, 55)))
-    assert counts == {"ink": 300, "left_outside": 0, "left_inside": 0, "stray": 0,
-                      "pred": 1, "true": 1, "hits": 1}
+    assert counts == {"ink": 300, "left_outside": 0, "left_inside": 0,
+                      "text": 300, "text_left_outside": 0, "text_left_inside": 0,
+                      "stray": 0, "pred": 1, "true": 1, "hits": 1}
 
 
 def test_ink_of_a_block_with_no_box_is_left_outside_boxes():
@@ -88,6 +89,26 @@ def test_light_text_does_not_count_as_ink():
     assert page_counts(gray, truth, LABEL, LABEL, _mask())["ink"] == 0
 
 
+def test_light_text_left_behind_counts_as_text_left_only():
+    gray, truth = _page()
+    gray[25:55, 25:30] = 255                  # left half of the letters is white
+    missed = page_counts(gray, truth, LABEL, np.zeros((0, 4)), _mask())
+    assert (missed["ink"], missed["left_outside"]) == (150, 150)
+    assert (missed["text"], missed["text_left_outside"], missed["text_left_inside"]) \
+        == (300, 300, 0)
+    # The mask finds rows 25-29 only: rows 36-54 stay, white and dark alike.
+    partial = page_counts(gray, truth, LABEL, LABEL, _mask((25, 25, 35, 30)))
+    assert (partial["left_inside"], partial["text_left_inside"]) == (95, 190)
+    assert partial["text_left_outside"] == 0
+
+
+def test_unsure_pixels_and_paint_outside_labels_are_not_text():
+    gray, truth = _page()
+    truth[25:30, 25:35] = IGNORE              # 5 of the 30 letter rows
+    truth[90:95, 70:80] = TEXT                # paint with no labelled box
+    assert page_counts(gray, truth, LABEL, LABEL, _mask())["text"] == 250
+
+
 def test_a_box_on_art_with_no_mask_ink_is_erased_whole_as_stray():
     gray, truth = _page()
     art_box = np.array([[60, 80, 90, 100]], np.float32)       # far from any label
@@ -106,12 +127,16 @@ def test_erasing_next_to_unsure_labels_is_not_stray():
 
 
 def test_summarize_reports_percentages_and_per_page_stray():
-    pages = [{"ink": 100, "left_outside": 3, "left_inside": 1, "stray": 50, "pred": 4,
+    pages = [{"ink": 100, "left_outside": 3, "left_inside": 1, "text": 300,
+              "text_left_outside": 30, "text_left_inside": 6, "stray": 50, "pred": 4,
               "true": 5, "hits": 3},
-             {"ink": 100, "left_outside": 0, "left_inside": 0, "stray": 150, "pred": 2,
+             {"ink": 100, "left_outside": 0, "left_inside": 0, "text": 100,
+              "text_left_outside": 0, "text_left_inside": 4, "stray": 150, "pred": 2,
               "true": 1, "hits": 1}]
     assert summarize(pages) == {"pages": 2, "ink_left_pct": 2.0, "left_outside_box_pct": 1.5,
-                                "left_inside_box_pct": 0.5, "stray_px_per_page": 100.0,
+                                "left_inside_box_pct": 0.5, "text_left_pct": 10.0,
+                                "text_left_outside_box_pct": 7.5,
+                                "text_left_inside_box_pct": 2.5, "stray_px_per_page": 100.0,
                                 "boxes": 6, "box_precision": round(4 / 6, 4),
                                 "box_recall": round(4 / 6, 4)}
 
