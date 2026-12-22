@@ -141,7 +141,8 @@ def labelled_ink(ink: np.ndarray) -> float:
 
 def render_note(lines: list[str], font_path: Path, font_px: int, *, vertical: bool,
                 rng: random.Random, arrow: bool = False, heart: bool = False,
-                stagger: float = 0.0, config: PenConfig | None = None) -> np.ndarray:
+                stagger: float = 0.0, rotation: float = 0.0,
+                config: PenConfig | None = None) -> np.ndarray:
     """Draw ``lines`` as a pen-written note.
 
     Args:
@@ -151,6 +152,9 @@ def render_note(lines: list[str], font_path: Path, font_px: int, *, vertical: bo
         arrow: Add an arrow that starts next to the text and points away.
         heart: Add a small heart after the last letter.
         stagger: Largest random indent of a line, in font sizes.
+        rotation: Tilt of the whole note in degrees. Done here, before the
+            note is scaled down: tilting the finished note would blur its
+            thin strokes until the mask misses them.
 
     Returns:
         A tightly cropped float32 coverage map (0..1). Strokes too faint to be
@@ -203,6 +207,10 @@ def render_note(lines: list[str], font_path: Path, font_px: int, *, vertical: bo
                     ys + shift * _smooth_noise(canvas.shape, px * 0.45, noise),
                     cv2.INTER_LINEAR).astype(np.float32) / 255
     ink = _uneven_stroke(ink, px * 0.6, config.weight_px * SCALE, noise)
+    if rotation:
+        tilted = Image.fromarray((ink * 255).astype(np.uint8)).rotate(
+            rotation, resample=Image.BILINEAR, expand=True)
+        ink = np.asarray(tilted, dtype=np.float32) / 255
     small = _shrink(ink)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     for _ in range(2 * SCALE):

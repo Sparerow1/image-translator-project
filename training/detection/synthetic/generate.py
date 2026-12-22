@@ -695,9 +695,9 @@ def place_note(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray, corpus:
     """Draw one pen-written note where it fits (det-v4).
 
     A paragraph or a short tilted aside in a handwriting font (any font if
-    there is none), where little is drawn. A note that fits nowhere loses lines, then letters; on
-    dark art it turns white, or gets a white rim. Updates
-    ``gray``, ``mask`` and ``occupied`` in place.
+    there is none), where little is drawn. A note that fits nowhere loses
+    lines, then letters; on dark art it turns white, or gets a white rim.
+    Updates ``gray``, ``mask`` and ``occupied`` in place.
 
     Returns:
         The note's box and text, or ``None`` if it fits nowhere.
@@ -722,11 +722,12 @@ def place_note(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray, corpus:
     for _ in range(config.fit_tries):
         if not lines:
             return None
-        ink = render_note(lines, font_path, font_px, vertical=vertical, rng=rng, arrow=arrow,
-                          heart=heart, stagger=0.3 if paragraph else 1.0)
-        ink = _rotate(ink, rotation)
-        ys, xs = np.nonzero(ink > 0.02)
-        ink = ink[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        try:
+            ink = render_note(lines, font_path, font_px, vertical=vertical, rng=rng,
+                              arrow=arrow, heart=heart, stagger=0.3 if paragraph else 1.0,
+                              rotation=rotation)
+        except ValueError:      # only blank glyphs
+            return None
         block = _note_block(ink, looks[0], "".join(lines), rng)
         h, w = block.stroke.shape
         pad = config.margin_px + (font_px // 2 if boxed else 0)
@@ -745,8 +746,10 @@ def place_note(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray, corpus:
             continue
         area = Box(spot[0], spot[1], x + w + pad, y + h + pad)
         occupied[area.y0:area.y1, area.x0:area.x1] = True
-        if boxed:
-            draw_frame(gray, area, rng)
+        if boxed:       # inset, as the border is drawn on both sides of the edge
+            inset = config.margin_px
+            draw_frame(gray, Box(area.x0 + inset, area.y0 + inset, area.x1 - inset,
+                                 area.y1 - inset), rng)
         return composite(gray, mask, block, x, y), block.text
     return None
 

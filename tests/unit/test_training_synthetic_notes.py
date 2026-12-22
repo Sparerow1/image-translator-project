@@ -197,7 +197,80 @@ def test_paragraph_box_is_drawn_but_not_labelled(font):
     gray, mask, occupied = _page(value=128)
     config = SyntheticConfig(note_paragraph_prob=1.0, note_box_prob=1.0)
     box, _ = place_note(gray, mask, occupied, CORPUS, [font], random.Random(0), config)
-    assert gray[box.y0 - 4, box.x0 + 3] == 255 and mask[box.y0 - 4, box.x0 + 3] == BACKGROUND
+    assert gray[box.y0 - 2, box.x0 + 3] == 255 and mask[box.y0 - 2, box.x0 + 3] == BACKGROUND
+
+
+def test_paragraph_box_in_a_gap_that_just_fits_leaves_the_neighbours_alone(font):
+    config = SyntheticConfig(note_paragraph_prob=1.0, note_box_prob=1.0, fit_tries=1)
+    for seed in range(5):
+        gray, mask, occupied = _page(value=128)
+        box, _ = place_note(gray, mask, occupied, CORPUS, [font], random.Random(seed), config)
+        gap = occupied.copy()                          # exactly the room this note takes
+        gray, mask, occupied = _page(value=128)
+        occupied[:] = ~gap
+        assert place_note(gray, mask, occupied, CORPUS, [font], random.Random(seed), config)
+        assert (gray[~gap] == 128).all() and (mask[~gap] == BACKGROUND).all()
+
+
+def test_tilted_thin_notes_are_still_labelled(font, monkeypatch):
+    real = handwriting._draw_letter
+
+    def thin(canvas, letter, font_, x, y, tilt, direction):
+        layer = np.zeros_like(canvas)
+        real(layer, letter, font_, x, y, tilt, direction)
+        edge = layer - cv2.erode(layer, np.ones((3, 3), np.uint8))
+        np.maximum(canvas, edge, out=canvas)
+
+    monkeypatch.setattr(handwriting, "_draw_letter", thin)
+    flat, tilted = (_note(font, ["きききき"], rotation=r) for r in (0.0, 12.0))
+    assert tilted.shape[0] > flat.shape[0] + 8        # it really is tilted
+    assert labelled_ink(tilted) >= MIN_LABELLED_INK
+    monkeypatch.setattr(generate, "render_note", lambda *a, **k: seen.append(
+        render_note(*a, **k)) or seen[-1])
+    seen = []
+    config = SyntheticConfig(note_paragraph_prob=0.0, note_rotation_deg=15.0)
+    for seed in range(6):
+        gray, mask, occupied = _page()
+        place_note(gray, mask, occupied, CORPUS, [font], random.Random(seed), config)
+        assert (mask == TEXT).sum() == (seen[-1] > 0.5).sum()      # not resampled afterwards
+
+
+@pytest.mark.parametrize("kind", ["arrow", "heart"])
+def test_pages_get_notes_with_arrows_and_hearts(font, kind):
+    def parts(prob):
+        gray, mask, occupied = _page()
+        config = SyntheticConfig(note_paragraph_prob=0.0, note_aside_lines=(1, 1),
+                                 **{"note_arrow_prob": 0.0, "note_heart_prob": 0.0,
+                                    f"note_{kind}_prob": prob})
+        place_note(gray, mask, occupied, ["きききききききき"], [font], random.Random(1), config)
+        return _parts(mask == TEXT)
+
+    assert parts(1.0) == parts(0.0) + 1               # one more shape, and it is labelled
+
+
+def test_notes_keep_off_line_art(font):
+    config = SyntheticConfig(note_box_prob=0.0)
+    for seed in range(5):
+        gray, mask, occupied = _page()
+        gray[:, 250:][:, ::12] = gray[:, 253::12] = 0            # right half: line art
+        placed = place_note(gray, mask, occupied, CORPUS, [font], random.Random(seed), config)
+        assert placed is None or placed[0].x1 < 300
+
+
+def test_white_rim_of_a_note_is_labelled():
+    ink = np.zeros((20, 20), np.float32)
+    ink[8:12, 8:12] = 1
+    block = generate._note_block(ink, "outlined", "あ", random.Random(0))
+    assert block.stroke_value == 255 and block.fill_value <= 60
+    assert (block.stroke > 0.5).sum() > (block.fill > 0.5).sum() == 16
+
+
+def test_note_of_blank_glyphs_is_skipped(font, monkeypatch):
+    monkeypatch.setattr(handwriting, "_draw_letter", lambda *a: None)
+    gray, mask, occupied = _page()
+    assert place_note(gray, mask, occupied, CORPUS, [font], random.Random(0),
+                      SyntheticConfig()) is None
+    assert not occupied.any()
 
 
 def test_notes_use_handwriting_fonts_when_there_are_some(font, make_font, tmp_path, monkeypatch):
