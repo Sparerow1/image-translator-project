@@ -494,6 +494,15 @@ them were moved to `../image-translator-archive/training/`, which has since been
   122, 124, 125, 126, 129, 130, 131, 132. 128 Manga109 boxes drafted, 22
   flagged. Local only (Manga109 and the user's samples are never
   committed).
+- First use: the user reported the fill didn't work. Cause: click vs
+  drag in box mode was measured in page pixels, so zoomed out a click's
+  wobble drew a tiny new box (two found in the user's data: 20×7 and
+  36×57 px), which got selected, and the fill ran on it silently. Fixed:
+  `CLICK_PX` = 6 screen pixels, fills report what they added, and the page
+  stays fitted on resize until the user zooms (the first page opened at
+  ~8 % zoom). The fills themselves found the letters on the user's boxes
+  (e.g. 28,572 px dark on `HarukaRefrain__017_L`'s title). The 3 pages the
+  user approved so far were painted by hand in broad strokes.
 
 ### 2026-12-21 — Partial-mask erase rule (D10 step 1)
 

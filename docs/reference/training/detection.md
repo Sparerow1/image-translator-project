@@ -307,7 +307,13 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
     `undo`;
   - `box_mode`: left-drag draws a box (dashed while dragging; calls
     `on_box_drawn(x0, y0, x1, y1)` when at least `MIN_BOX_PX` each way),
-    a click calls `on_box_clicked(x, y)`; right-drag still erases;
+    a click calls `on_box_clicked(x, y)` at the press point; right-drag
+    still erases. Click vs drag is decided in screen pixels (`CLICK_PX` =
+    6): zoomed out, a click's wobble used to draw a tiny box, so the next
+    fill ran on an empty box;
+  - `fit()` fits the page to the view; the view re-fits on resize until
+    the user zooms (wheel) or pans (middle-drag), and each page load fits
+    again (the first page used to open at ~8 % zoom);
   - `show_flagged(boxes)` (orange frames, kept in `_frames`),
     `show_boxes(boxes, selected=None)` (thin yellow frame per box, cyan
     for the selected one), `set_mask(mask)` (one undo step, for fills).
@@ -318,7 +324,8 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
     Ctrl+Z, Ctrl+S;
   - boxes: `B` box mode (`box_action`, `set_box_mode(on)`; kept across
     pages); `select(index)`; `1`–`4` `fill(method)` (dark, light,
-    outlined, local) on the selected box; `X` `clear_selected()` (spares
+    outlined, local) on the selected box, which reports the pixels added
+    or that it found nothing (then no undo step); `X` `clear_selected()` (spares
     other boxes); `Del` `delete_selected()`. New and deleted boxes are
     saved to `review.json` at once; the selection resets on each page;
     without a selection the status bar says "Select a box first";
