@@ -123,11 +123,12 @@ def test_synthetic_set_is_reproducible_with_a_seed(exported, tmp_path, make_font
     assert a == b
 
 
-def test_lettering_and_side_text_are_labelled_for_any_number_of_workers(exported, tmp_path,
-                                                                       make_font):
+def test_det_v4_blocks_are_labelled_for_any_number_of_workers(exported, tmp_path,
+                                                          make_font):
     out, _ = exported
     font = make_font(tmp_path / "fonts" / "T.ttf", "右左テキストです0123456789", vertical=True)
     config = SyntheticConfig(blocks=(0, 0), lettering_prob=1.0, side_text_prob=1.0,
+                             note_prob=1.0, note_font_px=(8, 10),
                              lettering_font_px=(12, 30), side_title_font_px=(12, 20),
                              side_editorial_font_px=(8, 12), min_contrast=20)
     blocks = make_synthetic_set(out, tmp_path / "one", 4, [font], seed=2, config=config)

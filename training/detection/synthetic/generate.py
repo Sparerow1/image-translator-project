@@ -47,7 +47,10 @@ these two are placed first, anywhere they fit, and shrink until they do:
   close together, like chapter titles and brush lettering;
 - ``side_text_prob`` (per page): one tall column along the left or right page
   edge: a title in large letters or a long line of small editorial text,
-  on the art or on a white, grey or black strip.
+  on the art or on a white, grey or black strip;
+- ``note_prob`` (per page): a few pen-written notes
+  (:mod:`~training.detection.synthetic.handwriting`): paragraphs like diary
+  pages and author comments, and short tilted asides with arrows and hearts.
 """
 
 from __future__ import annotations
@@ -70,6 +73,7 @@ from ..dataset.export import PageRecord, read_gray, read_labels, write_image
 from ..dataset.manga109 import Box
 from ..train.hints import PageHint
 from .fonts import font_style
+from .handwriting import render_note
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +164,28 @@ class SyntheticConfig:
     """Gap between side text and the page edge, as a share of the page width."""
     side_strip_prob: float = 0.6
     """Chance side text sits on a drawn strip instead of the page itself."""
+    note_prob: float = 0.0
+    """Chance a page gets pen-written notes."""
+    notes: tuple[int, int] = (1, 4)
+    """Notes on such a page."""
+    note_font_px: tuple[int, int] = (15, 32)
+    note_paragraph_prob: float = 0.4
+    """Chance a note is a paragraph rather than a short aside."""
+    note_paragraph_lines: tuple[int, int] = (3, 9)
+    note_paragraph_chars: tuple[int, int] = (7, 20)
+    note_aside_lines: tuple[int, int] = (1, 3)
+    note_aside_chars: tuple[int, int] = (2, 8)
+    note_vertical_prob: float = 0.5
+    note_box_prob: float = 0.25
+    """Chance a paragraph sits in a drawn white box."""
+    note_arrow_prob: float = 0.4
+    """Chance an aside has an arrow."""
+    note_heart_prob: float = 0.15
+    note_rotation_deg: float = 15.0
+    """Largest tilt of an aside (paragraphs tilt at most 3 degrees)."""
+    note_max_busy: float = 0.08
+    """Most drawn lines under a note, as a share of its area: people write where
+    it can be read."""
     fit_tries: int = 8
     """Attempts to fit lettering or side text (smaller, or in another style)."""
     min_visible_share: float = 0.85
@@ -442,21 +468,36 @@ def find_free_spot(occupied: np.ndarray, size: tuple[int, int], rng: random.Rand
     return None
 
 
-def find_any_free_spot(occupied: np.ndarray, size: tuple[int, int],
-                       rng: random.Random) -> tuple[int, int] | None:
+def _window_sums(values: np.ndarray, h: int, w: int) -> np.ndarray:
+    """Sum of every ``h`` x ``w`` window of a 0/1 map, by its top-left corner."""
+    total = cv2.integral(values.astype(np.uint8))
+    return total[h:, w:] - total[:-h, w:] - total[h:, :-w] + total[:-h, :-w]
+
+
+def busy_map(gray: np.ndarray) -> np.ndarray:
+    """Where the page has drawn lines and edges, as bool; flat tone is calm."""
+    fine = cv2.GaussianBlur(gray.astype(np.float32), (0, 0), 1.5)   # merges screentone dots
+    return np.abs(fine - cv2.GaussianBlur(fine, (0, 0), 10)) > 35
+
+
+def find_any_free_spot(occupied: np.ndarray, size: tuple[int, int], rng: random.Random,
+                       busy: np.ndarray | None = None, max_busy: float = 1.0
+                       ) -> tuple[int, int] | None:
     """Like :func:`find_free_spot`, but finds a spot whenever there is one.
 
     Every position is checked, and one of the free ones is picked at random.
+    With a ``busy`` map, at most ``max_busy`` of the spot may be busy.
     """
     h, w = size
     if h > occupied.shape[0] or w > occupied.shape[1]:
         return None
-    total = cv2.integral(occupied.astype(np.uint8))
-    used = total[h:, w:] - total[:-h, w:] - total[h:, :-w] + total[:-h, :-w]
-    free = np.flatnonzero(used == 0)
+    fits = _window_sums(occupied, h, w) == 0
+    if busy is not None:
+        fits &= _window_sums(busy, h, w) <= max_busy * h * w
+    free = np.flatnonzero(fits)
     if free.size == 0:
         return None
-    y, x = divmod(int(free[rng.randrange(free.size)]), used.shape[1])
+    y, x = divmod(int(free[rng.randrange(free.size)]), fits.shape[1])
     return x, y
 
 
@@ -634,6 +675,82 @@ def place_side_text(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
     return None
 
 
+def _note_block(ink: np.ndarray, look: str, text: str, rng: random.Random) -> RenderedBlock:
+    """A pen note as a block: ``black``, ``white`` or ``outlined`` (white rim)."""
+    if look == "white":
+        value = rng.randint(225, 255)
+        return RenderedBlock(ink, ink, value, value, text)
+    value = rng.randint(0, 60)
+    if look == "black":
+        return RenderedBlock(ink, ink, value, value, text)
+    rim = 2
+    ink = np.pad(ink, rim)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rim + 1,) * 2)
+    return RenderedBlock(ink, cv2.dilate(ink, kernel), value, 255, text)
+
+
+def place_note(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray, corpus: list[str],
+               fonts: list[Path], rng: random.Random, config: SyntheticConfig
+               ) -> tuple[Box, str] | None:
+    """Draw one pen-written note where it fits (det-v4).
+
+    A paragraph or a short tilted aside in a handwriting font (any font if
+    there is none), where little is drawn. A note that fits nowhere loses lines, then letters; on
+    dark art it turns white, or gets a white rim. Updates
+    ``gray``, ``mask`` and ``occupied`` in place.
+
+    Returns:
+        The note's box and text, or ``None`` if it fits nowhere.
+    """
+    pens = [f for f in fonts if font_style(f) == "handwriting"] or fonts
+    font_path = rng.choice(pens)
+    font_px = rng.randint(*config.note_font_px)
+    paragraph = rng.random() < config.note_paragraph_prob
+    count = rng.randint(*(config.note_paragraph_lines if paragraph else config.note_aside_lines))
+    per_line = rng.randint(*(config.note_paragraph_chars if paragraph
+                             else config.note_aside_chars))
+    text = _long_text(corpus, font_charset(font_path), count * per_line, rng)
+    lines = wrap(text, per_line, count)
+    vertical = rng.random() < config.note_vertical_prob
+    arrow = not paragraph and rng.random() < config.note_arrow_prob
+    heart = rng.random() < config.note_heart_prob
+    boxed = paragraph and rng.random() < config.note_box_prob
+    limit = 3.0 if paragraph else config.note_rotation_deg
+    rotation = rng.uniform(-limit, limit)
+    looks = ["black", "white", "outlined"]
+    busy = None if boxed else busy_map(gray)
+    for _ in range(config.fit_tries):
+        if not lines:
+            return None
+        ink = render_note(lines, font_path, font_px, vertical=vertical, rng=rng, arrow=arrow,
+                          heart=heart, stagger=0.3 if paragraph else 1.0)
+        ink = _rotate(ink, rotation)
+        ys, xs = np.nonzero(ink > 0.02)
+        ink = ink[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        block = _note_block(ink, looks[0], "".join(lines), rng)
+        h, w = block.stroke.shape
+        pad = config.margin_px + (font_px // 2 if boxed else 0)
+        spot = find_any_free_spot(occupied, (h + 2 * pad, w + 2 * pad), rng, busy,
+                                  config.note_max_busy)
+        if spot is None:
+            if len(lines) > 1:
+                lines = lines[:len(lines) * 2 // 3]
+            else:
+                lines = [lines[0][:len(lines[0]) * 2 // 3]] if len(lines[0]) > 2 else []
+            continue
+        x, y = spot[0] + pad, spot[1] + pad
+        if not boxed and visible_share(gray[y:y + h, x:x + w], block, font_px * 0.2,
+                                       config) < config.min_visible_share:
+            looks.append(looks.pop(0))
+            continue
+        area = Box(spot[0], spot[1], x + w + pad, y + h + pad)
+        occupied[area.y0:area.y1, area.x0:area.x1] = True
+        if boxed:
+            draw_frame(gray, area, rng)
+        return composite(gray, mask, block, x, y), block.text
+    return None
+
+
 def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
                         fonts: list[Path], rng: random.Random,
                         config: SyntheticConfig | None = None,
@@ -662,6 +779,12 @@ def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
                         (config.lettering_prob, place_lettering)):
         if prob > 0 and rng.random() < prob:
             placed = place(gray, mask, occupied, corpus, fonts, rng, config)
+            if placed:
+                boxes.append(placed[0])
+                texts.append(placed[1])
+    if config.note_prob > 0 and rng.random() < config.note_prob:
+        for _ in range(rng.randint(*config.notes)):
+            placed = place_note(gray, mask, occupied, corpus, fonts, rng, config)
             if placed:
                 boxes.append(placed[0])
                 texts.append(placed[1])

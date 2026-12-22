@@ -263,7 +263,7 @@ def test_lettering_uses_the_configured_lines_and_spacing(font):
     assert width(3, 1.5) - width(1, 1.5) == 180
 
 
-def test_cli_passes_both_options_on(monkeypatch, tmp_path, font):
+def test_cli_passes_the_options_on(monkeypatch, tmp_path, font):
     from training.detection import __main__ as cli
     from training.detection.synthetic import generate
 
@@ -271,5 +271,7 @@ def test_cli_passes_both_options_on(monkeypatch, tmp_path, font):
     monkeypatch.setattr(generate, "make_synthetic_set",
                         lambda *a, **k: seen.update(k) or 0)
     assert cli.main(["synthetic", "--out", str(tmp_path), "--font-dir", str(font.parent),
-                     "--lettering-prob", "0.3", "--side-text-prob", "0.2"]) == 0
-    assert (seen["config"].lettering_prob, seen["config"].side_text_prob) == (0.3, 0.2)
+                     "--lettering-prob", "0.3", "--side-text-prob", "0.2",
+                     "--note-prob", "0.1"]) == 0
+    config = seen["config"]
+    assert (config.lettering_prob, config.side_text_prob, config.note_prob) == (0.3, 0.2, 0.1)

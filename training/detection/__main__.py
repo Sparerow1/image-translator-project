@@ -73,6 +73,8 @@ def _parser() -> argparse.ArgumentParser:
                            help="share of pages with a block of large lettering (1-4 lines)")
     synthetic.add_argument("--side-text-prob", type=float, default=0.0,
                            help="share of pages with a tall text column at the page edge")
+    synthetic.add_argument("--note-prob", type=float, default=0.0,
+                           help="share of pages with pen-written notes (arrows, hearts)")
 
     hints = commands.add_parser("hints", help="ignore regions + hard pages from a checkpoint")
     hints.add_argument("--checkpoint", type=Path, required=True)
@@ -227,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
                                  shout_prob=args.shout_prob, title_prob=args.title_prob,
                                  lettering_prob=args.lettering_prob,
                                  side_text_prob=args.side_text_prob,
+                                 note_prob=args.note_prob,
                                  **({"style_weights": fills} if fills else {}))
         blocks = make_synthetic_set(args.out, args.out, args.count, fonts,
                                     split=args.split, seed=args.seed, workers=args.workers,
