@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-22 (D10: hard-case set scored; det-v4 synthetic pages are next).*
+*Last updated 2026-12-22 (D10: hard-case set scored; det-v4 synthetic pages started).*
 
 - **Latest (2026-12-22), D10: hard-case set scored.** On the 61 approved
   hard pages det-v3 leaves 25.6 % of the letter pixels and CTD 32.1 %
@@ -17,9 +17,11 @@ decided lives in `docs/DECISIONS.md`.
   page). det-v3's weak spot is partial masks on big lettering, CTD's is
   whole missed blocks. Table: `docs/features/detector-training.md`,
   "Hard-case set results". **Next, in order:**
-  1. det-v4 synthetic pages: handwriting with thin/crooked strokes, loose
-     arrows and hearts, harder outlined styles, side-text columns, bigger
-     crops. Suggested from the scores: big lettering first;
+  1. det-v4 synthetic pages. **Done:** large lettering and page-edge text
+     columns (`--lettering-prob`, `--side-text-prob`). **Left:** handwriting
+     with thin/crooked strokes, loose arrows and hearts; harder outlined and
+     two-tone styles; decide on bigger crops; then `PRESET=det-v4` in
+     `training/runpod/setup.sh`;
   2. train det-v4 on the pod and compare on the hard set (`evaluate`,
      `erase-check`, `--split hardset`; baseline JSON in
      `runs/det-v3/erase/hardset-*.json`);
@@ -462,6 +464,25 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-22 — det-v4 pages: large lettering and side columns (D10)
+
+- The user chose to start det-v4 with large lettering and the letter
+  columns at the page edge. Measured why det-v3 is weak there and added both
+  block kinds (numbers and details:
+  `docs/features/detector-training-data.md`, "det-v4 additions").
+- First QA round failed on label holes in self-crossing outlined glyphs and
+  two untested guarantees; fixed (`5e95d63`), second round passed: **587
+  tests**, 0 failed, 0 skipped; older settings byte-identical on 44 pages;
+  no overlaps with labels on 300 pages.
+- Optional, from QA: check the final text for letters (a few dots-only
+  blocks remain); tests for the hole fix on side text, the squat-column
+  check and page-edge positions.
+- Running the suite locally: run `test_training_detector_train.py` one
+  test per process; `test_det_v3_tools_end_to_end` with nothing beside it
+  (overlapping it left 591 MB free). Everything takes ~6.5 min.
+- Not measured yet: whether this improves the detector. That needs the
+  det-v4 run.
 
 ### 2026-12-22 — Hard-case set scored (D10)
 
