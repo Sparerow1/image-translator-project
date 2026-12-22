@@ -319,3 +319,44 @@ def test_box_mode_off_still_paints_and_every_box_is_framed(qtbot, window, test_s
           Qt.MouseButton.LeftButton)
     assert (window.canvas.mask[185, 10:55] == TEXT).all()
     assert len(test_set.record(window.page_id).boxes) == len(record.boxes)
+
+
+def test_a_wobbly_click_selects_instead_of_drawing_a_tiny_box(qtbot, hard_set):
+    # Regression: zoomed out, a click with a few screen pixels of wobble
+    # covered >= MIN_BOX_PX page pixels and drew a tiny new box, so the
+    # fill that followed ran on an empty box and did nothing.
+    win = _open(qtbot, hard_set.root)
+    pid = win.page_id
+    win.set_box_mode(True)
+    _drag(qtbot, win, _view_point(win, 25, 25), _view_point(win, 176, 76),
+          Qt.MouseButton.LeftButton)
+    win.select(None)
+    win.canvas.resetTransform()
+    win.canvas.scale(0.5, 0.5)                         # zoomed out: 1 screen px = 2 page px
+    start = _view_point(win, 100, 50)
+    _drag(qtbot, win, start, start + QPoint(4, 3), Qt.MouseButton.LeftButton)
+    assert len(win.test_set.record(pid).boxes) == 1    # no tiny box
+    assert win.selected == 0
+    _press(qtbot, win, Qt.Key.Key_2)
+    assert (win.canvas.mask == TEXT).any()
+    assert "added" in win.statusBar().currentMessage()
+
+
+def test_a_fill_that_finds_nothing_says_so(qtbot, hard_set):
+    win = _open(qtbot, hard_set.root)
+    win.set_box_mode(True)
+    _drag(qtbot, win, _view_point(win, 30, 150), _view_point(win, 90, 200),
+          Qt.MouseButton.LeftButton)                   # plain paper, no letters
+    _press(qtbot, win, Qt.Key.Key_1)
+    assert (win.canvas.mask == BACKGROUND).all()
+    assert "found nothing" in win.statusBar().currentMessage()
+    assert not win.canvas.dirty                        # nothing to undo or save
+
+
+def test_the_first_page_fills_the_window_when_it_opens(qtbot, hard_set):
+    # Regression: the first page was fitted before the window had its size,
+    # so it opened at a few percent zoom.
+    win = _open(qtbot, hard_set.root)
+    rect = win.canvas.mapFromScene(win.canvas.sceneRect()).boundingRect()
+    viewport = win.canvas.viewport().size()
+    assert max(rect.width() / viewport.width(), rect.height() / viewport.height()) > 0.9

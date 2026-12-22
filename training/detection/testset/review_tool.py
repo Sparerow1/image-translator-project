@@ -14,7 +14,8 @@ A small PySide6 window to check and correct test-page masks:
   ``Ctrl+Z`` undoes the last stroke; ``Ctrl+S`` saves;
 - every box of the page has a thin yellow frame. ``B`` (Boxes) switches
   left-drag to drawing a new box; a click selects the smallest box under
-  it (cyan). For the selected box: ``1`` fills dark letters, ``2`` light
+  it (cyan; a press that moves less than ``CLICK_PX`` on screen is a
+  click). For the selected box: ``1`` fills dark letters, ``2`` light
   letters, ``3`` both (letters with a contrasting outline, whole), ``4``
   letters by local threshold (all add to the paint and can be undone),
   ``X`` clears its paint, ``Del`` deletes the box (its paint stays). New
@@ -62,6 +63,11 @@ logger = logging.getLogger(__name__)
 
 MIN_BRUSH, MAX_BRUSH = 1, 60
 _UNDO_LIMIT = 30
+CLICK_PX = 6
+"""In box mode, a press and release closer than this on screen is a click, not a box.
+
+Measured in screen pixels, not page pixels: zoomed out, a few pixels of hand
+wobble cover many page pixels and used to draw a tiny box instead of selecting."""
 
 
 def gray_to_qimage(gray: np.ndarray) -> QImage:
@@ -98,6 +104,8 @@ class MaskCanvas(QGraphicsView):
         """Thin frames of every box (the selected one cyan)."""
         self._band: QGraphicsRectItem | None = None
         self._band_from: QPointF | None = None
+        self._press_at: QPointF | None = None
+        """Where the box-mode press happened, in view (screen) coordinates."""
         self.box_mode = False
         """When on, left-drag draws a box and a click selects one."""
         self.on_box_drawn: Callable[[int, int, int, int], None] | None = None
@@ -121,6 +129,10 @@ class MaskCanvas(QGraphicsView):
         self.show_flagged(flagged)
         self.scene().setSceneRect(0, 0, gray.shape[1], gray.shape[0])
         self._refresh()
+        self.fit()
+
+    def fit(self) -> None:
+        """Zoom so the whole page fits the view."""
         self.resetTransform()
         self.fitInView(self.scene().sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
@@ -185,6 +197,7 @@ class MaskCanvas(QGraphicsView):
             self._pan_from = event.position()
             return
         if self.box_mode and event.button() == Qt.MouseButton.LeftButton:
+            self._press_at = QPointF(event.position())   # copy: Qt reuses the event
             self._band_from = self.mapToScene(event.position().toPoint())
             pen = QPen(QColor(0, 200, 255), 2, Qt.PenStyle.DashLine)
             pen.setCosmetic(True)
@@ -226,15 +239,17 @@ class MaskCanvas(QGraphicsView):
     def mouseReleaseEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
         if self._band is not None and self._band_from is not None:
             start, end = self._band_from, self.mapToScene(event.position().toPoint())
+            moved = event.position() - (self._press_at or event.position())
             self.scene().removeItem(self._band)
-            self._band, self._band_from = None, None
+            self._band, self._band_from, self._press_at = None, None, None
             x0, x1 = sorted((round(start.x()), round(end.x())))
             y0, y1 = sorted((round(start.y()), round(end.y())))
-            if x1 - x0 >= MIN_BOX_PX and y1 - y0 >= MIN_BOX_PX:
+            is_click = abs(moved.x()) < CLICK_PX and abs(moved.y()) < CLICK_PX
+            if not is_click and x1 - x0 >= MIN_BOX_PX and y1 - y0 >= MIN_BOX_PX:
                 if self.on_box_drawn:
                     self.on_box_drawn(x0, y0, x1, y1)
             elif self.on_box_clicked:
-                self.on_box_clicked(end.x(), end.y())
+                self.on_box_clicked(start.x(), start.y())
             return
         self._painting = None
         self._last = None
@@ -385,8 +400,17 @@ class ReviewWindow(QMainWindow):
     def fill(self, method: FillMethod) -> None:
         """Add the letters ``method`` finds in the selected box to the paint."""
         box = self._selected_box()
-        if box is not None and self.canvas.mask is not None and self._gray is not None:
-            self.canvas.set_mask(fill_box(self._gray, self.canvas.mask, box, method))
+        if box is None or self.canvas.mask is None or self._gray is None:
+            return
+        new = fill_box(self._gray, self.canvas.mask, box, method)
+        added = int(np.count_nonzero((new == TEXT) & (self.canvas.mask != TEXT)))
+        if added:
+            self.canvas.set_mask(new)
+            self.statusBar().showMessage(f"Fill {method.value}: added {added} px", 4000)
+        else:
+            self.statusBar().showMessage(
+                f"Fill {method.value} found nothing new in box {self.selected + 1}: "
+                "try another fill (1-4) or the brush", 6000)
 
     def clear_selected(self) -> None:
         """Erase the paint in and around the selected box (not in other boxes)."""
@@ -428,6 +452,13 @@ class ReviewWindow(QMainWindow):
     def set_brush(self, size: int) -> None:
         self.canvas.brush = min(MAX_BRUSH, max(MIN_BRUSH, size))
         self._update_status()
+
+    def showEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
+        super().showEvent(event)
+        # The first page was fitted before the window had its size; fit again.
+        if not getattr(self, "_shown", False):
+            self._shown = True
+            self.canvas.fit()
 
     def closeEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
         self.save()
