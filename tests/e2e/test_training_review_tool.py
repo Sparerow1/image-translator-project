@@ -360,3 +360,24 @@ def test_the_first_page_fills_the_window_when_it_opens(qtbot, hard_set):
     rect = win.canvas.mapFromScene(win.canvas.sceneRect()).boundingRect()
     viewport = win.canvas.viewport().size()
     assert max(rect.width() / viewport.width(), rect.height() / viewport.height()) > 0.9
+
+
+def test_the_page_refits_on_resize_until_the_user_zooms(qtbot, hard_set):
+    win = _open(qtbot, hard_set.root)
+
+    def fill_share():
+        rect = win.canvas.mapFromScene(win.canvas.sceneRect()).boundingRect()
+        view = win.canvas.viewport().size()
+        return max(rect.width() / view.width(), rect.height() / view.height())
+
+    win.resize(500, 600)                               # e.g. the window manager resizes it
+    qtbot.waitUntil(lambda: fill_share() > 0.9, timeout=2000)
+    scale = win.canvas.transform().m11()
+    win.canvas.scale(2, 2)
+    win.canvas._auto_fit = False                       # as after a wheel zoom
+    win.resize(900, 1000)
+    qtbot.wait(50)
+    assert win.canvas.transform().m11() == pytest.approx(scale * 2)   # the user's zoom stays
+    win.go_to_next_pending()
+    win.go(win.index)                                  # loading a page fits it again
+    assert win.canvas._auto_fit and fill_share() > 0.9

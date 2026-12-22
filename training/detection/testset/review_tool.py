@@ -105,6 +105,8 @@ class MaskCanvas(QGraphicsView):
         self._band: QGraphicsRectItem | None = None
         self._band_from: QPointF | None = None
         self._press_at: QPointF | None = None
+        self._auto_fit = True
+        """Re-fit the page when the view resizes, until the user zooms or pans."""
         """Where the box-mode press happened, in view (screen) coordinates."""
         self.box_mode = False
         """When on, left-drag draws a box and a click selects one."""
@@ -132,7 +134,8 @@ class MaskCanvas(QGraphicsView):
         self.fit()
 
     def fit(self) -> None:
-        """Zoom so the whole page fits the view."""
+        """Zoom so the whole page fits the view (and keep it fitted on resize)."""
+        self._auto_fit = True
         self.resetTransform()
         self.fitInView(self.scene().sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
@@ -188,12 +191,21 @@ class MaskCanvas(QGraphicsView):
             self._mask_item.setPixmap(QPixmap.fromImage(mask_to_overlay(self.mask)))
 
     # Mouse/wheel handling ---------------------------------------------
+    def resizeEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
+        super().resizeEvent(event)
+        # A page loaded before the window had its final size (the first one,
+        # or after the window manager resized it) would stay tiny.
+        if self._auto_fit and self.mask is not None:
+            self.fit()
+
     def wheelEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
+        self._auto_fit = False
         factor = 1.25 if event.angleDelta().y() > 0 else 0.8
         self.scale(factor, factor)
 
     def mousePressEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
         if event.button() == Qt.MouseButton.MiddleButton:
+            self._auto_fit = False
             self._pan_from = event.position()
             return
         if self.box_mode and event.button() == Qt.MouseButton.LeftButton:
@@ -452,13 +464,6 @@ class ReviewWindow(QMainWindow):
     def set_brush(self, size: int) -> None:
         self.canvas.brush = min(MAX_BRUSH, max(MIN_BRUSH, size))
         self._update_status()
-
-    def showEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
-        super().showEvent(event)
-        # The first page was fitted before the window had its size; fit again.
-        if not getattr(self, "_shown", False):
-            self._shown = True
-            self.canvas.fit()
 
     def closeEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
         self.save()
