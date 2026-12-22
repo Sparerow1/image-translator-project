@@ -329,6 +329,13 @@ def test_add_box_clips_to_the_page_and_marks_it_manual(tmp_path):
     assert len(record.boxes) == len(record.texts) == len(record.box_status) == 3
 
 
+def test_add_box_rounds_corners_to_whole_pixels(tmp_path):
+    test_set = _one_page_set(tmp_path)
+    index = add_box(test_set, "P__001_R", Box(10.4, 10.6, 50.2, 60.9))
+    stored = test_set.record("P__001_R").boxes[index]
+    assert stored == [10, 11, 50, 61] and all(type(v) is int for v in stored)
+
+
 def test_add_box_refuses_a_box_thinner_than_the_minimum(tmp_path):
     test_set = _one_page_set(tmp_path)
     with pytest.raises(ValueError, match="too small"):

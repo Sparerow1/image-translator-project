@@ -85,10 +85,11 @@ def test_hard_set_refuses_to_overwrite_unknown_ids_and_duplicates(exported, outs
         build_hard_set(exported, ["NoSuchBook__000_L"])
     with pytest.raises(ValueError, match="twice"):
         build_hard_set(exported, ids + ids)
+    bad = outside_page.with_name("broken.png")
+    bad.write_bytes(b"not an image")
     with pytest.raises(ValueError, match="read"):
-        bad = outside_page.with_name("broken.png")
-        bad.write_bytes(b"not an image")
         build_hard_set(exported, ids, [bad])
+    assert not (exported / "hardset").exists()        # nothing half-written
     build_hard_set(exported, ids, out=exported / "hs")
     with pytest.raises(FileExistsError):
         build_hard_set(exported, ids, out=exported / "hs")
@@ -148,6 +149,9 @@ def test_cli_hardset_and_review_set_choice(exported, outside_page, capsys, monke
     assert "3 hard-case pages" in capsys.readouterr().out
     assert cli_main(["hardset", "--pages", str(pages), "--out", str(exported)]) == 2
     assert "already exists" in capsys.readouterr().err
+    assert cli_main(["hardset", "--pages", str(exported / "missing.json"),
+                     "--out", str(exported / "other")]) == 2
+    assert "hardset:" in capsys.readouterr().err       # a clear message, no traceback
 
     opened = []
     monkeypatch.setattr("training.detection.testset.review_tool.run", opened.append)

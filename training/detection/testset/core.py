@@ -269,17 +269,19 @@ def build_hard_set(export_dir: Path, page_ids: Sequence[str], images: Sequence[P
     missing = [pid for pid in page_ids if pid not in by_id]
     if missing:
         raise KeyError(f"Not in the test split: {missing}")
+    outside = []                       # read first, so a bad image writes nothing
+    for path in images:
+        gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if gray is None:
+            raise ValueError(f"Can't read image: {path}")
+        outside.append((f"{image_prefix}__{Path(path).stem}", gray))
     records: list[PageRecord] = []
     reviews: dict[str, PageReview] = {}
     for pid in page_ids:
         record = by_id[pid]
         reviews[pid] = PageReview(flagged=_draft_manga109_page(split_dir, record, out, config))
         records.append(record)
-    for path in images:
-        gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-        if gray is None:
-            raise ValueError(f"Can't read image: {path}")
-        pid = f"{image_prefix}__{Path(path).stem}"
+    for pid, gray in outside:
         write_image(out / "images" / f"{pid}.jpg", gray)
         empty = np.full(gray.shape, BACKGROUND, np.uint8)
         write_image(out / "masks" / f"{pid}.png", empty)
@@ -355,14 +357,17 @@ def clear_box(mask: np.ndarray, box: Box, other_boxes: Sequence[Box] = (),
 def add_box(test_set: TestSet, page_id: str, box: Box) -> int:
     """Add a user-drawn box to a page (``box_status`` ``manual``); return its index.
 
-    The box is clipped to the page. Call :meth:`TestSet.save` afterwards.
+    Corners are rounded to whole pixels and the box is clipped to the page.
+    Call :meth:`TestSet.save` afterwards.
 
     Raises:
         ValueError: if the clipped box is narrower or shorter than ``MIN_BOX_PX``.
     """
     record = test_set.record(page_id)
-    x0, y0 = max(0, min(box.x0, box.x1)), max(0, min(box.y0, box.y1))
-    x1, y1 = min(record.width, max(box.x0, box.x1)), min(record.height, max(box.y0, box.y1))
+    xs = sorted((int(round(box.x0)), int(round(box.x1))))
+    ys = sorted((int(round(box.y0)), int(round(box.y1))))
+    x0, y0 = max(0, xs[0]), max(0, ys[0])
+    x1, y1 = min(record.width, xs[1]), min(record.height, ys[1])
     if x1 - x0 < MIN_BOX_PX or y1 - y0 < MIN_BOX_PX:
         raise ValueError(f"Box too small: {(x0, y0, x1, y1)}")
     _align_box_lists(record)

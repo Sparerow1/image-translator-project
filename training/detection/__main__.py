@@ -264,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             page_ids = json.loads(args.pages.read_text(encoding="utf-8"))
             hard_set = build_hard_set(args.out, page_ids, args.images)
-        except (FileExistsError, KeyError, ValueError) as error:
+        except (OSError, KeyError, ValueError) as error:   # incl. missing/bad --pages
             print(f"hardset: {error}", file=sys.stderr)
             return 2
         flagged = sum(len(review.flagged) for review in hard_set.reviews.values())
