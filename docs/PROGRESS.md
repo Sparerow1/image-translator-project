@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-22 (D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-23 (det-v4 ready to train; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Latest (2026-12-22), D10: hard-case set scored.** On the 61 approved
   hard pages det-v3 leaves 25.6 % of the letter pixels and CTD 32.1 %
@@ -24,11 +24,11 @@ decided lives in `docs/DECISIONS.md`.
      `~/datasets/manga109-detector/gallery-det-v4-pages/index.html`.
      **Also done:** title letters with two borders, two tones, a fade or a
      block shadow (local gallery `gallery-title-styles/index.html`).
-     **Left:** decide on bigger crops and the mix; then `PRESET=det-v4` in
-     `training/runpod/setup.sh`;
+     **Recipe done (2026-12-23):** printed paragraphs, plain pages, 896 px
+     crops, unlabelled end pages left out; `PRESET=det-v4`. Tried locally;
   - **Brush blobs trimmed** in 8 hard-set pages (user's OK); det-v3 and CTD
     re-scored, almost unchanged (25.6 % vs 32.2 % text left);
-  2. train det-v4 on the pod and compare on the hard set (`evaluate`,
+  2. **NEXT:** train det-v4 on the pod (`training/README.md`, det-v4) and compare on the hard set (`evaluate`,
      `erase-check`, `--split hardset`; baseline JSON in
      `runs/det-v3/erase/hardset-*-trimmed-labels.json`);
   3. only if we return to the partial-mask rule (on hold): make it skip
@@ -470,6 +470,18 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-23 — det-v4 recipe ready to train (D10)
+
+- Measured what det-v3 misses: big letters fail by size, not by crop, and
+  clear printed text is missed because Manga109 leaves it unlabelled. Numbers and
+  the recipe: `docs/features/detector-training-data.md`.
+- New: `dataset/ends.py`, `synthetic/paper.py`, `synthetic/recipes.py`,
+  `place_paragraph`, `--recipe`, `--skip-unlabelled-ends`, `PRESET=det-v4`.
+- A tiny local trial run works end to end.
+- First QA round: 728 tests passed, but two gaps in the tests; closed
+  (`8f56454`). Second round passed (736 tests collected; the 372 training unit
+  tests rerun; no Python source changed since the full run).
 
 ### 2026-12-22 — Hard-set blobs trimmed; det-v4 title letters (D10)
 

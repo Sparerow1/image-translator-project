@@ -183,6 +183,11 @@ art or screentone.
   letters, not the blank paper around them. Only real blobs changed, after a
   backup; both detectors were re-scored on the new labels. The user also chose
   outlined and two-tone title letters for det-v4 (built the same day).
+- **det-v4 recipe (user, 2026-12-23):** 26,000 practice pages, 896 px crops;
+  about 20 % of the training samples show pen-written notes, 13 % large
+  lettering, 10 % printed paragraphs, 8 % side text. Real pages should not fall
+  much below 40 %. Book covers, contents and publisher pages without labels are
+  left out, because they teach that printed text is background.
 
 ### Open
 
