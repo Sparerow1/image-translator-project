@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-23 (det-v4 ready to train; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-23 (det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Latest (2026-12-22), D10: hard-case set scored.** On the 61 approved
   hard pages det-v3 leaves 25.6 % of the letter pixels and CTD 32.1 %
@@ -28,9 +28,10 @@ decided lives in `docs/DECISIONS.md`.
      crops, unlabelled end pages left out; `PRESET=det-v4`. Tried locally;
   - **Brush blobs trimmed** in 8 hard-set pages (user's OK); det-v3 and CTD
     re-scored, almost unchanged (25.6 % vs 32.2 % text left);
-  2. **NEXT:** train det-v4 on the pod (`training/README.md`, det-v4) and compare on the hard set (`evaluate`,
-     `erase-check`, `--split hardset`; baseline JSON in
-     `runs/det-v3/erase/hardset-*-trimmed-labels.json`);
+  2. **Done (2026-12-23):** det-v4 trained and compared. Round 6 leaves 18.7 %
+     of the hard-set text (det-v3 25.6 %, CTD 32.2 %) and 0.93 % on val (det-v3
+     1.12 %). **NEXT:** the user looks at the gallery
+     (`runs/det-v4-gallery/index.html`, local only) and confirms the round;
   3. only if we return to the partial-mask rule (on hold): make it skip
      dark backgrounds first (it filled the black background of 牡丹).
   See the session log entry "Hard-case set scored".
@@ -470,6 +471,19 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-23 — det-v4 trained (D10)
+
+- 10 rounds on the pod, 30 minutes. Table: `docs/features/detector-training.md`,
+  "det-v4 results". Recommended: round 6, not `best.pt` (round 2).
+- Gallery made on the pod with the hard-case and sample pages (user's OK; those
+  copies were deleted from the pod afterwards).
+- Backup on `/workspace/image-translator-backup/2026-12-23-det-v4/` (user's
+  request): rounds 2, 6-10, code, logs, scores; no manga pages.
+- **Open, app bug found on the way:** PyTorch 2.16 has no public
+  `torch.jit.load`, which `LaMaMangaRestorer` calls, so the eraser fails there;
+  `pyproject.toml` allows it (`torch>=2.0`). Not fixed yet.
+- **Open:** `train` should keep every round's checkpoint.
 
 ### 2026-12-23 — det-v4 recipe ready to train (D10)
 

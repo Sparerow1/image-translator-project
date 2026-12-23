@@ -188,6 +188,8 @@ art or screentone.
   lettering, 10 % printed paragraphs, 8 % side text. Real pages should not fall
   much below 40 %. Book covers, contents and publisher pages without labels are
   left out, because they teach that printed text is background.
+- **det-v4 result (2026-12-23):** round 6 recommended (hard-set text left 18.7 %
+  vs det-v3 25.6 %, CTD 32.2 %); the user has yet to confirm it from the gallery.
 
 ### Open
 
