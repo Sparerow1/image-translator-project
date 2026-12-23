@@ -75,4 +75,13 @@ if [ "$SYNTHETIC" != "0" ] && [ ! -f "$DATA/synthetic/train/labels.jsonl" ]; the
     "$PY" -m training.detection synthetic --out "$DATA" --count "$SYNTHETIC" \
         --workers "$WORKERS" "${extra[@]}"
 fi
-echo "Ready. Train with: $PY -m training.detection train --run runs/<name> --data $DATA"
+train="$PY -m training.detection train --data $DATA"
+if [ "$PRESET" = "det-v4" ]; then
+    # Without --skip-unlabelled-ends the pages the recipe leaves out come back.
+    train="$train --run $DATA/runs/det-v4 --batch-size 32 --workers 16 --crop 896 --epochs 10 \
+--lr 3e-4 --warmup-steps 200 --init-from $DATA/runs/det-v3/best.pt --hints $HINTS --hard-repeat 3 \
+--skip-unlabelled-ends --mask-pos-weight 2 --tversky-beta 0.7 --select-by score_v2"
+else
+    train="$train --run runs/<name>"
+fi
+echo "Ready. Train with: $train"
