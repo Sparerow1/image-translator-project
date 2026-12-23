@@ -179,6 +179,10 @@ art or screentone.
   more complete inside its boxes. The erase check now reports
   `text_left_*` (all painted letters) next to `ink_left_*`; use the former
   on the hard set. Table in `docs/features/detector-training.md`.
+- **Brush blobs trimmed in the hard set (user, 2026-12-22):** paint covers the
+  letters, not the blank paper around them. Only real blobs changed, after a
+  backup; both detectors were re-scored on the new labels. The user also chose
+  outlined and two-tone title letters for det-v4 (built the same day).
 
 ### Open
 

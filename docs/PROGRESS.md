@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-22 (D10: hard-case set scored; det-v4 synthetic pages started).*
+*Last updated 2026-12-22 (D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Latest (2026-12-22), D10: hard-case set scored.** On the 61 approved
   hard pages det-v3 leaves 25.6 % of the letter pixels and CTD 32.1 %
@@ -22,16 +22,15 @@ decided lives in `docs/DECISIONS.md`.
      `--side-text-prob`, `--note-prob`), with every letter readable; make them
      with `hints-det-v3.jsonl`. Local gallery:
      `~/datasets/manga109-detector/gallery-det-v4-pages/index.html`.
-     **Left:** harder outlined and
-     two-tone styles; decide on bigger crops; then `PRESET=det-v4` in
+     **Also done:** title letters with two borders, two tones, a fade or a
+     block shadow (local gallery `gallery-title-styles/index.html`).
+     **Left:** decide on bigger crops and the mix; then `PRESET=det-v4` in
      `training/runpod/setup.sh`;
-  - **Open for the user:** about 25 brush blobs on ~8 hard-set pages cover
-    whole letters instead of their ink (e.g. `PrismHeart__089_L`). Trim them
-    (backup first) and re-score det-v3 and CTD before scoring det-v4? At
-    most 3 % of the labelled pixels;
+  - **Brush blobs trimmed** in 8 hard-set pages (user's OK); det-v3 and CTD
+    re-scored, almost unchanged (25.6 % vs 32.2 % text left);
   2. train det-v4 on the pod and compare on the hard set (`evaluate`,
      `erase-check`, `--split hardset`; baseline JSON in
-     `runs/det-v3/erase/hardset-*.json`);
+     `runs/det-v3/erase/hardset-*-trimmed-labels.json`);
   3. only if we return to the partial-mask rule (on hold): make it skip
      dark backgrounds first (it filled the black background of 牡丹).
   See the session log entry "Hard-case set scored".
@@ -471,6 +470,23 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-22 — Hard-set blobs trimmed; det-v4 title letters (D10)
+
+- The user agreed to both. **Trim:** 28 brush blobs on 8 hard-set pages (25
+  found before, 3 fainter ones beside them) lost the paint on blank paper,
+  12,234 px in all; the letters keep theirs. White or outlined letters and circled
+  numbers that look alike were left alone. Backup:
+  `hardset-backup-2026-12-22-before-trim/`; pictures (local only):
+  `trim-before-after/index.html`, both in `~/datasets/manga109-detector/`.
+- Re-scored: text left det-v3 25.62 → 25.64 %, CTD 32.08 → 32.15 %; box
+  scores unchanged. Conclusions stand.
+- **Title letters:** new `synthetic/title_styles.py` with `double_rim`,
+  `split`, `gradient` and `shadow`; just over a quarter of large lettering uses
+  them. Details: `docs/features/detector-training-data.md`.
+- First QA round failed on tests only (the shadow or the second tone could be
+  removed unnoticed); fixed (`24d05b7`), second round passed: **701 tests**,
+  0 failed, 0 skipped; older settings byte-identical.
 
 ### 2026-12-22 — det-v4 pages: readable letters, det-v3 hints (D10)
 

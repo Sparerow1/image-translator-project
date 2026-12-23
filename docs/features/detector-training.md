@@ -232,6 +232,10 @@ partial-mask rule off:
 | Box recall / precision | **0.720 / 0.750** | 0.596 / 0.733 |
 | Art erased per page | 4,600 px | **3,137 px** |
 
+- **Labels trimmed afterwards (2026-12-22):** 28 brush blobs on 8 pages no
+  longer cover blank paper. Re-scored: text left det-v3 25.64 %, CTD
+  32.15 %; art erased 4,613 / 3,137 px; boxes unchanged. Compare det-v4 with
+  these (`runs/det-v3/erase/hardset-*-trimmed-labels.json`).
 - det-v3 leaves less text on 36 pages, CTD on 17, 8 tie. On the ordinary
   val pages both leave under 1 % of the ink.
 - det-v3 finds more blocks, but its mask often covers only part of big
