@@ -31,6 +31,7 @@ import torch
 from torch.utils.data import Dataset
 
 from ..dataset.automask import BACKGROUND
+from ..dataset.ends import without_unlabelled_ends
 from ..dataset.export import PageRecord, read_labels
 from ..model.losses import BatchTargets, ImageTargets, LossConfig, image_targets
 from ..model.network import SIZE_MULTIPLE
@@ -49,9 +50,13 @@ class AugmentConfig:
     blur_probability: float = 0.2
 
 
-def training_records(data_dir: Path, split: str = "train", *, synthetic: bool = True
-                     ) -> list[tuple[Path, PageRecord]]:
-    """``(base folder, record)`` for the exported split, plus synthetic pages if present."""
+def training_records(data_dir: Path, split: str = "train", *, synthetic: bool = True,
+                     skip_unlabelled_ends: bool = False) -> list[tuple[Path, PageRecord]]:
+    """``(base folder, record)`` for the exported split, plus synthetic pages if present.
+
+    ``skip_unlabelled_ends`` leaves out real cover, contents and publisher
+    pages without labels (:mod:`training.detection.dataset.ends`).
+    """
     items = []
     folders = [data_dir / "manga109" / split]
     if synthetic:
@@ -59,7 +64,10 @@ def training_records(data_dir: Path, split: str = "train", *, synthetic: bool = 
     for folder in folders:
         labels = folder / "labels.jsonl"
         if labels.is_file():
-            items += [(folder, record) for record in read_labels(labels)]
+            records = read_labels(labels)
+            if skip_unlabelled_ends and folder == folders[0]:
+                records = without_unlabelled_ends(records)
+            items += [(folder, record) for record in records]
     return items
 
 

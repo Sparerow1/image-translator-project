@@ -75,6 +75,8 @@ class TrainConfig:
     """Page hints file (:mod:`training.detection.train.hints`); ``None`` = no ignore regions."""
     hard_repeat: int = 1
     """How many times per epoch a page the hints mark hard is shown."""
+    skip_unlabelled_ends: bool = False
+    """Leave out cover, contents and publisher pages without labels."""
     select_by: str = "score"
     """Validation key that picks ``best.pt``: ``score`` or ``score_v2``."""
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
@@ -171,7 +173,8 @@ def train(config: TrainConfig) -> dict:
     np.random.seed(config.seed)
     torch.manual_seed(config.seed)
     device = torch.device(config.device)
-    items = training_records(Path(config.data_dir), synthetic=config.synthetic)
+    items = training_records(Path(config.data_dir), synthetic=config.synthetic,
+                             skip_unlabelled_ends=config.skip_unlabelled_ends)
     if config.limit_train is not None:
         items = random.Random(config.seed).sample(items, min(config.limit_train, len(items)))
     if not items:

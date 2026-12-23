@@ -62,7 +62,7 @@ import io
 import logging
 import os
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -72,11 +72,13 @@ from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFont
 
 from ..dataset.automask import BACKGROUND, TEXT
+from ..dataset.ends import without_unlabelled_ends
 from ..dataset.export import PageRecord, read_gray, read_labels, write_image
 from ..dataset.manga109 import Box
 from ..train.hints import PageHint
 from .fonts import font_style
 from .handwriting import render_note
+from .paper import blank_page
 from .title_styles import MIN_TITLE_PX, TITLE_STYLES, TitleLook, cast_shadow, choose_look, ramp
 
 logger = logging.getLogger(__name__)
@@ -170,6 +172,8 @@ class SyntheticConfig:
     """Gap between side text and the page edge, as a share of the page width."""
     side_strip_prob: float = 0.6
     """Chance side text sits on a drawn strip instead of the page itself."""
+    side_strip_weights: tuple[float, ...] = ()
+    """Weights of white, grey and black strips; empty: equally likely."""
     note_prob: float = 0.0
     """Chance a page gets pen-written notes."""
     notes: tuple[int, int] = (1, 4)
@@ -192,6 +196,21 @@ class SyntheticConfig:
     note_max_busy: float = 0.08
     """Most drawn lines under a note, as a share of its area: people write where
     it can be read."""
+    paragraph_prob: float = 0.0
+    """Chance a page gets printed paragraphs."""
+    paragraphs: tuple[int, int] = (1, 3)
+    """Paragraphs on such a page."""
+    paragraph_font_px: tuple[int, int] = (15, 30)
+    paragraph_lines: tuple[int, int] = (2, 14)
+    paragraph_chars: tuple[int, int] = (7, 26)
+    paragraph_line_spacing: tuple[float, float] = (1.15, 1.8)
+    paragraph_vertical_prob: float = 0.25
+    paragraph_box_prob: float = 0.35
+    """Chance a paragraph sits on a drawn white, grey or black box."""
+    blank_page_prob: float = 0.0
+    """Chance a page is plain paper holding only paragraphs or long notes."""
+    blank_note_prob: float = 0.4
+    """Chance such a page holds notes rather than print."""
     fit_tries: int = 8
     """Attempts to fit lettering or side text (smaller, or in another style)."""
     spot_tries: int = 6
@@ -718,6 +737,17 @@ def place_lettering(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
     return None
 
 
+def _choose_backing(rng: random.Random, weights: tuple[float, ...] = ()) -> str:
+    """``white``, ``grey`` or ``black``: the colour drawn behind a block."""
+    colours = ("white", "grey", "black")
+    return rng.choices(colours, weights=weights)[0] if weights else rng.choice(colours)
+
+
+def _backing_grey(colour: str, rng: random.Random) -> int:
+    return {"white": rng.randint(240, 255), "grey": rng.randint(110, 200),
+            "black": rng.randint(0, 40)}[colour]
+
+
 def place_side_text(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
                     corpus: list[str], fonts: list[Path], rng: random.Random,
                     config: SyntheticConfig) -> tuple[Box, str] | None:
@@ -740,7 +770,7 @@ def place_side_text(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
     else:
         font_path = pick_font(fonts, rng, config)
         font_px = rng.randint(*config.side_editorial_font_px)
-    strip = rng.choice(("white", "grey", "black")) \
+    strip = _choose_backing(rng, config.side_strip_weights) \
         if rng.random() < config.side_strip_prob else ""
     style = {"white": "plain", "black": "panel"}.get(strip) \
         or rng.choice(("plain", "outlined", "inverted"))
@@ -767,8 +797,7 @@ def place_side_text(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
                 area = (slice(top, y + h + pad), slice(x0, x1))
                 under = gray[area].copy()
                 if strip:
-                    gray[area] = {"white": rng.randint(240, 255), "grey": rng.randint(110, 200),
-                                  "black": rng.randint(0, 40)}[strip]
+                    gray[area] = _backing_grey(strip, rng)
                 x = x0 + pad if right else gap
                 if strip and is_visible(gray[y:y + h, x:x + w], block, config) or (
                         not strip and is_readable(gray[y:y + h, x:x + w], block, font_px,
@@ -842,10 +871,7 @@ def place_note(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray, corpus:
         spots = find_any_free_spots(occupied, (h + 2 * pad, w + 2 * pad), rng,
                                     config.spot_tries, busy, config.note_max_busy)
         if not spots:
-            if len(lines) > 1:
-                lines = lines[:len(lines) * 2 // 3]
-            else:
-                lines = [lines[0][:len(lines[0]) * 2 // 3]] if len(lines[0]) > 2 else []
+            lines = _fewer_letters(lines)
             continue
         spot = next(((left, top) for left, top in spots if boxed or is_readable(
             gray[top + pad:top + pad + h, left + pad:left + pad + w], block, font_px,
@@ -862,6 +888,95 @@ def place_note(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray, corpus:
                                  area.y1 - inset), rng)
         return composite(gray, mask, block, x, y), block.text
     return None
+
+
+def _fewer_letters(lines: list[str]) -> list[str]:
+    """``lines`` with a third fewer lines, or a last line a third shorter; may be empty."""
+    if len(lines) > 1:
+        return lines[:len(lines) * 2 // 3]
+    return [lines[0][:len(lines[0]) * 2 // 3]] if len(lines[0]) > 2 else []
+
+
+def place_paragraph(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray, corpus: list[str],
+                    fonts: list[Path], rng: random.Random, config: SyntheticConfig
+                    ) -> tuple[Box, str] | None:
+    """Draw one printed paragraph where it fits (det-v4).
+
+    Several even lines in a text font (any font if there is none), mostly
+    horizontal, like captions, contents and publisher pages. It lies on the
+    page where little is drawn, or on a drawn box. A paragraph that fits
+    nowhere loses lines, then letters; one that can't be read gets a white
+    box. Updates ``gray``, ``mask`` and ``occupied`` in place.
+
+    Returns:
+        The paragraph's box and text, or ``None`` if it fits nowhere.
+    """
+    print_fonts = [f for f in fonts if font_style(f) in ("gothic", "mincho", "rounded")] or fonts
+    font_path = rng.choice(print_fonts)
+    font_px = rng.randint(*config.paragraph_font_px)
+    per_line = rng.randint(*config.paragraph_chars)
+    count = rng.randint(*config.paragraph_lines)
+    lines = wrap(_long_text(corpus, font_charset(font_path), count * per_line, rng),
+                 per_line, count)
+    if not lines:
+        return None
+    lines[-1] = lines[-1][:rng.randint(1, len(lines[-1]))]
+    vertical = rng.random() < config.paragraph_vertical_prob
+    backing = _choose_backing(rng) if rng.random() < config.paragraph_box_prob else ""
+    spacing = rng.uniform(*config.paragraph_line_spacing)
+    busy = busy_map(gray)
+    for _ in range(config.fit_tries):
+        if not lines:
+            return None
+        style = "panel" if backing == "black" else "plain"
+        block = render_block(lines, font_path, font_px, vertical=vertical, style=style, rng=rng,
+                             line_spacing=(spacing, spacing), solid=True)
+        h, w = block.stroke.shape
+        pad = config.margin_px + (round(font_px * 0.5) if backing else 0)
+        spots = find_any_free_spots(occupied, (h + 2 * pad, w + 2 * pad), rng, config.spot_tries,
+                                    None if backing else busy, config.note_max_busy)
+        if not spots:
+            lines = _fewer_letters(lines)
+            continue
+        spot = next(((left, top) for left, top in spots if backing or is_readable(
+            gray[top + pad:top + pad + h, left + pad:left + pad + w], block, font_px,
+            font_px * 0.2, config)), None)
+        if spot is None:
+            backing = "white"
+            continue
+        x, y = spot[0] + pad, spot[1] + pad
+        area = (slice(spot[1], y + h + pad), slice(spot[0], x + w + pad))
+        occupied[area] = True
+        if backing:
+            gray[area] = _backing_grey(backing, rng)
+        return composite(gray, mask, block, x, y), block.text
+    return None
+
+
+def make_blank_synthetic_page(shape: tuple[int, int], corpus: list[str], fonts: list[Path],
+                              rng: random.Random, config: SyntheticConfig
+                              ) -> tuple[np.ndarray, np.ndarray, list[Box], list[str]]:
+    """A page of plain paper with printed paragraphs or long pen-written notes.
+
+    Like :func:`make_synthetic_page`, but nothing on it comes from a real
+    page. Either kind may share the page with large lettering.
+    """
+    gray, margin = blank_page(shape, rng)
+    mask = np.full(shape, BACKGROUND, np.uint8)
+    occupied = np.ones(shape, bool)
+    occupied[margin:shape[0] - margin, margin:shape[1] - margin] = False
+    if rng.random() < config.blank_note_prob:
+        config = replace(config, note_paragraph_prob=0.85)
+        place, count = place_note, rng.randint(*config.notes)
+    else:
+        place, count = place_paragraph, rng.randint(*config.paragraphs)
+    jobs = [place] * count
+    if rng.random() < config.lettering_prob:
+        jobs.append(place_lettering)
+    placed = [job(gray, mask, occupied, corpus, fonts, rng, config) for job in jobs]
+    boxes = [found[0] for found in placed if found]
+    texts = [found[1] for found in placed if found]
+    return degrade(gray, rng, config), mask, boxes, texts
 
 
 def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
@@ -895,12 +1010,14 @@ def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
             if placed:
                 boxes.append(placed[0])
                 texts.append(placed[1])
-    if config.note_prob > 0 and rng.random() < config.note_prob:
-        for _ in range(rng.randint(*config.notes)):
-            placed = place_note(gray, mask, occupied, corpus, fonts, rng, config)
-            if placed:
-                boxes.append(placed[0])
-                texts.append(placed[1])
+    for prob, count, place in ((config.paragraph_prob, config.paragraphs, place_paragraph),
+                               (config.note_prob, config.notes, place_note)):
+        if prob > 0 and rng.random() < prob:
+            for _ in range(rng.randint(*count)):
+                placed = place(gray, mask, occupied, corpus, fonts, rng, config)
+                if placed:
+                    boxes.append(placed[0])
+                    texts.append(placed[1])
     for _ in range(rng.randint(*config.blocks)):
         # Only draw for the det-v3 kinds when they are on, so older settings
         # make exactly the pages they made before.
@@ -1008,9 +1125,18 @@ def _make_one(n: int) -> tuple[str, int]:
     w = _WORKER
     rng = random.Random(w["seed"] * 1_000_003 + n)
     base = rng.choice(w["records"])
-    gray, mask, boxes, texts = make_synthetic_page(base, w["base_dir"], w["corpus"],
-                                                   w["fonts"], rng, w["config"],
-                                                   w["avoid"].get(base.id))
+    config = w["config"] or SyntheticConfig()
+    if config.blank_page_prob > 0 and rng.random() < config.blank_page_prob:
+        # Only the size comes from the real page: no labels, and no book, so
+        # training doesn't look up that page's hints.
+        base = PageRecord(id="", image="", mask="", source="synthetic", width=base.width,
+                          height=base.height)
+        gray, mask, boxes, texts = make_blank_synthetic_page(
+            (base.height, base.width), w["corpus"], w["fonts"], rng, config)
+    else:
+        gray, mask, boxes, texts = make_synthetic_page(base, w["base_dir"], w["corpus"],
+                                                       w["fonts"], rng, config,
+                                                       w["avoid"].get(base.id))
     sid = f"syn_{n:06d}"
     record = PageRecord(
         id=sid, image=f"images/{sid}.jpg", mask=f"masks/{sid}.png", source="synthetic",
@@ -1028,14 +1154,17 @@ def _make_one(n: int) -> tuple[str, int]:
 def make_synthetic_set(export_dir: Path, out: Path, count: int, fonts: list[Path], *,
                        split: str = "train", seed: int = 0,
                        config: SyntheticConfig | None = None, workers: int = 1,
-                       hints: dict[str, PageHint] | None = None) -> int:
+                       hints: dict[str, PageHint] | None = None,
+                       skip_unlabelled_ends: bool = False) -> int:
     """Write ``count`` synthetic pages built from the exported ``split``.
 
     Reads ``export_dir/manga109/<split>/labels.jsonl`` and writes
     ``out/synthetic/<split>/{images,masks,labels.jsonl}``. With ``hints``,
     each base page's ignore regions are kept free of drawn text. Page ``n`` depends
     only on ``seed`` and ``n``, so the result is the same for any number of
-    ``workers`` (processes).
+    ``workers`` (processes). ``skip_unlabelled_ends`` builds on no cover,
+    contents or publisher page without labels
+    (:mod:`training.detection.dataset.ends`).
 
     Returns:
         The number of synthetic text blocks drawn.
@@ -1047,6 +1176,8 @@ def make_synthetic_set(export_dir: Path, out: Path, count: int, fonts: list[Path
         raise ValueError("No fonts given (run the fonts download first)")
     base_dir = export_dir / "manga109" / split
     records = read_labels(base_dir / "labels.jsonl")
+    if skip_unlabelled_ends:
+        records = without_unlabelled_ends(records)
     corpus = [text for record in records for text in record.texts if len(text.strip()) > 1]
     if not records or not corpus:
         raise ValueError(f"No exported pages or text in {base_dir}")

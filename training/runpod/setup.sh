@@ -12,22 +12,30 @@
 #   PRESET=det-v3 HINTS=$DATA/hints-det-v2.jsonl bash training/runpod/setup.sh
 #       # det-v3: also shouts, titles, pattern-filled and white-on-black
 #       # letters (see training/README.md)
+#   PRESET=det-v4 HINTS=$DATA/hints-det-v3.jsonl bash training/runpod/setup.sh
+#       # det-v4: 26k pages with notes, large lettering, printed paragraphs
+#       # and side text
 #
 # Safe to re-run: existing venv and synthetic pages are kept. Manga109 data
 # must stay on the pod (academic licence): never copy it anywhere else.
 set -euo pipefail
 
 DATA="${DATA:-$HOME/datasets/manga109-detector}"
-SYNTHETIC="${SYNTHETIC:-20000}"
 HINTS="${HINTS:-}"
 PRESET="${PRESET:-det-v2}"
+pages=20000
 case "$PRESET" in
     det-v2) preset_args="--style-weight handwriting=3 --style-weight decorated=2 --big-text-prob 0.15" ;;
     det-v3) preset_args="--style-weight handwriting=3 --style-weight decorated=2 --big-text-prob 0.1 \
 --shout-prob 0.15 --title-prob 0.1 --fill-weight screentone=0.08 --fill-weight crosshatch=0.05 \
 --fill-weight panel=0.08" ;;
-    *) echo "Unknown PRESET: $PRESET (det-v2 or det-v3)" >&2; exit 1 ;;
+    det-v4) preset_args="--recipe det-v4 --skip-unlabelled-ends"; pages=26000
+        if [ -z "$HINTS" ]; then
+            echo "PRESET=det-v4 needs HINTS (hints-det-v3.jsonl)" >&2; exit 1
+        fi ;;
+    *) echo "Unknown PRESET: $PRESET (det-v2, det-v3 or det-v4)" >&2; exit 1 ;;
 esac
+SYNTHETIC="${SYNTHETIC:-$pages}"
 SYNTHETIC_ARGS="${SYNTHETIC_ARGS:-$preset_args}"
 WORKERS="${WORKERS:-$(( $(nproc) > 2 ? $(nproc) - 2 : 1 ))}"
 

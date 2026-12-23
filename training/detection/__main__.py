@@ -76,6 +76,10 @@ def _parser() -> argparse.ArgumentParser:
                            help="share of pages with a tall text column at the page edge")
     synthetic.add_argument("--note-prob", type=float, default=0.0,
                            help="share of pages with pen-written notes (arrows, hearts)")
+    synthetic.add_argument("--recipe",
+                           help="a named mix, e.g. det-v4; replaces every style and share option")
+    synthetic.add_argument("--skip-unlabelled-ends", action="store_true",
+                           help="leave out cover, contents and publisher pages without labels")
 
     hints = commands.add_parser("hints", help="ignore regions + hard pages from a checkpoint")
     hints.add_argument("--checkpoint", type=Path, required=True)
@@ -128,6 +132,8 @@ def _parser() -> argparse.ArgumentParser:
     train.add_argument("--hints", type=Path, help="page hints file (from `hints`)")
     train.add_argument("--hard-repeat", type=int, default=1,
                        help="show pages the hints mark hard this many times per epoch")
+    train.add_argument("--skip-unlabelled-ends", action="store_true",
+                       help="leave out cover, contents and publisher pages without labels")
     train.add_argument("--mask-pos-weight", type=float, default=1.0,
                        help="BCE weight of text pixels (>1: missed ink costs more)")
     train.add_argument("--tversky-beta", type=float, default=0.5,
@@ -208,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(download_fonts(args.font_dir))} fonts in {args.font_dir}")
     elif args.command == "synthetic":
         from .synthetic.generate import SyntheticConfig, make_synthetic_set
+        from .synthetic.recipes import RECIPES
         from .train.hints import read_hints
 
         fonts = find_fonts(args.font_dir)
@@ -226,16 +233,26 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as error:
             print(f"--fill-weight: {error}", file=sys.stderr)
             return 2
+        plain = SyntheticConfig()
         config = SyntheticConfig(font_style_weights=weights, big_text_prob=args.big_text_prob,
                                  shout_prob=args.shout_prob, title_prob=args.title_prob,
                                  lettering_prob=args.lettering_prob,
                                  side_text_prob=args.side_text_prob,
                                  note_prob=args.note_prob,
                                  **({"style_weights": fills} if fills else {}))
+        if args.recipe:
+            if args.recipe not in RECIPES:
+                print(f"--recipe: expected one of {', '.join(RECIPES)}", file=sys.stderr)
+                return 2
+            if config != plain:
+                print("--recipe can't be combined with style or share options", file=sys.stderr)
+                return 2
+            config = RECIPES[args.recipe]
         blocks = make_synthetic_set(args.out, args.out, args.count, fonts,
                                     split=args.split, seed=args.seed, workers=args.workers,
                                     config=config,
-                                    hints=read_hints(args.hints) if args.hints else None)
+                                    hints=read_hints(args.hints) if args.hints else None,
+                                    skip_unlabelled_ends=args.skip_unlabelled_ends)
         print(f"{args.count} pages, {blocks} synthetic text blocks")
     elif args.command == "hints":
         from .evaluate.scores import split_records
@@ -299,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
             augment=replace(AugmentConfig(), crop=args.crop), warmup_steps=args.warmup_steps,
             init_from=str(args.init_from) if args.init_from else None,
             hints=str(args.hints) if args.hints else None, hard_repeat=args.hard_repeat,
-            select_by=args.select_by,
+            skip_unlabelled_ends=args.skip_unlabelled_ends, select_by=args.select_by,
             loss=LossConfig(mask_pos_weight=args.mask_pos_weight,
                             tversky_beta=args.tversky_beta))
         if args.device:
