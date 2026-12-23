@@ -32,6 +32,18 @@ decided lives in `docs/DECISIONS.md`.
      of the hard-set text (det-v3 25.6 %, CTD 32.2 %) and 0.93 % on val (det-v3
      1.12 %). **NEXT:** the user looks at the gallery
      (`runs/det-v4-gallery/index.html`, local only) and confirms the round;
+  - **TO DO (user, 2026-12-23): fix the training evaluation and validation**, so
+    the scores show how the models really perform. In the det-v4 run,
+    `score_v2` on 300 ordinary val pages picked round 2, which is no better than
+    det-v3 on hard text; round 6 was clearly best. Ideas, not decided yet:
+    - judge each round by text left and art erased (`erase-check`), not only
+      `score_v2`;
+    - add hard pages to validation, separate from the 61 hard-set pages, so
+      those stay a fair final test;
+    - use more than 300 val pages, spread over all val books;
+    - handle real text that Manga109 never labelled, which may count as a
+      wrong box now;
+    - keep every round's checkpoint.
   3. only if we return to the partial-mask rule (on hold): make it skip
      dark backgrounds first (it filled the black background of 牡丹).
   See the session log entry "Hard-case set scored".
