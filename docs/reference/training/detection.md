@@ -143,6 +143,21 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   - raises `FontDownloadError` on a network error or a bad file.
 - `find_fonts(font_dir) -> list[Path]`.
 
+## `synthetic/title_styles.py`
+
+The layers of det-v4 title letters (no drawing of text itself).
+
+- `TitleLook`: widths and greys of one block: `outer_px`, `outer_value`,
+  `fill` (two greys), `sharp`, `inner_px`, `inner_value`, `shadow` `(dx, dy)`;
+  `reach_px` is how far anything is drawn from the letter.
+- `choose_look(style, font_px, rng, dark_outside=None) -> TitleLook`: random
+  look; neighbouring layers and the halves of `split` differ by at least 60
+  grey levels. `ValueError` for another style.
+- `cast_shadow(layer, shift) -> ndarray`: smears a coverage map along a
+  45-degree shift into a solid shadow; `ValueError` for another angle.
+- `ramp(length, start, end, fill, sharp) -> ndarray`: greys along a line,
+  fading or switching in the middle.
+
 ## `synthetic/generate.py` (was `synthetic.py`)
 
 - `SyntheticConfig`: blocks per page, font size, characters per line, lines,
@@ -155,7 +170,8 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   det-v3 options (also off by default; old settings give byte-identical
   pages): `style_weights` may be shorter or longer than four and weights
   the first `len()` of `STYLES` (`plain`, `outlined`, `inverted`,
-  `hollow`, `screentone`, `crosshatch`, `panel`; more weights than styles
+  `hollow`, `screentone`, `crosshatch`, `panel`, then the four title styles;
+  more weights than styles
   → `ValueError`); `shout_prob` (big slanted shouts, `shout_font_px=(56,
   140)`, `shout_chars=(2, 5)`, `shout_rotation_deg=20`, handwriting/display
   fonts, an ending from `SHOUT_ENDINGS`, and with `shout_mark_prob=0.4` a
@@ -176,12 +192,19 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   smaller than `MIN_PATTERN_PX=32` are drawn hollow instead. `panel` draws
   light letters (225–255) on a dark panel (`draw_panel`): only the letters
   are `TEXT`, the panel stays background.
+- Title styles (`TITLE_STYLES`: `double_rim`, `split`, `gradient`, `shadow`,
+  det-v4): drawn by `_title_block` from a `TitleLook`. `RenderedBlock.inner` /
+  `inner_value` hold the inner rim, `tones` the letters' grey per pixel;
+  `stroke` covers everything, so all of it is labelled. In the default
+  `lettering_style_weights` they weigh 0.4 of 1.4. Ordinary blocks under
+  `MIN_TITLE_PX=40` are drawn `outlined` instead.
 - `pick_font(fonts, rng, config)`: uniform, or weighted by `font_style`.
 - `font_charset(path)` (cached), `usable_text(text, charset)`,
   `wrap(text, per_line, max_lines)`.
 - `render_block(lines, font_path, font_px, *, vertical, style, rng,
   furigana_prob=0, rotation=0, mark="", mark_gap=0.0, furigana_above=False,
-  line_spacing=(1.25, 1.6), solid=False) -> RenderedBlock`: `solid` closes
+  line_spacing=(1.25, 1.6), solid=False, dark_outside=None) -> RenderedBlock`:
+  `dark_outside` picks a black or white outer border for title styles; `solid` closes
   the holes that the outline of self-crossing glyphs has (they would stay
   unlabelled); only the det-v4 blocks use it, older settings keep the holes; `mark` draws a loose mark (e.g. `!!`) `mark_gap` × size
   beside the text; `furigana_above` puts furigana over a horizontal line
@@ -191,7 +214,7 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 
   Raises `ValueError` for an unknown style or when nothing was drawn.
 - `composite(gray, mask, block, x, y) -> Box`: draws the outline, then the
-  letters, and marks `stroke > 0.5` as `TEXT`.
+  inner rim if any, then the letters (`tones` if set, else `fill_value`), and marks `stroke > 0.5` as `TEXT`.
 - `is_visible(background, block, config)`: the block's outer colour must
   differ from the mean background under it by `min_contrast`. This keeps
   invisible text out of the labels. Known limit: the `outlined` style
@@ -216,7 +239,8 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
 - `place_lettering(gray, mask, occupied, corpus, fonts, rng, config) ->
   (Box, str) | None`: one block of 1-4 close-set lines of 72-220 px
   letters; shrinks 15 % per try when it fits nowhere, switches between
-  plain and outlined when it doesn't stand out. Edits the arrays in place;
+  plain and outlined when it doesn't stand out (title styles switch between a
+  black and a white outer border instead). Edits the arrays in place;
   leaves them unchanged when it returns `None`.
 - `place_side_text(...)` (same signature): one column along the left or
   right page edge, 30-92 % of the page height before fitting: a title

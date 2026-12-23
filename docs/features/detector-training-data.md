@@ -186,6 +186,21 @@ by its average, so single letters vanished in black art but stayed labelled:
 switched, then lettering shrinks. The cost is fewer pages with lettering
 (83 % before, 72 % now); a higher `--lettering-prob` makes up for it.
 
+**Title letters (2026-12-22).** Covers and chapter titles rarely use plain
+letters. Large lettering now also draws four styles, on just over a quarter of its
+blocks; borders and shadows belong to the letter, so they are labelled:
+
+- `double_rim`: two borders in opposite tones;
+- `split`: two borders, the letters half light and half dark;
+- `gradient`: one border, the letters fade from light to dark;
+- `shadow`: a solid block shadow to one side.
+
+The outer border is black or white, whichever stands out from the art. Side
+text and notes don't use these styles. Ordinary blocks can, through
+`--fill-weight split=0.1` (letters under 40 px are drawn outlined instead);
+that option doesn't change the lettering mix, and ordinary blocks only get the
+older average-based visibility check.
+
 **Use the det-v3 hints** (`--hints .../hints-det-v3.jsonl`) for these pages, so
 drawn text keeps off real titles Manga109 left unlabelled: 12,108 regions on
 5,859 pages, against 8,439 on 4,778 from det-v1. det-v3 still misses some
@@ -195,8 +210,7 @@ only, made with `hints --checkpoint .../det-v3/best.pt --hard-recall 0.75
 --manga109 <folder with annotations_COO>`.
 
 All default to 0; older settings give identical pages. Still to add before
-the det-v4 run: harder outlined and two-tone letters, perhaps bigger crops,
-and then `PRESET=det-v4` in `training/runpod/setup.sh`.
+the det-v4 run: perhaps bigger crops, the final mix, and then `PRESET=det-v4` in `training/runpod/setup.sh`.
 
 Known limits: a side column can cover real edge text that has no label and
 no hint; about 1 % of the new blocks are only dots (「……」).
