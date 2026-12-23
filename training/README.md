@@ -124,6 +124,25 @@ $PY -m training.detection erase-check --checkpoint $D/runs/det-v3/best.pt --devi
 $PY -m training.detection erase-check --ctd --workers 13 --partial-ratio 0 0.2 0.5
 ```
 
+### Fine-tune for hard text (det-v4)
+
+det-v3 misses big title letters, pen-written notes and, surprisingly, plain
+printed text outside the story (captions, contents pages). det-v4 starts from
+det-v3; its recipe is in `training/detection/synthetic/recipes.py`. Copy to
+the pod: the code, `splits.json`, `manga109/{train,val}`, `hints-det-v3.jsonl` and
+`runs/det-v3/best.pt` (no test books, no `hardset/`, no old `synthetic/`).
+
+```bash
+D=~/datasets/manga109-detector
+PRESET=det-v4 HINTS=$D/hints-det-v3.jsonl bash training/runpod/setup.sh
+```
+
+The setup makes 26,000 pages and prints the full training command. Keep its
+`--skip-unlabelled-ends`: without it the 665 unlabelled cover, contents and
+publisher pages come back. Copy `runs/det-v4/best.pt` and `metrics.jsonl` home and
+score them there on `--split hardset` (`erase-check`, `evaluate`) and on val,
+against det-v3 and CTD.
+
 Bring back only `best.pt` (or the ONNX file) and `metrics.jsonl`. The pod's
 container disk may be wiped when the pod stops, so copy results off
 before stopping it. Delete the Manga109 data on the pod when you're done.
