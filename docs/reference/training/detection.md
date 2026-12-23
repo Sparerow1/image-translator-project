@@ -143,6 +143,22 @@ Mask values everywhere: `TEXT` = 255, `BACKGROUND` = 0, `IGNORE` = 128
   - raises `FontDownloadError` on a network error or a bad file.
 - `find_fonts(font_dir) -> list[Path]`.
 
+## `dataset/ends.py`
+
+- `without_unlabelled_ends(records, ends=END_PAGES) -> list[PageRecord]`:
+  drops pages without any box among the first and last `ends` (4) double pages
+  of each book. Used by `training_records` and `make_synthetic_set` when
+  `skip_unlabelled_ends` is set (off by default).
+
+## `synthetic/paper.py`
+
+- `blank_page(shape, rng) -> (page, margin)`: plain white, grey, dotted or
+  dark paper, 30 % with a frame; text belongs inside `margin`.
+
+## `synthetic/recipes.py`
+
+- `RECIPES`: named `SyntheticConfig`s; `det-v4` is the only one.
+
 ## `synthetic/title_styles.py`
 
 The layers of det-v4 title letters (no drawing of text itself).
@@ -242,6 +258,13 @@ The layers of det-v4 title letters (no drawing of text itself).
   plain and outlined when it doesn't stand out (title styles switch between a
   black and a white outer border instead). Edits the arrays in place;
   leaves them unchanged when it returns `None`.
+- `place_paragraph(...)` (same signature): one printed paragraph
+  (`paragraph_*` settings), on calm art or on a drawn box; loses lines, then
+  letters until it fits; gets a white box when it can't be read.
+- `make_blank_synthetic_page(shape, corpus, fonts, rng, config)`: like
+  `make_synthetic_page`, on plain paper (`blank_page_prob`,
+  `blank_note_prob`). Its record has no book, so no hints are looked up.
+- `side_strip_weights`: white/grey/black strip weights (empty: equal).
 - `place_side_text(...)` (same signature): one column along the left or
   right page edge, 30-92 % of the page height before fitting: a title
   (48-120 px) or editorial text (18-30 px), on the page or on a white, grey
@@ -429,7 +452,9 @@ Pen-written notes from a font (det-v4), drawn at `SCALE=3` times the size.
 - `synthetic [--count 20000] [--split train] [--seed 0] [--workers N]
   [--hints FILE] [--style-weight STYLE=W ...] [--big-text-prob P]
   [--fill-weight STYLE=W ...] [--shout-prob P] [--title-prob P]
-  [--lettering-prob P] [--side-text-prob P] [--note-prob P]`
+  [--lettering-prob P] [--side-text-prob P] [--note-prob P]
+  [--recipe NAME] [--skip-unlabelled-ends]` (`--recipe` can't be combined with
+  style or share options; `train` takes `--skip-unlabelled-ends` too)
   (workers default: CPUs − 1): exits with 1 if no fonts are found, 2 on a
   malformed `--style-weight` or `--fill-weight` (`fill_weights(items)`
   turns the `--fill-weight` items into a 7-weight tuple: the default

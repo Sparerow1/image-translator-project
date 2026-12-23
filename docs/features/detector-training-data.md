@@ -209,8 +209,42 @@ not in its list (not checked whether those are real text). The file is local
 only, made with `hints --checkpoint .../det-v3/best.pt --hard-recall 0.75
 --manga109 <folder with annotations_COO>`.
 
-All default to 0; older settings give identical pages. Still to add before
-the det-v4 run: perhaps bigger crops, the final mix, and then `PRESET=det-v4` in `training/runpod/setup.sh`.
+All default to 0; older settings give identical pages.
+
+**What det-v3 misses, measured (2026-12-23).** Scripts and pictures (local
+only): `~/datasets/manga109-detector/crop-study/`.
+
+- *Big letters: size, not crop.* A 768 px window marks as much of a big title
+  as the full page (86 % vs 87 % at 100-150 px). On the hard set, halving the
+  page raises shapes over 160 px from 26 % to 59 %, but drops those under 40 px
+  from 59 % to 46 %. Only 0.08 % of the real boxes have letters of 100 px or more.
+- *Printed text outside the story.* `LoveHina_vol14__074_R` is 99 % missed. Six
+  horizontal lines on a blank page: 0 % marked; on a real page 57 %. Likely
+  cause: 665 cover, contents and publisher pages without a single box.
+- *Notes:* 59 % marked on average, 31 % of them less than half, although 81 % of the
+  ink lies in a found box. *Side text:* titles 94 %, small print 67 %.
+- *Title styles* are fine at 72-110 px (92-96 %), except `shadow` (66 %).
+
+**The det-v4 recipe** (`--recipe det-v4 --skip-unlabelled-ends`,
+`PRESET=det-v4`), chosen with the user:
+
+- 26,000 pages (real pages stay about 39 % of the samples), 896 px crops;
+- share of all training samples showing each kind (600 pages measured): notes
+  20 %, large lettering 14 %, printed paragraphs 10 %, side text 8 %, any of
+  them 39 %;
+- lettering 100-300 px before shrinking (15 % end up at 150 px or more), more
+  shadow titles; notes up to 16 lines; side text mostly small print;
+- *printed paragraphs:* 2-14 even lines in text fonts, about three quarters
+  horizontal, some on a white, grey or black box (not labelled);
+- 8 % of the pages are plain paper with only paragraphs or notes, sometimes
+  with a title; they carry no real page's labels or hints;
+- unlabelled pages among a book's first and last 4 double pages are left out,
+  as training pages and as bases.
+
+A tiny local trial (1,200 pages, 2 epochs) ran cleanly and moved the right way:
+hard-set text left 25.6 -> 25.5 %, art erased 4,613 -> 1,829 px/page, six
+horizontal lines on a real page 57 -> 82 %. Watch the ordinary pages: tolerant
+mask F1 on 60 val pages fell from 0.867 to 0.850.
 
 Known limits: a side column can cover real edge text that has no label and
 no hint; about 1 % of the new blocks are only dots (「……」).
