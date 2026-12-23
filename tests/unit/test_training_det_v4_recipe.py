@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import pytest
 
-from training.detection.__main__ import main
+from training.detection.__main__ import _parser, main
 from training.detection.dataset.automask import BACKGROUND, TEXT
 from training.detection.dataset.ends import without_unlabelled_ends
 from training.detection.dataset.export import PageRecord, read_gray, read_labels, write_image
@@ -24,9 +24,11 @@ from training.detection.synthetic.generate import (
     make_synthetic_set,
     place_paragraph,
     place_side_text,
+    render_block,
 )
 from training.detection.synthetic.paper import blank_page
 from training.detection.synthetic.recipes import RECIPES
+from training.detection.synthetic.title_styles import TITLE_STYLES
 from training.detection.train.data import training_records
 from training.detection.train.hints import base_page_id
 
@@ -140,9 +142,66 @@ def test_a_paragraph_loses_lines_until_it_fits(font):
     assert place_paragraph(gray, mask, occupied, CORPUS, [font], random.Random(0), config) is None
 
 
+def test_paragraphs_are_mostly_horizontal_and_in_text_fonts(font, monkeypatch, make_font,
+                                                            tmp_path):
+    comic = make_font(tmp_path / "c" / "Comic.ttf", CHARS, vertical=True)
+    monkeypatch.setattr(generate, "font_style",
+                        lambda path: "gothic" if path == font else "handwriting")
+    drawn = []
+    monkeypatch.setattr(generate, "render_block", lambda *a, **k: (
+        drawn.append((a[1], k["vertical"])), render_block(*a, **k))[1])
+    for seed in range(60):
+        gray, mask, occupied = _page()
+        place_paragraph(gray, mask, occupied, CORPUS, [comic, font], random.Random(seed),
+                        SyntheticConfig(paragraph_lines=(2, 3)))
+    assert {path for path, _ in drawn} == {font}
+    vertical = np.mean([v for _, v in drawn])
+    assert 0.1 < vertical < 0.4
+
+
+def test_a_paragraph_without_a_box_keeps_off_drawn_lines(font, monkeypatch):
+    busy = np.zeros((1000, 700), bool)
+    busy[:600] = True
+    monkeypatch.setattr(generate, "busy_map", lambda gray: busy)
+    config = SyntheticConfig(paragraph_box_prob=0.0, paragraph_lines=(2, 3))
+    for seed in range(8):
+        gray, mask, occupied = _page()
+        place_paragraph(gray, mask, occupied, CORPUS, [font], random.Random(seed), config)
+        assert occupied.any() and busy[occupied].mean() <= config.note_max_busy
+
+
 # --- Plain pages --------------------------------------------------------------
 
-def test_plain_paper_is_calm_and_text_stays_inside_its_frame(font):
+def test_text_on_a_plain_page_stays_inside_the_frame(font, monkeypatch):
+    monkeypatch.setattr(generate, "blank_page", lambda shape, rng: (
+        np.full(shape, 250, np.uint8), 120))
+    config = SyntheticConfig(paragraphs=(3, 3), notes=(3, 3), lettering_prob=1.0,
+                             lettering_font_px=(40, 60))
+    for seed in range(12):
+        _, mask, boxes, _ = make_blank_synthetic_page((1000, 700), CORPUS, [font],
+                                                      random.Random(seed), config)
+        ys, xs = np.nonzero(mask == TEXT)
+        assert boxes and ys.min() >= 120 and ys.max() < 880
+        assert xs.min() >= 120 and xs.max() < 580
+
+
+def test_a_plain_page_can_hold_several_paragraphs_and_lettering(font, monkeypatch):
+    calls = []
+    for name in ("place_lettering", "place_paragraph"):
+        original = getattr(generate, name)
+        monkeypatch.setattr(generate, name, lambda *a, _n=name, _f=original: (
+            calls.append(_n), _f(*a))[1])
+    config = SyntheticConfig(blank_note_prob=0.0, paragraphs=(3, 3), lettering_prob=1.0)
+    make_blank_synthetic_page((1000, 700), CORPUS, [font], random.Random(0), config)
+    assert calls == ["place_paragraph"] * 3 + ["place_lettering"]
+
+
+def test_paper_comes_in_white_grey_and_dark():
+    greys = [np.median(blank_page((420, 300), random.Random(seed))[0]) for seed in range(60)]
+    assert min(greys) <= 40 and max(greys) >= 240 and any(150 <= g <= 225 for g in greys)
+
+
+def test_plain_paper_is_calm_inside_its_frame():
     framed = 0
     for seed in range(40):
         page, margin = blank_page((420, 300), random.Random(seed))
@@ -194,6 +253,18 @@ def test_the_new_kinds_are_off_unless_asked_for():
     config = SyntheticConfig()
     assert config.paragraph_prob == config.blank_page_prob == 0
     assert config.side_strip_weights == ()
+
+
+def test_the_recipe_asks_for_everything_the_run_is_about():
+    """A share lost here would waste a whole pod run without any error."""
+    recipe = RECIPES["det-v4"]
+    assert recipe.note_prob >= 0.3 and recipe.lettering_prob >= 0.3
+    assert recipe.paragraph_prob >= 0.1 and recipe.side_text_prob >= 0.1
+    assert 0.05 <= recipe.blank_page_prob <= 0.15
+    assert recipe.lettering_font_px == (100, 300)
+    assert recipe.note_paragraph_lines[1] >= 14
+    weights = dict(zip(STYLES, recipe.lettering_style_weights, strict=True))
+    assert weights["shadow"] == max(weights[s] for s in TITLE_STYLES) >= 0.2
 
 
 def test_strip_weights_pick_the_strip(font):
@@ -266,6 +337,10 @@ def test_the_pod_setup_makes_det_v4_pages(tmp_path):
     line = next(x for x in log.splitlines() if " synthetic " in x)
     assert "--count 26000" in line and "--recipe det-v4 --skip-unlabelled-ends" in line
     assert "--hints" in line
+    command = done.stdout.split("Train with: ")[1].split(" -m training.detection ")[1].split()
+    args = _parser().parse_args(command)            # the printed command is a valid one
+    assert args.skip_unlabelled_ends and args.crop == 896 and args.run.name == "det-v4"
+    assert args.hints == tmp_path / "hints.jsonl" and args.init_from.parent.name == "det-v3"
 
 
 def test_the_pod_setup_refuses_det_v4_without_hints(tmp_path):
@@ -287,3 +362,24 @@ def test_train_cli_passes_the_skip_option_on(monkeypatch, tmp_path):
     assert main([*base, "--skip-unlabelled-ends", "--crop", "896"]) == 0 and main(base) == 0
     assert [c.skip_unlabelled_ends for c in configs] == [True, False]
     assert configs[0].augment.crop == 896 and json.dumps(configs[0].hints) == "null"
+
+
+@pytest.mark.parametrize("skip,pages", [(False, 11), (True, 3)])
+def test_a_training_run_leaves_the_pages_out(monkeypatch, tmp_path, skip, pages):
+    loop = pytest.importorskip("training.detection.train.loop")
+    _export(tmp_path, [_record(i, boxes=[(10, 10, 50, 50)] if i == 5 else ()) for i in range(11)])
+    loaded = []
+
+    class Enough(Exception):
+        """Stops the run once its pages are known."""
+
+    def dataset(items, *args, **kwargs):
+        loaded.extend(items)
+        raise Enough
+
+    monkeypatch.setattr(loop, "PageDataset", dataset)
+    config = loop.TrainConfig(data_dir=str(tmp_path), run_dir=str(tmp_path / "run"),
+                              device="cpu", skip_unlabelled_ends=skip)
+    with pytest.raises(Enough):
+        loop.train(config)
+    assert len(loaded) == pages
