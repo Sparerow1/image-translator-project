@@ -7,8 +7,6 @@ import random
 import cv2
 import numpy as np
 import pytest
-from fontTools.fontBuilder import FontBuilder
-from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 from training.detection.dataset.automask import BACKGROUND, TEXT
 from training.detection.dataset.export import PageRecord
@@ -276,29 +274,8 @@ def test_page_keeps_both_kinds_off_labels_and_avoid_regions(font, tmp_path):
     assert both >= 4
 
 
-def _crossing_font(path):
-    """A font whose あ is one contour that crosses itself, as in brush-like fonts."""
-    names = [".notdef", "loop"]
-    pen = TTGlyphPen(None)
-    pen.moveTo((100, 100))
-    for point in ((100, 500), (900, 500), (900, 800), (500, 800), (500, 100)):
-        pen.lineTo(point)
-    pen.closePath()
-    builder = FontBuilder(1000, isTTF=True)
-    builder.setupGlyphOrder(names)
-    builder.setupCharacterMap({ord("あ"): "loop"})
-    builder.setupGlyf({".notdef": TTGlyphPen(None).glyph(), "loop": pen.glyph()})
-    builder.setupHorizontalMetrics({name: (1000, 0) for name in names})
-    builder.setupHorizontalHeader(ascent=900, descent=-100)
-    builder.setupNameTable({"familyName": "Loop", "styleName": "Regular"})
-    builder.setupOS2()
-    builder.setupPost()
-    builder.save(str(path))
-    return path
-
-
-def test_outlined_letters_that_cross_themselves_have_no_label_holes(tmp_path):
-    looped = _crossing_font(tmp_path / "Loop.ttf")
+def test_outlined_letters_that_cross_themselves_have_no_label_holes(tmp_path, crossing_font):
+    looped = crossing_font(tmp_path / "Loop.ttf")
 
     def holes(solid):
         block = render_block(["あ"], looped, 160, vertical=False, style="outlined",

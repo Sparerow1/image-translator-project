@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 
+import cv2
 import numpy as np
 import pytest
 
@@ -22,6 +23,7 @@ from training.detection.synthetic.generate import (
 )
 from training.detection.synthetic.title_styles import (
     TITLE_STYLES,
+    TitleLook,
     cast_shadow,
     choose_look,
     ramp,
@@ -63,6 +65,7 @@ def test_every_layer_differs_from_the_one_around_it(style, dark):
             around = look.inner_value
         assert all(abs(grey - around) >= 60 for grey in look.fill)
         assert (look.fill[0] != look.fill[1]) == (style in ("split", "gradient"))
+        assert style != "split" or abs(look.fill[0] - look.fill[1]) >= 60
         assert (look.shadow != (0, 0)) == (style == "shadow")
 
 
@@ -129,7 +132,7 @@ def test_two_tones_run_from_the_top_to_the_bottom_of_every_line(font, style):
     assert greys[0] == pytest.approx(greys[1], abs=12)      # both lines alike
 
 
-def test_the_drawn_letters_have_the_chosen_greys(font):
+def test_the_drawn_layers_have_the_chosen_greys(font):
     block = _block(font, "double_rim", dark_outside=True)
     gray, mask, _ = _page(128)
     composite(gray, mask, block, 0, 0)
@@ -142,6 +145,91 @@ def test_the_drawn_letters_have_the_chosen_greys(font):
     assert (np.abs(drawn[letters] - block.tones[letters]) <= 1).all()
     assert (np.abs(drawn[rim] - block.inner_value) <= 1).all() and block.inner_value > 200
     assert (np.abs(drawn[border] - block.stroke_value) <= 3).all() and block.stroke_value < 40
+
+
+@pytest.mark.parametrize("style", ["split", "gradient"])
+def test_both_tones_reach_the_page(font, style):
+    block = _block(font, style)
+    gray, mask, _ = _page(128)
+    composite(gray, mask, block, 0, 0)
+    h, w = block.stroke.shape
+    letters = block.fill > 0.99
+    drawn = gray[:h, :w].astype(int)[letters]
+    assert (np.abs(drawn - block.tones[letters]) <= 1).all()
+    assert drawn.max() - drawn.min() > 40
+
+
+def _fixed_look(monkeypatch, look):
+    monkeypatch.setattr(generate, "choose_look", lambda *args: look)
+
+
+@pytest.mark.parametrize("shadow", [(12, 12), (-12, 12), (12, -12)])
+def test_the_shadow_is_drawn_beyond_the_border(font, monkeypatch, shadow):
+    look = TitleLook(4, 0, (250, 250), shadow=shadow)
+    _fixed_look(monkeypatch, look)
+    block = _block(font, "shadow")
+    ys, xs = np.nonzero(block.fill > 0.5)
+    h, w = block.stroke.shape
+    reach = {"left": xs.min(), "right": w - 1 - xs.max(), "up": ys.min(), "down": h - 1 - ys.max()}
+    sides = {"right" if shadow[0] > 0 else "left", "down" if shadow[1] > 0 else "up"}
+    for side, pixels in reach.items():
+        assert pixels == pytest.approx(16 if side in sides else 4, abs=2), side
+
+
+@pytest.mark.parametrize("inner_px", [0, 3])
+def test_letters_that_cross_themselves_have_no_holes(tmp_path, monkeypatch, crossing_font,
+                                                     inner_px):
+    """The outline of such a glyph has a hole, which would stay unlabelled."""
+    _fixed_look(monkeypatch, TitleLook(6, 0, (250, 250), inner_px=inner_px, inner_value=250))
+    block = render_block(["あ"], crossing_font(tmp_path / "x.ttf"), 200, vertical=False,
+                         style="double_rim", rng=random.Random(0))
+    assert (block.stroke >= block.fill).all()
+    if inner_px:
+        assert (block.inner >= block.fill).all() and (block.stroke >= block.inner).all()
+
+
+def test_the_tones_turn_with_the_letters(font, monkeypatch):
+    _fixed_look(monkeypatch, TitleLook(4, 0, (250, 100), sharp=True))
+    block = render_block(["あいうえおか"], font, 60, vertical=False, style="split",
+                         rng=random.Random(0), rotation=20)
+    solid = block.fill > 0.99
+    middles = []
+    for part in np.array_split(np.arange(solid.shape[1]), 6):
+        light = np.nonzero(solid[:, part] & (block.tones[:, part] > 200))[0]
+        dark = np.nonzero(solid[:, part] & (block.tones[:, part] < 150))[0]
+        assert light.mean() < dark.mean()                  # light on top, along the whole line
+        middles.append((light.mean() + dark.mean()) / 2)
+    assert middles[0] - middles[-1] > 60                   # the line climbs, and the tones with it
+
+
+def test_vertical_lines_split_across_or_down_the_column(font, monkeypatch):
+    _fixed_look(monkeypatch, TitleLook(4, 0, (250, 100), sharp=True))
+    kinds = set()
+    for seed in range(12):
+        block = render_block(["っーっ"], font, 90, vertical=True, style="split",
+                             rng=random.Random(seed))
+        solid = block.fill > 0.99
+        light = np.argwhere(solid & (block.tones > 200)).mean(axis=0)
+        dark = np.argwhere(solid & (block.tones < 150)).mean(axis=0)
+        down, across = dark - light
+        kinds.add("down" if down > across else "across")
+        assert max(down, across) > 20 and abs(min(down, across)) < 20
+    assert kinds == {"down", "across"}
+
+
+def test_a_shadow_of_a_thin_slanted_line_has_no_pinholes():
+    layer = np.eye(30, dtype=np.float32)[:, ::-1].copy()
+    cast = cast_shadow(np.pad(layer, 10), (6, 6))
+    closed = cv2.morphologyEx(cast, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    middle = (slice(16, 36), slice(16, 36))
+    assert cast[middle].any() and (cast[middle] == closed[middle]).all()
+
+
+def test_the_inner_rim_is_not_judged_against_the_art(font):
+    block = _block(font, "double_rim", dark_outside=True)
+    ink, _ = generate._visible_ink(np.full(block.stroke.shape, 250, np.uint8), block, 2.0,
+                                   SyntheticConfig())
+    assert ink.any() and not ink[block.inner > 0.5].any()
 
 
 @pytest.mark.parametrize("style", TITLE_STYLES)

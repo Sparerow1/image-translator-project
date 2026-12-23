@@ -52,8 +52,8 @@ def choose_look(style: str, font_px: int, rng: random.Random,
                 dark_outside: bool | None = None) -> TitleLook:
     """Pick widths and greys for one block of ``style``.
 
-    Neighbouring layers always differ by at least 60 grey levels, so every
-    layer can be seen.
+    Neighbouring layers, and the two halves of ``split``, always differ by at
+    least 60 grey levels, so each can be seen.
 
     Args:
         dark_outside: Whether the outer border is black (else white); by
@@ -69,7 +69,7 @@ def choose_look(style: str, font_px: int, rng: random.Random,
     black, white = rng.randint(0, 30), rng.randint(235, 255)
     outside, opposite = (black, white) if dark_outside else (white, black)
     # The grey is nearer to the outer border, so it stands out from the rim.
-    grey = rng.randint(70, 160) if dark_outside else rng.randint(100, 190)
+    grey = rng.randint(90, 160) if dark_outside else rng.randint(100, 175)
     inner_px = max(2, round(font_px * rng.uniform(0.03, 0.07)))
     border_px = max(2, round(font_px * rng.uniform(0.03, 0.08)))
     if style == "double_rim":

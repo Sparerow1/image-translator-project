@@ -303,3 +303,32 @@ def fake_manga109(tmp_path):
             ])
         books[f"Book{b}"] = pages
     return write_fake_manga109(tmp_path / "Manga109", books)
+
+
+@pytest.fixture
+def crossing_font():
+    """Factory: ``crossing_font(path)`` writes a font whose あ crosses itself."""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    def build(path):
+        """A font whose あ is one contour that crosses itself, as in brush-like fonts."""
+        names = [".notdef", "loop"]
+        pen = TTGlyphPen(None)
+        pen.moveTo((100, 100))
+        for point in ((100, 500), (900, 500), (900, 800), (500, 800), (500, 100)):
+            pen.lineTo(point)
+        pen.closePath()
+        builder = FontBuilder(1000, isTTF=True)
+        builder.setupGlyphOrder(names)
+        builder.setupCharacterMap({ord("あ"): "loop"})
+        builder.setupGlyf({".notdef": TTGlyphPen(None).glyph(), "loop": pen.glyph()})
+        builder.setupHorizontalMetrics({name: (1000, 0) for name in names})
+        builder.setupHorizontalHeader(ascent=900, descent=-100)
+        builder.setupNameTable({"familyName": "Loop", "styleName": "Regular"})
+        builder.setupOS2()
+        builder.setupPost()
+        builder.save(str(path))
+        return path
+
+    return build
