@@ -30,8 +30,15 @@ decided lives in `docs/DECISIONS.md`.
     re-scored, almost unchanged (25.6 % vs 32.2 % text left);
   2. **Done (2026-12-23):** det-v4 trained and compared. Round 6 leaves 18.7 %
      of the hard-set text (det-v3 25.6 %, CTD 32.2 %) and 0.93 % on val (det-v3
-     1.12 %). **NEXT:** the user looks at the gallery
-     (`runs/det-v4-gallery/index.html`, local only) and confirms the round;
+     1.12 %). The user looked at the gallery
+     (`runs/det-v4-gallery/index.html`, local only): major improvement over
+     det-v3, round 6 looks good, but not clearly better than the other rounds
+     everywhere. **NEXT: the user is deciding on the round**; round 6 is the
+     working choice until then. Its lead over round 8 could be chance (-1 to 5
+     points), over round 2 it is not (4 to 13). Against CTD, page by page on
+     the hard set: 39 better, 8 worse, 14 same. Offered, not started: a blind
+     test (rounds 6, 8 and CTD, unnamed, about 30 pages) and averaging the
+     saved rounds into one model;
   - **TO DO (user, 2026-12-23): fix the training evaluation and validation**, so
     the scores show how the models really perform. In the det-v4 run,
     `score_v2` on 300 ordinary val pages picked round 2, which is no better than
