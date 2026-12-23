@@ -64,7 +64,8 @@ def _parser() -> argparse.ArgumentParser:
                            help="share of blocks drawn as large titles")
     synthetic.add_argument("--fill-weight", action="append", default=[], metavar="STYLE=W",
                            help="letter style weight, e.g. panel=0.1 (repeatable; styles: "
-                                "plain outlined inverted hollow screentone crosshatch panel)")
+                                "plain outlined inverted hollow screentone crosshatch panel "
+                                "double_rim split gradient shadow)")
     synthetic.add_argument("--shout-prob", type=float, default=0.0,
                            help="share of blocks drawn as big slanted shouts")
     synthetic.add_argument("--title-prob", type=float, default=0.0,
@@ -170,7 +171,7 @@ def _parser() -> argparse.ArgumentParser:
 def fill_weights(items: list[str]) -> tuple[float, ...] | None:
     """Letter-style weights from ``STYLE=W`` items, starting from the defaults.
 
-    Styles not named keep their default weight (0 for the det-v3 styles).
+    Styles not named keep their default weight (0 for the det-v3 and det-v4 styles).
     Returns ``None`` when ``items`` is empty.
 
     Raises:

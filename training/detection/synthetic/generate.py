@@ -17,7 +17,10 @@ style:
 - ``screentone`` / ``crosshatch``: thin black outline, letters filled with
   a dot or line pattern (det-v3; off by default);
 - ``panel``: white letters on a black panel; only the letters are text
-  (det-v3; off by default).
+  (det-v3; off by default);
+- ``double_rim`` / ``split`` / ``gradient`` / ``shadow``: title letters with
+  several borders or tones (det-v4, :mod:`.title_styles`; only large
+  lettering uses them by default).
 
 The mask marks everything the text drew (letters and their outline), not
 the bubble. Text comes from the transcriptions of the same split, so there
@@ -74,10 +77,12 @@ from ..dataset.manga109 import Box
 from ..train.hints import PageHint
 from .fonts import font_style
 from .handwriting import render_note
+from .title_styles import MIN_TITLE_PX, TITLE_STYLES, TitleLook, cast_shadow, choose_look, ramp
 
 logger = logging.getLogger(__name__)
 
-STYLES = ("plain", "outlined", "inverted", "hollow", "screentone", "crosshatch", "panel")
+STYLES = ("plain", "outlined", "inverted", "hollow", "screentone", "crosshatch", "panel",
+          *TITLE_STYLES)
 PATTERN_STYLES = ("screentone", "crosshatch")
 MIN_PATTERN_PX = 32
 """Smaller letters can't show a fill pattern; they are drawn ``hollow``."""
@@ -146,7 +151,8 @@ class SyntheticConfig:
     """Characters per line of lettering."""
     lettering_line_spacing: tuple[float, float] = (1.0, 1.3)
     lettering_vertical_prob: float = 0.6
-    lettering_style_weights: tuple[float, ...] = (0.35, 0.3, 0.1, 0.05, 0.05, 0.03, 0.12)
+    lettering_style_weights: tuple[float, ...] = (0.35, 0.3, 0.1, 0.05, 0.05, 0.03, 0.12,
+                                                  0.12, 0.09, 0.09, 0.1)
     """Letter style weights (see :data:`STYLES`) for lettering."""
     lettering_font_weights: tuple[tuple[str, float], ...] = (
         ("display", 3.0), ("handwriting", 2.5), ("mincho", 2.0), ("rounded", 1.5),
@@ -212,6 +218,11 @@ class RenderedBlock:
     text: str
     pattern: np.ndarray | None = None
     """For pattern styles: where (0..1) the letters' inside is drawn dark."""
+    inner: np.ndarray | None = None
+    """For title styles: coverage (0..1) of the letters plus their inner rim."""
+    inner_value: int = 0
+    tones: np.ndarray | None = None
+    """For title styles: the letters' grey per pixel, instead of ``fill_value``."""
 
 
 @lru_cache(maxsize=64)
@@ -247,7 +258,7 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
                  rotation: float = 0.0, mark: str = "", mark_gap: float = 0.0,
                  furigana_above: bool = False,
                  line_spacing: tuple[float, float] = (1.25, 1.6),
-                 solid: bool = False) -> RenderedBlock:
+                 solid: bool = False, dark_outside: bool | None = None) -> RenderedBlock:
     """Draw ``lines`` as one text block and return its coverage maps.
 
     Vertical blocks run top to bottom, columns right to left (Japanese
@@ -265,6 +276,8 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
             outline of glyphs whose contour crosses itself has holes, which
             would stay unlabelled in the mask. Off by default, as it changes the
             pages of older settings.
+        dark_outside: For title styles, whether the outer border is black
+            rather than white (default: random).
 
     Raises:
         ValueError: for an unknown style or when nothing was drawn.
@@ -281,6 +294,10 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
         stroke_px = max(1, round(font_px * rng.uniform(0.06, 0.16)))
     if style in ("hollow", *PATTERN_STYLES):
         stroke_px = max(1, round(font_px * 0.05))
+    look = None
+    if style in TITLE_STYLES:
+        look = choose_look(style, font_px, rng, dark_outside)
+        stroke_px = look.reach_px
     step = round(font_px * rng.uniform(*line_spacing))
     longest = max(len(line) for line in lines)
     pad = stroke_px + small_px + 4
@@ -322,6 +339,9 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
                                mark, font))
         drawn.append(mark)
     direction = "ttb" if vertical else "ltr"
+    if look is not None:
+        return _title_block(size, placements, direction, look, (step - font_px) / 2,
+                            rotation, "".join(drawn), rng)
     fill = _draw_layer(size, placements, direction, 0)
     stroke = _draw_layer(size, placements, direction, stroke_px) if stroke_px else fill.copy()
     if solid:
@@ -349,6 +369,52 @@ def render_block(lines: list[str], font_path: Path, font_px: int, *, vertical: b
     pattern = fill_pattern(style, fill[crop].shape, rng) if style in PATTERN_STYLES else None
     return RenderedBlock(fill[crop], stroke[crop], fill_value, stroke_value, "".join(drawn),
                          pattern)
+
+
+def _title_block(size: tuple[int, int], placements: list[tuple[tuple[float, float], str,
+                 ImageFont.FreeTypeFont]], direction: str, look: TitleLook, half_gap: float,
+                 rotation: float, text: str, rng: random.Random) -> RenderedBlock:
+    """Draw ``placements`` in a title style (:mod:`.title_styles`).
+
+    The letters' two greys run from top to bottom of a horizontal line; in a
+    vertical one either across the column or down its whole length.
+    ``half_gap`` is half the space between two lines.
+
+    Raises:
+        ValueError: when nothing was drawn.
+    """
+    fill = _draw_layer(size, placements, direction, 0)
+    # Each layer holds the one inside it: the outline of a glyph whose contour
+    # crosses itself has holes.
+    inner = np.maximum(fill, _draw_layer(size, placements, direction, look.inner_px)) \
+        if look.inner_px else None
+    outer = np.maximum(fill if inner is None else inner,
+                       _draw_layer(size, placements, direction, look.outer_px))
+    outer = cast_shadow(outer, look.shadow)
+    tones = np.full(fill.shape, look.fill[0], np.float32)
+    if look.fill[0] != look.fill[1]:
+        down = direction == "ltr" or rng.random() < 0.5
+        for (x, y), line, font in placements:
+            left, top, right, bottom = font.getbbox(line, direction=direction)
+            x0, x1, y0, y1 = x + left, x + right, y + top, y + bottom
+            rows = slice(max(0, round(y0 - max(0.0, half_gap))), max(0, round(y1 + half_gap) + 1))
+            cols = slice(max(0, round(x0 - max(0.0, half_gap))), max(0, round(x1 + half_gap) + 1))
+            if down:
+                greys = ramp(size[1], y0, y1, look.fill, look.sharp)[rows, None]
+            else:
+                greys = ramp(size[0], x0, x1, look.fill, look.sharp)[None, cols]
+            tones[rows, cols] = greys
+    if rotation:
+        fill, outer = _rotate(fill, rotation), _rotate(outer, rotation)
+        inner = None if inner is None else _rotate(inner, rotation)
+        tones = _rotate(tones / 255.0, rotation) * 255.0
+    ys, xs = np.nonzero(outer > 0.02)
+    if ys.size == 0:
+        raise ValueError("Nothing was drawn (font lacks every character?)")
+    crop = (slice(ys.min(), ys.max() + 1), slice(xs.min(), xs.max() + 1))
+    return RenderedBlock(fill[crop], outer[crop], look.fill[0], look.outer_value, text,
+                         inner=None if inner is None else inner[crop],
+                         inner_value=look.inner_value, tones=tones[crop])
 
 
 def fill_pattern(style: str, shape: tuple[int, int], rng: random.Random) -> np.ndarray:
@@ -384,7 +450,10 @@ def composite(gray: np.ndarray, mask: np.ndarray, block: RenderedBlock,
     h, w = block.stroke.shape
     region = gray[y:y + h, x:x + w].astype(np.float32)
     region = region * (1 - block.stroke) + block.stroke_value * block.stroke
-    region = region * (1 - block.fill) + block.fill_value * block.fill
+    if block.inner is not None:
+        region = region * (1 - block.inner) + block.inner_value * block.inner
+    letters = block.fill_value if block.tones is None else block.tones
+    region = region * (1 - block.fill) + letters * block.fill
     if block.pattern is not None:
         dark = block.fill * block.pattern
         region = region * (1 - dark) + block.stroke_value * dark
@@ -412,8 +481,10 @@ def _visible_ink(background: np.ndarray, block: RenderedBlock, blur_px: float,
                  config: SyntheticConfig) -> tuple[np.ndarray, np.ndarray]:
     """``(ink, visible)`` bool maps: ``block``'s outermost colour, and where it stands out."""
     ink = block.stroke > 0.5
-    if block.stroke_value != block.fill_value:
-        ink &= block.fill <= 0.5      # the outline is what borders the art
+    if block.inner is not None:
+        ink &= block.inner <= 0.5     # the outline is what borders the art
+    elif block.stroke_value != block.fill_value or block.tones is not None:
+        ink &= block.fill <= 0.5
     around = cv2.GaussianBlur(background.astype(np.float32), (0, 0), max(1.0, blur_px))
     return ink, ink & (np.abs(around - block.stroke_value) >= config.min_contrast)
 
@@ -595,7 +666,8 @@ def place_lettering(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
     """Draw one block of large lettering where it fits (det-v4).
 
     Where the letters don't stand out from the art (:func:`is_readable`) they
-    switch between plain and outlined. They shrink by 15 % when they fit
+    switch between plain and outlined; title styles keep their style and switch
+    between a black and a white outer border. They shrink by 15 % when they fit
     nowhere or neither style stands out, but not below ``lettering_font_px``'s
     minimum. Updates ``gray``, ``mask`` and ``occupied`` in place.
 
@@ -613,13 +685,14 @@ def place_lettering(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
     vertical = rng.random() < config.lettering_vertical_prob
     rotation = rng.uniform(-config.rotation_deg, config.rotation_deg) \
         if rng.random() < config.rotation_prob else 0.0
+    dark_outside = rng.random() < 0.7 if style in TITLE_STYLES else None
     smallest = config.lettering_font_px[0]
     font_px = rng.randint(*config.lettering_font_px)
     unreadable = 0
     for _ in range(config.fit_tries):
         block = render_block(lines, font_path, font_px, vertical=vertical, style=style, rng=rng,
                              rotation=rotation, line_spacing=config.lettering_line_spacing,
-                             solid=True)
+                             solid=True, dark_outside=dark_outside)
         h, w = block.stroke.shape
         panel = style == "panel"
         pad = config.margin_px + (round(font_px * 0.4) if panel else 0)
@@ -635,7 +708,10 @@ def place_lettering(gray: np.ndarray, mask: np.ndarray, occupied: np.ndarray,
         if not spots and font_px == smallest:
             return None
         if spots:
-            style = _other_style(style)
+            if dark_outside is None:
+                style = _other_style(style)
+            else:
+                dark_outside = not dark_outside
             unreadable += 1
         if not spots or unreadable % 2 == 0:    # neither style stood out at this size
             font_px = max(smallest, round(font_px * 0.85))
@@ -877,6 +953,8 @@ def make_synthetic_page(base: PageRecord, base_dir: Path, corpus: list[str],
             furigana_prob, furigana_above = config.furigana_prob, False
         if style in PATTERN_STYLES and font_px < MIN_PATTERN_PX:
             style = "hollow"
+        if style in TITLE_STYLES and font_px < MIN_TITLE_PX:
+            style = "outlined"
         block = render_block(lines, font_path, font_px, vertical=vertical, style=style,
                              rng=rng, furigana_prob=furigana_prob, rotation=rotation,
                              mark=mark, mark_gap=mark_gap, furigana_above=furigana_above)
