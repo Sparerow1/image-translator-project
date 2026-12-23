@@ -247,6 +247,39 @@ partial-mask rule off:
 - det-v3 mask scores: strict F1 0.610, 1-px-tolerant 0.727, block recall
   0.731.
 
+## det-v4 results (2026-12-23)
+
+Trained on the pod with `PRESET=det-v4`: 10 rounds in 30 minutes on a B300,
+36 GB of GPU memory. Text left after the app's erase step (letter ink; lower is
+better), art erased by mistake, and boxes found:
+
+| Checkpoint | Hard set (61): text left | art px/page | box recall | Val (2,384): text left | art px/page | box precision |
+|---|---|---|---|---|---|---|
+| CTD | 32.2 % | 3,137 | 0.60 | - | - | - |
+| det-v3 | 25.6 % | 4,612 | 0.720 | 1.12 % | 3,569 | 0.895 |
+| det-v4 round 2 (`best.pt`) | 26.3 % | 2,459 | 0.719 | 1.10 % | 2,759 | 0.890 |
+| **det-v4 round 6** | **18.7 %** | 3,698 | 0.731 | **0.93 %** | 3,369 | 0.879 |
+| det-v4 round 7 | 22.0 % | 3,468 | 0.728 | 1.16 % | 2,969 | 0.885 |
+| det-v4 round 8 | 20.9 % | 4,090 | 0.728 | 1.06 % | 3,225 | 0.883 |
+| det-v4 round 9 | 23.9 % | 3,310 | 0.724 | 1.17 % | 2,770 | 0.890 |
+| det-v4 round 10 | 22.5 % | 3,628 | 0.731 | 1.18 % | 3,016 | 0.886 |
+
+- **Round 6 is the recommended checkpoint.** `best.pt` is round 2, picked by
+  `score_v2` on 300 ordinary val pages, and is no better than det-v3 on hard
+  text. Next run: keep every round and choose with the erase check.
+- Hard-set mask (round 6 vs det-v3): 1-px-tolerant F1 0.864 vs 0.729, blocks
+  found 86 % vs 73 %.
+- How sure: resampling the 61 pages puts round 6's gain over det-v3 between 0.7 and
+  15 points (dark ink). 24 pages improve by over 2 points, 15 get worse. The
+  round was picked on these same pages, so the true gain may be a bit smaller;
+  the val pages agree on the choice.
+- Better: `LoveHina_vol14__000_L`, `MemorySeijin__101_R`, `ParaisoRoad__003_L`
+  (big titles, printed text). Worse: `PrismHeart__000_L` (big brush title half
+  erased, det-v3 got all of it), `samples__132` (white column on black missed).
+- Rounds 1, 3, 4 and 5 were overwritten (training keeps `best.pt` and `last.pt`).
+- Local only: `runs/det-v4/rounds/`, `runs/det-v4/scores/`; gallery
+  `runs/det-v4-gallery/index.html`.
+
 ## Known limits
 
 - The test set's known flaws (D10 "Open") must be settled before the
