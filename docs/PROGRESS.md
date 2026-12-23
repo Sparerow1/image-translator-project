@@ -51,6 +51,12 @@ decided lives in `docs/DECISIONS.md`.
     - handle real text that Manga109 never labelled, which may count as a
       wrong box now;
     - keep every round's checkpoint.
+  - **IDEA (user, 2026-12-23): try a newer backbone** than ResNet-34, after the
+    evaluation fix and the missing labels. Researched:
+    `docs/spikes/2026-12-23-newer-backbone.md`. ConvNeXt-Tiny does not load
+    in `cv2.dnn` and is 2-3x slower on CPU; first candidate is RegNetX-3.2GF
+    (loads, smaller, about 1.5x slower). Needs a new training run from ImageNet
+    weights, next to a ResNet-34 run trained the same way.
   3. only if we return to the partial-mask rule (on hold): make it skip
      dark backgrounds first (it filled the black background of 牡丹).
   See the session log entry "Hard-case set scored".
