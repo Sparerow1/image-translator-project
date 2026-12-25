@@ -10,6 +10,30 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
+## D11 — Byproducts live in `image-translator-runs/`
+
+**Status:** Decided (2026-12-25, user).
+
+### Context
+
+Checkpoints and galleries were spread over `~/datasets/manga109-detector/`.
+On 2026-12-25 the user had them moved next to the repo.
+
+### Decision
+
+All byproducts of this project go in `mythings/image-translator-runs/`
+(`../image-translator-runs/`). The rule is in `CLAUDE.md`, "Working
+conventions".
+
+### Consequences
+
+- The Manga109 dataset and the training data built from it stay in
+  `~/datasets/manga109-detector/` (D9: outside OneDrive).
+- Evaluation outputs made before this rule are still under
+  `~/datasets/manga109-detector/runs/`.
+
+---
+
 ## D10 — Custom text detector: plan (in progress)
 
 **Status:** Decided (2026-12-19), except how the weights reach users. Builds on

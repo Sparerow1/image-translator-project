@@ -510,6 +510,7 @@ them were moved to `../image-translator-archive/training/`, which has since been
   `../image-translator-runs/`, each run's config, metrics and training log
   with its checkpoints. 6,093 files, sha256 checked before the originals were
   removed. Docs only, no code change. Older entries keep the old paths.
+- New rule from the user, in `CLAUDE.md` and D11: all byproducts go there.
 
 ### 2026-12-23 — det-v4 trained (D10)
 

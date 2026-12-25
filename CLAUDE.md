@@ -105,6 +105,14 @@ docs/
 
 ## Working conventions
 
+- **Byproducts go in `mythings/image-translator-runs/`** (`../image-translator-runs/`,
+  next to this repo), never in the repo: everything this project's work
+  produces that isn't source, tests or docs, such as training runs,
+  checkpoints, exported models, metrics, logs, evaluation outputs, galleries
+  and reports. Use one subfolder per run or topic (e.g. `det-v4/`), and pass
+  that path explicitly to tools whose default output is elsewhere. Exception:
+  the Manga109 dataset and the training data built from it stay in
+  `~/datasets/manga109-detector/` (`docs/DECISIONS.md` D9: outside OneDrive).
 - No custom model training: use upstream pre-trained models only.
 - The source language is fixed to Japanese (`SOURCE_LANG`); don't re-add a
   content-type toggle, Korean support, or a source-language picker unless the
