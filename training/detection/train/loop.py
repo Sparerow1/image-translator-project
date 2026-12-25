@@ -180,11 +180,18 @@ def raise_open_file_limit(target: int = 65536) -> None:
 
 
 def _check_same_selection(last: Path, config: TrainConfig) -> None:
-    """Refuse to resume with another ``select_by``: its best score isn't comparable."""
+    """Refuse to resume when the saved best score isn't comparable with new ones."""
     saved = torch.load(last, map_location="cpu", weights_only=False)["train_config"]
-    if saved["select_by"] != config.select_by:
-        raise ValueError(f"{last} picks its best round by {saved['select_by']!r}, not "
-                         f"{config.select_by!r}: resume with the same select_by")
+    before = {"select_by": saved.get("select_by", "score")}   # det-v1 had no choice
+    # Runs older than a setting don't have it: nothing to compare.
+    before |= {key: saved[key] for key in ("val_pages", "max_stray") if key in saved}
+    if "val_hints" in saved:
+        before["val_hints"] = bool(saved["val_hints"])   # the file may have moved
+    for key, old in before.items():
+        new = bool(config.val_hints) if key == "val_hints" else getattr(config, key)
+        if old != new:
+            raise ValueError(f"{last} picked its best round with {key}={old!r}, not {new!r}: "
+                             f"resume with the same {key}")
 
 
 def train(config: TrainConfig) -> dict:
@@ -192,10 +199,13 @@ def train(config: TrainConfig) -> dict:
 
     Raises:
         ValueError: if there are no training pages, or the run being resumed
-            picked its best round by another score.
+            picked its best round another way.
+        OSError: if a hints file can't be read.
     """
     if config.select_by not in SELECT_KEYS:
         raise ValueError(f"select_by must be one of {SELECT_KEYS}, got {config.select_by!r}")
+    if config.val_hints:
+        read_hints(Path(config.val_hints))   # a bad file fails now, not after an epoch
     raise_open_file_limit()
     run = Path(config.run_dir)
     run.mkdir(parents=True, exist_ok=True)

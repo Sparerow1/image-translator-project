@@ -79,6 +79,9 @@ if [ "$SYNTHETIC" != "0" ] && [ ! -f "$DATA/synthetic/train/labels.jsonl" ]; the
     "$PY" -m training.detection synthetic --out "$DATA" --count "$SYNTHETIC" \
         --workers "$WORKERS" "${extra[@]}"
 fi
+if [ -n "$VAL_HINTS" ] && [ ! -f "$VAL_HINTS" ]; then
+    echo "No validation hints file at $VAL_HINTS" >&2; exit 1
+fi
 # Hard validation pages: the det-v4 mix drawn on the validation books. Together
 # with the real val pages they pick the best round.
 if [ -f "$DATA/manga109/val/labels.jsonl" ] && [ ! -f "$DATA/synthetic/val/labels.jsonl" ]; then

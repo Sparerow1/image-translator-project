@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from pathlib import Path
@@ -166,6 +167,52 @@ def test_a_detector_that_misses_part_of_the_letters_scores_what_is_left(tmp_path
     assert out["erase_score"] == pytest.approx(100 - 100 * 19 / 30, abs=0.001)
 
 
+def test_missing_text_on_the_hard_pages_alone_lowers_the_score(tmp_path):
+    data = _dataset(tmp_path)
+    hard_page = data / "synthetic" / "val" / "s0.png"
+    gray = cv2.imread(str(hard_page), cv2.IMREAD_GRAYSCALE)
+    gray[0, 0] = 0                                     # tells the hard page apart
+    cv2.imwrite(str(hard_page), gray)
+    # Real pages: rows 48-54 are left (7 of 30). Hard page: rows 36-54 (19 of 30).
+    good, bad = (_detector(LABEL, mask_boxes=[(25, 25, 35, y1)]) for y1 in (42, 30))
+    out = validate_detector(lambda g: (bad if g[0, 0] == 0 else good)(g), data)
+    assert out["text_left_pct"] == pytest.approx(100 * 7 / 30, abs=0.001)
+    assert out["hard_text_left_pct"] == pytest.approx(100 * 19 / 30, abs=0.001)
+    assert out["erase_score"] == pytest.approx(100 - 100 * (7 * 19) ** 0.5 / 30, abs=0.001)
+
+
+def test_erase_check_excuses_the_same_boxes(tmp_path, monkeypatch):
+    from training.detection.evaluate import erase_check
+
+    data = _dataset(tmp_path)
+    found = _detector(LABEL, UNLABELLED)(None)
+    monkeypatch.setattr(erase_check, "ctd_predictor",
+                        lambda: lambda gray: (found.boxes, (found.mask > 0.5).astype(np.uint8)))
+    hints = {name: PageHint(name, [UNLABELLED]) for name in ("r0", "r1")}
+    plain = erase_check.erase_check(None, data, "val")
+    excused = erase_check.erase_check(None, data, "val", hints=hints)
+    assert (plain["box_precision"], excused["box_precision"]) == (0.5, 1.0)
+    assert plain["stray_px_per_page"] > 500 and excused["stray_px_per_page"] == 0
+
+
+def test_validate_command_passes_hints_on_and_names_the_best(tmp_path, monkeypatch, capsys):
+    from training.detection.__main__ import main
+    from training.detection.evaluate import validation
+    from training.detection.train import loop
+    from training.detection.train.hints import write_hints
+
+    hints_file = tmp_path / "hints.jsonl"
+    write_hints(hints_file, [PageHint("r0", [UNLABELLED])])
+    scores, seen = iter([97.0, 99.0, 98.0]), []
+    monkeypatch.setattr(loop, "load_model", lambda path, device: None)
+    monkeypatch.setattr(validation, "validate_detector", lambda detect, data, **options:
+                        seen.append(options["hints"]) or {"erase_score": next(scores)})
+    assert main(["validate", "--checkpoints", "a.pt", "b.pt", "c.pt",
+                 "--hints", str(hints_file)]) == 0
+    assert json.loads(capsys.readouterr().out)["best"] == "b.pt"
+    assert all(list(hints) == ["r0"] for hints in seen) and len(seen) == 3
+
+
 def test_hints_excuse_unlabelled_text_in_boxes_and_erased_art(tmp_path):
     data = _dataset(tmp_path)
     detect = _detector(LABEL, UNLABELLED)
@@ -177,11 +224,13 @@ def test_hints_excuse_unlabelled_text_in_boxes_and_erased_art(tmp_path):
     assert excused["hard_box_precision"] == 0.5       # no hint for the hard page
 
 
-def test_erasing_too_much_art_sinks_the_score(tmp_path):
+def test_erasing_too_much_art_sinks_the_score(tmp_path, caplog):
     data = _dataset(tmp_path)
     detect = _detector(LABEL, UNLABELLED)
     assert validate_detector(detect, data, max_stray=10_000)["erase_score"] > 99
+    assert "over the limit" not in caplog.text
     assert validate_detector(detect, data, max_stray=100)["erase_score"] < 0
+    assert "over the limit" in caplog.text
 
 
 def test_the_default_art_limit_is_tighter_with_hints(tmp_path, monkeypatch):

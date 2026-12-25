@@ -152,5 +152,9 @@ def validate_detector(detect: Callable[[np.ndarray], Detections], data_dir: Path
         scores = merge([page for _, page in part]).summary()
         out.update({prefix + key: value for key, value in scores.items()})
         out.update({prefix + key: erase[key] for key in ERASE_KEYS})
+    stray = summaries[0]["stray_px_per_page"]
+    if stray > max_stray:
+        logger.warning("Erases %.0f art pixels per page, over the limit of %.0f: ranked below "
+                       "every round within it", stray, max_stray)
     out["erase_score"] = erase_score(summaries[0], summaries[1], max_stray)
     return out

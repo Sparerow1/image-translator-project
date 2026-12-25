@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -99,8 +100,9 @@ def test_resuming_with_another_selection_score_is_refused(data_dir, tmp_path):
 
 
 def test_validation_uses_hard_pages_and_hints_and_the_cli_agrees(data_dir, tmp_path, capsys,
-                                                                 make_font):
+                                                                 make_font, monkeypatch):
     """A run validated on real + hard pages with hints; `validate` gives the same scores."""
+    from training.detection.train import loop
     from training.detection.train.hints import PageHint, write_hints
 
     font = make_font(tmp_path / "fonts" / "T.ttf", "右左テキストです0123456789")
@@ -112,7 +114,12 @@ def test_validation_uses_hard_pages_and_hints_and_the_cli_agrees(data_dir, tmp_p
                              for line in records])
     config = _config(data_dir, tmp_path / "run", epochs=1)
     config.val_pages, config.val_hints = None, str(hints_file)
+    config.augment = replace(config.augment, long_side=1024)     # the CLI's page size
+    seen, real = [], loop.validate_detector
+    monkeypatch.setattr(loop, "validate_detector", lambda *args, **options:
+                        seen.append(options["hints"]) or real(*args, **options))
     summary = train(config)
+    assert [set(hints) for hints in seen] == [{json.loads(line)["id"] for line in records}]
     assert (summary["pages"], summary["hard_pages"]) == (len(records), 2)
 
     checkpoint = tmp_path / "run" / "rounds" / "round-01.pt"
@@ -121,7 +128,30 @@ def test_validation_uses_hard_pages_and_hints_and_the_cli_agrees(data_dir, tmp_p
     result = json.loads(capsys.readouterr().out)
     assert result["best"] == str(checkpoint)
     scored = result["checkpoints"][str(checkpoint)]
-    assert set(scored) == set(summary) - {"epoch", "round", "step"}
+    expected = {k: v for k, v in summary.items() if k not in ("epoch", "round", "step")}
+    assert scored == pytest.approx(expected, abs=0.02)
+
+
+def test_a_missing_validation_hints_file_stops_the_run_before_training(data_dir, tmp_path):
+    config = _config(data_dir, tmp_path / "run", epochs=1)
+    config.val_hints = str(tmp_path / "missing.jsonl")
+    with pytest.raises(FileNotFoundError):
+        train(config)
+    assert not (tmp_path / "run").exists()
+
+
+@pytest.mark.parametrize("saved, match", [
+    ({}, "select_by='score'"),                                   # det-v1: before select_by
+    ({"select_by": "erase_score", "max_stray": 5.0}, "max_stray"),
+    ({"select_by": "erase_score", "val_hints": "h.jsonl"}, "val_hints")])
+def test_resume_check_compares_how_the_best_round_was_picked(tmp_path, saved, match):
+    from training.detection.train.loop import _check_same_selection
+
+    torch.save({"train_config": saved}, tmp_path / "last.pt")
+    with pytest.raises(ValueError, match=match):
+        _check_same_selection(tmp_path / "last.pt", TrainConfig("data", "run"))
+    torch.save({"train_config": {"select_by": "erase_score"}}, tmp_path / "last.pt")
+    _check_same_selection(tmp_path / "last.pt", TrainConfig("data", "run"))
 
 
 def test_train_uses_synthetic_pages_when_present(data_dir, tmp_path, make_font):

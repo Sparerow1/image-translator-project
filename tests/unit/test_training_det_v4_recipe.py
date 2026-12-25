@@ -348,15 +348,22 @@ def test_the_pod_setup_makes_det_v4_pages(tmp_path):
 
 def test_the_pod_setup_makes_hard_validation_pages_and_picks_by_the_erase_score(tmp_path):
     done, log = _run_setup(tmp_path, val_pages=True, PRESET="det-v4",
-                           HINTS=str(tmp_path / "hints.jsonl"), VAL_HINTS="/val-hints.jsonl")
+                           HINTS=str(tmp_path / "hints.jsonl"),
+                           VAL_HINTS=str(tmp_path / "hints.jsonl"))
     assert done.returncode == 0, done.stderr
     line = next(x for x in log.splitlines() if "--split val" in x)
     assert "--count 600" in line and "--recipe det-v4" in line
-    assert "--hints /val-hints.jsonl" in line
+    assert f"--hints {tmp_path / 'hints.jsonl'}" in line
     command = done.stdout.split("Train with: ")[1].split(" -m training.detection ")[1].split()
     args = _parser().parse_args(command)
     assert args.select_by == "erase_score" and args.val_pages is None      # every page
-    assert str(args.val_hints) == "/val-hints.jsonl"
+    assert args.val_hints == tmp_path / "hints.jsonl"
+
+
+def test_the_pod_setup_stops_on_a_missing_validation_hints_file(tmp_path):
+    done, _ = _run_setup(tmp_path, val_pages=True, PRESET="det-v4",
+                         HINTS=str(tmp_path / "hints.jsonl"), VAL_HINTS="/nowhere.jsonl")
+    assert done.returncode == 1 and "/nowhere.jsonl" in done.stderr
 
 
 def test_the_pod_setup_refuses_det_v4_without_hints(tmp_path):
