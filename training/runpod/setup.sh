@@ -16,12 +16,16 @@
 #       # det-v4: 26k pages with notes, large lettering, printed paragraphs
 #       # and side text
 #
+# VAL_HINTS=$DATA/hints-det-v3-val.jsonl (made with `hints --split val`) keeps
+# validation from punishing text Manga109 never labelled.
+#
 # Safe to re-run: existing venv and synthetic pages are kept. Manga109 data
 # must stay on the pod (academic licence): never copy it anywhere else.
 set -euo pipefail
 
 DATA="${DATA:-$HOME/datasets/manga109-detector}"
 HINTS="${HINTS:-}"
+VAL_HINTS="${VAL_HINTS:-}"
 PRESET="${PRESET:-det-v2}"
 pages=20000
 case "$PRESET" in
@@ -75,12 +79,21 @@ if [ "$SYNTHETIC" != "0" ] && [ ! -f "$DATA/synthetic/train/labels.jsonl" ]; the
     "$PY" -m training.detection synthetic --out "$DATA" --count "$SYNTHETIC" \
         --workers "$WORKERS" "${extra[@]}"
 fi
-train="$PY -m training.detection train --data $DATA"
+# Hard validation pages: the det-v4 mix drawn on the validation books. Together
+# with the real val pages they pick the best round.
+if [ -f "$DATA/manga109/val/labels.jsonl" ] && [ ! -f "$DATA/synthetic/val/labels.jsonl" ]; then
+    val_extra=()
+    if [ -n "$VAL_HINTS" ]; then val_extra=(--hints "$VAL_HINTS"); fi
+    "$PY" -m training.detection synthetic --out "$DATA" --split val --count 600 --seed 7001 \
+        --recipe det-v4 --skip-unlabelled-ends --workers "$WORKERS" "${val_extra[@]}"
+fi
+train="$PY -m training.detection train --data $DATA --val-workers $(( WORKERS < 12 ? WORKERS : 12 ))"
+if [ -n "$VAL_HINTS" ]; then train="$train --val-hints $VAL_HINTS"; fi
 if [ "$PRESET" = "det-v4" ]; then
     # Without --skip-unlabelled-ends the pages the recipe leaves out come back.
     train="$train --run $DATA/runs/det-v4 --batch-size 32 --workers 16 --crop 896 --epochs 10 \
 --lr 3e-4 --warmup-steps 200 --init-from $DATA/runs/det-v3/best.pt --hints $HINTS --hard-repeat 3 \
---skip-unlabelled-ends --mask-pos-weight 2 --tversky-beta 0.7 --select-by score_v2"
+--skip-unlabelled-ends --mask-pos-weight 2 --tversky-beta 0.7"
 else
     train="$train --run runs/<name>"
 fi
