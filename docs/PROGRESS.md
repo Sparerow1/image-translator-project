@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-25 (checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-25 (round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Checkpoints and galleries moved (2026-12-25)** to
   `../image-translator-runs/` (next to this repo): `det-v1/` to `det-v4/`,
@@ -40,24 +40,16 @@ decided lives in `docs/DECISIONS.md`.
      1.12 %). The user looked at the gallery
      (`runs/det-v4-gallery/index.html`, local only): major improvement over
      det-v3, round 6 looks good, but not clearly better than the other rounds
-     everywhere. **NEXT: the user is deciding on the round**; round 6 is the
-     working choice until then. Its lead over round 8 could be chance (-1 to 5
+     everywhere. **The user confirmed round 6 on 2026-12-25.** Its lead over round 8 could be chance (-1 to 5
      points), over round 2 it is not (4 to 13). Against CTD, page by page on
      the hard set: 39 better, 8 worse, 14 same. Offered, not started: a blind
      test (rounds 6, 8 and CTD, unnamed, about 30 pages) and averaging the
      saved rounds into one model;
-  - **TO DO (user, 2026-12-23): fix the training evaluation and validation**, so
-    the scores show how the models really perform. In the det-v4 run,
-    `score_v2` on 300 ordinary val pages picked round 2, which is no better than
-    det-v3 on hard text; round 6 was clearly best. Ideas, not decided yet:
-    - judge each round by text left and art erased (`erase-check`), not only
-      `score_v2`;
-    - add hard pages to validation, separate from the 61 hard-set pages, so
-      those stay a fair final test;
-    - use more than 300 val pages, spread over all val books;
-    - handle real text that Manga109 never labelled, which may count as a
-      wrong box now;
-    - keep every round's checkpoint.
+  - **Done (2026-12-25): training evaluation fixed.** Rounds are judged by text
+    left after erasing (`erase_score`) on all val pages plus 600 synthetic hard
+    pages; every round is kept. See `docs/features/detector-training.md`, "How a
+    round is picked". **NEXT:** the missing labels and the test-set flaws, then
+    det-v4 (round 6) vs CTD on the 200 test pages.
   - **IDEA (user, 2026-12-23): try a newer backbone** than ResNet-34, after the
     evaluation fix and the missing labels. Researched:
     `docs/spikes/2026-12-23-newer-backbone.md`. ConvNeXt-Tiny does not load
@@ -504,6 +496,20 @@ Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
 
+### 2026-12-25 — Training evaluation fixed (D10)
+
+- The user confirmed det-v4 round 6 and asked to fix the training evaluation.
+- Found: `score_v2` ranked det-v4's six saved rounds in the reverse order of the
+  hard-case set, and the 300-page sample never reached the last val book
+  (`UltraEleven`), so every run before this was validated without it.
+- New `evaluate/validation.py`, `evaluate/pool.py`, `validate` command, split
+  `val-hard`, `--hints` for `erase-check`; `rounds/` keeps every round. Local data:
+  `hints-det-v3-val.jsonl` and `synthetic/val` (600 pages) in the dataset folder.
+- First QA round failed on two test gaps (hard pages and hints could be
+  disconnected unnoticed); fixed, second round passed: **771 tests**, 0 failed.
+- Optional, open: `setup.sh` checks `VAL_HINTS` only after the training pages
+  are made. Scoring CTD needs 1.1-1.5 GB per worker: at most 2 on this box.
+
 ### 2026-12-25 — Checkpoints and galleries moved
 
 - Moved at the user's request from `~/datasets/manga109-detector/` to
@@ -523,7 +529,7 @@ them were moved to `../image-translator-archive/training/`, which has since been
 - **Open, app bug found on the way:** PyTorch 2.16 has no public
   `torch.jit.load`, which `LaMaMangaRestorer` calls, so the eraser fails there;
   `pyproject.toml` allows it (`torch>=2.0`). Not fixed yet.
-- **Open:** `train` should keep every round's checkpoint.
+- `train` now keeps every round's checkpoint (done 2026-12-25).
 
 ### 2026-12-23 — det-v4 recipe ready to train (D10)
 

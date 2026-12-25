@@ -213,7 +213,13 @@ art or screentone.
   much below 40 %. Book covers, contents and publisher pages without labels are
   left out, because they teach that printed text is background.
 - **det-v4 result (2026-12-23):** round 6 recommended (hard-set text left 18.7 %
-  vs det-v3 25.6 %, CTD 32.2 %); the user has yet to confirm it from the gallery.
+  vs det-v3 25.6 %, CTD 32.2 %); confirmed by the user on 2026-12-25.
+- **Rounds are picked by text left after erasing (2026-12-25).** The user asked to
+  fix the training evaluation. `erase_score` (real + synthetic hard val pages,
+  erased art as a limit at CTD's level) replaces `score_v2`, which ranked
+  det-v4's rounds in reverse. Rules it sets: never pick a round on the 61
+  hard-case pages, they are the final test; compare close rounds there and in a
+  gallery before choosing one.
 
 ### Open
 
