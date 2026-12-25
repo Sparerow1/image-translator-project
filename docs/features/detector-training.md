@@ -125,7 +125,7 @@ letters (det-v3)").
   24 % → 12 % left) but is worse on big titles where its mask is partial
   (`BurariTessenTorimonocho__056_R`, `AkkeraKanjinchou__038_R`): det-v2
   had no mask there, so the app erased the whole box.
-- Checkpoints in `~/datasets/manga109-detector/runs/det-v3/` (best.pt
+- Checkpoints in `../image-translator-runs/det-v3/` (best.pt
   sha256 `52f83102…46be9c`; never commit).
 
 ## Status (2026-12-20)
@@ -212,7 +212,7 @@ All 2,384 val pages, box threshold 0.3 (ink left / art erased per page):
   (0.55 %) stays. A higher box threshold makes that worse (0.35: 1.08 %
   ink left).
 - Dark level 120 vs 170 changes little; 120 erases a bit less art.
-- Gallery (local only, `runs/det-v3/gallery-rule/`, all four detectors
+- Gallery (local only, `../image-translator-runs/det-v3/gallery-rule/`, all four detectors
   with and without the rule at 0.2/120, 80 pages): the rule changed 3 of
   35 test pages for det-v3 and fixed `BurariTessenTorimonocho__056_R`
   (48 % → 0 % ink left), but not `AkkeraKanjinchou__038_R` (37 %; its
@@ -277,8 +277,9 @@ better), art erased by mistake, and boxes found:
   (big titles, printed text). Worse: `PrismHeart__000_L` (big brush title half
   erased, det-v3 got all of it), `samples__132` (white column on black missed).
 - Rounds 1, 3, 4 and 5 were overwritten (training keeps `best.pt` and `last.pt`).
-- Local only: `runs/det-v4/rounds/`, `runs/det-v4/scores/`; gallery
-  `runs/det-v4-gallery/index.html`.
+- Local only: `../image-translator-runs/det-v4/rounds/`, gallery
+  `../image-translator-runs/det-v4-gallery/index.html`; scores in
+  `~/datasets/manga109-detector/runs/det-v4/scores/`.
 
 ## Known limits
 

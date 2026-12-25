@@ -9,8 +9,15 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-23 (det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-25 (checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
+- **Checkpoints and galleries moved (2026-12-25)** to
+  `../image-translator-runs/` (next to this repo): `det-v1/` to `det-v4/`,
+  `det-v4-gallery/`, `gallery-det-v4-pages/`, `gallery-title-styles/`. Where
+  this file names a checkpoint or gallery under
+  `~/datasets/manga109-detector/` or `runs/`, look there instead. The dataset
+  and the other evaluation outputs (`runs/det-v4/scores/`,
+  `runs/det-v3/erase/`, ...) did not move.
 - **Latest (2026-12-22), D10: hard-case set scored.** On the 61 approved
   hard pages det-v3 leaves 25.6 % of the letter pixels and CTD 32.1 %
   (box recall 0.72 vs 0.60; art erased 4,600 vs 3,137 px/page, mostly one
@@ -496,6 +503,13 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-25 — Checkpoints and galleries moved
+
+- Moved at the user's request from `~/datasets/manga109-detector/` to
+  `../image-translator-runs/`, each run's config, metrics and training log
+  with its checkpoints. 6,093 files, sha256 checked before the originals were
+  removed. Docs only, no code change. Older entries keep the old paths.
 
 ### 2026-12-23 — det-v4 trained (D10)
 

@@ -31,6 +31,11 @@ python -m training.detection evaluate --checkpoint runs/<name>/best.pt --split t
 python -m training.detection export-onnx --checkpoint runs/<name>/best.pt --onnx detector.onnx
 ```
 
+On the dev machine, finished checkpoints and galleries live in
+`../image-translator-runs/` (next to the repo), not in
+`~/datasets/manga109-detector/runs/`; the `runs/det-v*` paths below are where
+the pod expects them.
+
 A run resumes from `runs/<name>/last.pt` if it exists. `--limit-train N`
 makes a quick smoke run.
 
