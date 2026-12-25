@@ -32,7 +32,6 @@ from pathlib import Path
 from .synthetic.fonts import DEFAULT_FONT_DIR, download_fonts, find_fonts
 
 DEFAULT_OUT = Path.home() / "datasets" / "manga109-detector"
-MAX_STRAY = 3550.0  # evaluate.validation.MAX_STRAY, without importing OpenCV here
 SPLITS = ["train", "val", "val-hard", "test", "testset", "hardset"]
 
 
@@ -129,8 +128,9 @@ def _parser() -> argparse.ArgumentParser:
     train.add_argument("--val-hints", type=Path,
                        help="page hints of the val split: excuse text Manga109 never labelled")
     train.add_argument("--val-workers", type=int, default=4, help="validation scoring processes")
-    train.add_argument("--max-stray", type=float, default=MAX_STRAY,
-                       help="most erased art pixels per page for a good round")
+    train.add_argument("--max-stray", type=float,
+                       help="most erased art pixels per page for a good round "
+                            "(default: CTD's level)")
     train.add_argument("--log-every", type=int, default=50)
     train.add_argument("--no-pretrained", action="store_true")
     train.add_argument("--no-synthetic", action="store_true")
@@ -162,7 +162,8 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("--data", type=Path, default=DEFAULT_OUT)
     validate.add_argument("--hints", type=Path, help="page hints of the val split")
     validate.add_argument("--val-pages", type=int, help="real pages (default: all)")
-    validate.add_argument("--max-stray", type=float, default=MAX_STRAY)
+    validate.add_argument("--max-stray", type=float,
+                          help="most erased art pixels per page (default: CTD's level)")
     validate.add_argument("--device", default="cpu")
     validate.add_argument("--workers", type=int, default=1, help="scoring processes")
 

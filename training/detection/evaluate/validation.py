@@ -44,6 +44,9 @@ logger = logging.getLogger(__name__)
 MAX_STRAY = 3550.0
 """Most erased art pixels per real page a round may have (CTD's level, D10)."""
 
+MAX_STRAY_WITH_HINTS = 1600.0
+"""The same when hints excuse unlabelled text (CTD: 1,573 on 300 val pages, 2026-12-25)."""
+
 FLOOR_PCT = 0.01
 """Text left below this counts as this, so a perfect set can't hide the other one."""
 
@@ -99,7 +102,7 @@ def merge(parts: list[Scores]) -> Scores:
 
 def validate_detector(detect: Callable[[np.ndarray], Detections], data_dir: Path, *,
                       pages: int | None = None, hints: dict[str, PageHint] | None = None,
-                      hard: bool = True, max_stray: float = MAX_STRAY, workers: int = 1
+                      hard: bool = True, max_stray: float | None = None, workers: int = 1
                       ) -> dict:
     """Score a detector on the validation books.
 
@@ -110,13 +113,16 @@ def validate_detector(detect: Callable[[np.ndarray], Detections], data_dir: Path
             The hard pages are always all scored.
         hints: Page hints of the validation books (unlabelled text).
         hard: Use the hard pages if there are any (a warning if not).
-        max_stray: See :func:`erase_score`.
+        max_stray: See :func:`erase_score`; ``None`` = CTD's level, which is
+            :data:`MAX_STRAY_WITH_HINTS` with hints and :data:`MAX_STRAY` without.
         workers: Scoring processes; the result does not depend on it.
 
     Returns:
         The box and mask scores of the real pages (as before), their erase
         numbers, the hard pages' as ``hard_*``, and ``erase_score``.
     """
+    if max_stray is None:
+        max_stray = MAX_STRAY_WITH_HINTS if hints else MAX_STRAY
     base, records = split_records(data_dir, "val", pages)
     work = [(base, record) for record in records]
     if hard:

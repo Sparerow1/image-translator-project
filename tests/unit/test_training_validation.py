@@ -10,7 +10,6 @@ import cv2
 import numpy as np
 import pytest
 
-from training.detection.__main__ import MAX_STRAY as CLI_MAX_STRAY
 from training.detection.dataset.automask import BACKGROUND, IGNORE, TEXT
 from training.detection.dataset.export import PageRecord
 from training.detection.evaluate import scores as scores_module
@@ -19,6 +18,7 @@ from training.detection.evaluate.pool import WAITING_PER_WORKER, score_in_pool
 from training.detection.evaluate.scores import split_records
 from training.detection.evaluate.validation import (
     MAX_STRAY,
+    MAX_STRAY_WITH_HINTS,
     erase_score,
     validate_detector,
 )
@@ -64,10 +64,6 @@ def test_det_v4_rounds_are_ranked_by_what_they_leave_not_by_score_v2():
     text_left = {2: (0.553, 3.166), 6: (0.478, 2.521), 7: (0.639, 2.380), 8: (0.543, 2.386)}
     ranked = {n: erase_score(_part(real), _part(hard)) for n, (real, hard) in text_left.items()}
     assert max(ranked, key=ranked.get) == 6 and min(ranked, key=ranked.get) == 2
-
-
-def test_the_command_line_default_limit_is_the_same():
-    assert CLI_MAX_STRAY == MAX_STRAY
 
 
 # --- Which pages -------------------------------------------------------------
@@ -186,6 +182,19 @@ def test_erasing_too_much_art_sinks_the_score(tmp_path):
     detect = _detector(LABEL, UNLABELLED)
     assert validate_detector(detect, data, max_stray=10_000)["erase_score"] > 99
     assert validate_detector(detect, data, max_stray=100)["erase_score"] < 0
+
+
+def test_the_default_art_limit_is_tighter_with_hints(tmp_path, monkeypatch):
+    from training.detection.evaluate import validation
+
+    limits = []
+    monkeypatch.setattr(validation, "erase_score",
+                        lambda real, hard, max_stray: limits.append(max_stray) or 0.0)
+    data = _dataset(tmp_path)
+    validate_detector(_detector(LABEL), data)
+    validate_detector(_detector(LABEL), data, hints={"r0": PageHint("r0", [UNLABELLED])})
+    validate_detector(_detector(LABEL), data, max_stray=0.0)
+    assert limits == [MAX_STRAY, MAX_STRAY_WITH_HINTS, 0.0]
 
 
 def test_without_hard_pages_it_warns_and_uses_the_real_ones(tmp_path, caplog):

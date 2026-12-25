@@ -33,7 +33,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from ..evaluate.validation import MAX_STRAY, validate_detector
+from ..evaluate.validation import validate_detector
 from ..model.inference import predict
 from ..model.losses import LossConfig, detector_loss
 from ..model.network import DetectorConfig, TextDetector
@@ -73,8 +73,9 @@ class TrainConfig:
     """Page hints of the validation books: unlabelled text isn't held against a round."""
     val_workers: int = 1
     """Processes that score validation pages."""
-    max_stray: float = MAX_STRAY
-    """Most erased art pixels per real page for a round to count as good (``erase_score``)."""
+    max_stray: float | None = None
+    """Most erased art pixels per real page for a round to count as good
+    (``erase_score``); ``None`` = CTD's level."""
     log_every: int = 50
     seed: int = 109
     init_from: str | None = None
