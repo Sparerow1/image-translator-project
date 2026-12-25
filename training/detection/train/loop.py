@@ -7,10 +7,11 @@ tests. One run lives in its own folder::
     <run>/metrics.jsonl    one line per log step and per validation
     <run>/last.pt          latest checkpoint (resumed automatically)
     <run>/best.pt          checkpoint with the best validation score
+    <run>/rounds/round-NN.pt   the weights after every epoch (no optimiser state)
 
 Optimiser AdamW, linear warm-up then cosine decay, bf16 autocast on CUDA.
-Validation scores a fixed spread of validation pages with
-:mod:`training.detection.evaluate.scores`; ``best.pt`` follows the score named by ``select_by``.
+Validation (:mod:`training.detection.evaluate.validation`) scores the pages of the
+validation books; ``best.pt`` follows the score named by ``select_by``.
 
 A new run can start from another run's weights (``init_from``: weights
 only, with a fresh optimiser and schedule) and can use page hints
@@ -32,7 +33,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from ..evaluate.scores import evaluate_pages, scores_as_dict, split_records
+from ..evaluate.validation import MAX_STRAY, validate_detector
 from ..model.inference import predict
 from ..model.losses import LossConfig, detector_loss
 from ..model.network import DetectorConfig, TextDetector
@@ -65,8 +66,15 @@ class TrainConfig:
     synthetic: bool = True
     limit_train: int | None = None
     """Use only this many training pages (smoke runs)."""
-    val_pages: int = 300
-    """Validation pages scored after each epoch (a fixed spread over books)."""
+    val_pages: int | None = None
+    """Real validation pages scored after each epoch, spread evenly over the
+    books (``None`` = all). The hard pages are always all scored."""
+    val_hints: str | None = None
+    """Page hints of the validation books: unlabelled text isn't held against a round."""
+    val_workers: int = 1
+    """Processes that score validation pages."""
+    max_stray: float = MAX_STRAY
+    """Most erased art pixels per real page for a round to count as good (``erase_score``)."""
     log_every: int = 50
     seed: int = 109
     init_from: str | None = None
@@ -77,8 +85,8 @@ class TrainConfig:
     """How many times per epoch a page the hints mark hard is shown."""
     skip_unlabelled_ends: bool = False
     """Leave out cover, contents and publisher pages without labels."""
-    select_by: str = "score"
-    """Validation key that picks ``best.pt``: ``score`` or ``score_v2``."""
+    select_by: str = "erase_score"
+    """Validation key that picks ``best.pt``: ``erase_score``, ``score`` or ``score_v2``."""
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
     augment: AugmentConfig = field(default_factory=AugmentConfig)
     model: DetectorConfig = field(default_factory=DetectorConfig)
@@ -93,7 +101,7 @@ def lr_factor(step: int, total: int, warmup: int) -> float:
     return 0.01 + 0.99 * 0.5 * (1 + math.cos(math.pi * progress))
 
 
-SELECT_KEYS = ("score", "score_v2")
+SELECT_KEYS = ("erase_score", "score", "score_v2")
 
 
 def init_weights(model: TextDetector, path: Path, device: torch.device | str) -> None:
@@ -119,6 +127,18 @@ def save_checkpoint(path: Path, model: TextDetector, optimizer: torch.optim.Opti
     tmp.replace(path)
 
 
+def save_round(run: Path, model: TextDetector, epoch: int, step: int,
+               config: TrainConfig) -> Path:
+    """Keep the weights after ``epoch`` (0-based) as ``rounds/round-NN.pt`` (1-based)."""
+    path = run / "rounds" / f"round-{epoch + 1:02d}.pt"
+    path.parent.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    torch.save({"model": model.state_dict(), "epoch": epoch, "step": step,
+                "model_config": asdict(model.config), "train_config": asdict(config)}, tmp)
+    tmp.replace(path)
+    return path
+
+
 def load_model(path: Path, device: torch.device | str = "cpu") -> TextDetector:
     """A :class:`TextDetector` with the weights of checkpoint ``path``, in eval mode."""
     state = torch.load(path, map_location=device, weights_only=False)
@@ -133,12 +153,13 @@ def _log(run: Path, entry: dict) -> None:
 
 
 def validate(model: TextDetector, config: TrainConfig) -> dict:
-    """Score ``config.val_pages`` validation pages."""
-    base, records = split_records(Path(config.data_dir), "val", config.val_pages)
+    """Score the model on the validation books (:func:`validate_detector`)."""
     long_side = config.augment.long_side
-    scores = evaluate_pages(lambda g: predict(model, g, long_side=long_side,
-                                              device=config.device), base, records)
-    return scores_as_dict(scores)
+    return validate_detector(
+        lambda g: predict(model, g, long_side=long_side, device=config.device),
+        Path(config.data_dir), pages=config.val_pages,
+        hints=read_hints(Path(config.val_hints)) if config.val_hints else None,
+        max_stray=config.max_stray, workers=config.val_workers)
 
 
 def raise_open_file_limit(target: int = 65536) -> None:
@@ -157,17 +178,29 @@ def raise_open_file_limit(target: int = 65536) -> None:
         resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
 
 
+def _check_same_selection(last: Path, config: TrainConfig) -> None:
+    """Refuse to resume with another ``select_by``: its best score isn't comparable."""
+    saved = torch.load(last, map_location="cpu", weights_only=False)["train_config"]
+    if saved["select_by"] != config.select_by:
+        raise ValueError(f"{last} picks its best round by {saved['select_by']!r}, not "
+                         f"{config.select_by!r}: resume with the same select_by")
+
+
 def train(config: TrainConfig) -> dict:
     """Run (or resume) training; returns the last validation scores.
 
     Raises:
-        ValueError: if there are no training pages.
+        ValueError: if there are no training pages, or the run being resumed
+            picked its best round by another score.
     """
     if config.select_by not in SELECT_KEYS:
         raise ValueError(f"select_by must be one of {SELECT_KEYS}, got {config.select_by!r}")
     raise_open_file_limit()
     run = Path(config.run_dir)
     run.mkdir(parents=True, exist_ok=True)
+    last = run / "last.pt"
+    if last.is_file():   # before config.json is overwritten
+        _check_same_selection(last, config)
     (run / "config.json").write_text(json.dumps(asdict(config), indent=2), encoding="utf-8")
     random.seed(config.seed)
     np.random.seed(config.seed)
@@ -199,8 +232,7 @@ def train(config: TrainConfig) -> dict:
         model = model.to(memory_format=torch.channels_last)
     optimizer = torch.optim.AdamW(model.parameters(), lr=config.lr,
                                   weight_decay=config.weight_decay)
-    start_epoch, step, best = 0, 0, -1.0
-    last = run / "last.pt"
+    start_epoch, step, best = 0, 0, -math.inf
     if last.is_file():
         state = torch.load(last, map_location=device, weights_only=False)
         model.load_state_dict(state["model"])
@@ -245,7 +277,9 @@ def train(config: TrainConfig) -> dict:
                 started = time.time()
                 _log(run, entry)
                 logger.info("step %d %s", step, entry)
-        summary = {"epoch": epoch, "step": step, **validate(model, config)}
+        # Saved before validation, so a crash while scoring can't lose the round.
+        save_round(run, model, epoch, step, config)
+        summary = {"epoch": epoch, "round": epoch + 1, "step": step, **validate(model, config)}
         _log(run, {"validation": summary})
         logger.info("epoch %d validation %s", epoch, summary)
         if summary[config.select_by] > best:

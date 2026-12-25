@@ -178,14 +178,17 @@ def evaluate_pages(detect: Callable[[np.ndarray], Detections], base_dir: Path,
 HAND_CHECKED = ("testset", "hardset")
 """Splits read from a review folder of the same name (approved pages only)."""
 
+VAL_HARD = "val-hard"
+"""The synthetic hard pages drawn on the validation books (``synthetic/val``)."""
+
 
 def split_records(data_dir: Path, split: str, limit: int | None = None
                   ) -> tuple[Path, list[PageRecord]]:
     """Base folder and records for a Manga109 split, or the approved test set.
 
     ``split`` is ``train``/``val``/``test`` (the exported Manga109 pages),
-    ``testset`` (the hand-checked pages the user approved) or ``hardset``
-    (the approved pages of the hard-case set). Pages without text are kept:
+    ``testset`` (the hand-checked pages the user approved), ``hardset``
+    (the approved pages of the hard-case set) or :data:`VAL_HARD`. Pages without text are kept:
     false alarms on them count too.
     """
     if split in HAND_CHECKED:
@@ -196,11 +199,13 @@ def split_records(data_dir: Path, split: str, limit: int | None = None
                    if test_set.reviews[r.id].status is ReviewStatus.APPROVED]
         base = test_set.root
     else:
-        base = data_dir / "manga109" / split
+        base = (data_dir / "synthetic" / "val" if split == VAL_HARD
+                else data_dir / "manga109" / split)
         records = read_labels(base / "labels.jsonl")
-    if limit is not None:
-        step = max(1, len(records) // limit)
-        records = records[::step][:limit]  # spread over books, deterministic
+    if limit is not None and limit < len(records):
+        # Spread over every book, deterministic. (A whole-number step stopped
+        # early: 300 of the 2,384 val pages left out the last book.)
+        records = [records[i * len(records) // limit] for i in range(limit)]
     return base, records
 
 

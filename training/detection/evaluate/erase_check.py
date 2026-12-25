@@ -30,8 +30,6 @@ Several rule settings are scored from one prediction per page
 
 from __future__ import annotations
 
-import logging
-import os
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,10 +39,9 @@ import numpy as np
 
 from ..dataset.automask import IGNORE, TEXT
 from ..dataset.export import PageRecord, read_gray
-from ..train.hints import DARK_INK
-from .scores import match_boxes, split_records
-
-logger = logging.getLogger(__name__)
+from ..train.hints import DARK_INK, PageHint, base_page_id, paint_ignore
+from .pool import score_in_pool
+from .scores import box_iou, match_boxes, split_records
 
 GROW_PX = 6
 """Erase-area growth assumed (the app's restorer grows its mask 6-8 px)."""
@@ -274,9 +271,33 @@ def ctd_predictor() -> Predictor:
 _WORKER: dict = {}
 
 
-def _init_worker(base_dir: Path, rules: Sequence[Rule], ctd: bool = False) -> None:
+def apply_hint(hints: dict[str, PageHint], record: PageRecord, truth: np.ndarray,
+               label_boxes: np.ndarray, boxes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Excuse text that Manga109 never labelled, using the page's hint.
+
+    Returns:
+        The label mask with the hint's regions set to ``IGNORE`` (so erasing
+        there is not stray), and one flag per predicted box: ``True`` if it
+        matches no label (IoU 0.5) and lies mostly in those regions, so it
+        shouldn't count as a wrong box.
+    """
+    hint = hints.get(base_page_id(record))
+    excused = np.zeros(len(boxes), bool)
+    if hint is None or not hint.ignore:
+        return truth, excused
+    regions = _union(hint.ignore, truth.shape)
+    unmatched = ~(box_iou(boxes, label_boxes) >= 0.5).any(axis=1)
+    for i in np.flatnonzero(unmatched):
+        x0, y0, x1, y1 = (int(round(v)) for v in boxes[i])
+        area = regions[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
+        excused[i] = area.size > 0 and area.mean() > 0.5
+    return paint_ignore(truth, hint.ignore), excused
+
+
+def _init_worker(base_dir: Path, rules: Sequence[Rule], ctd: bool = False,
+                 hints: dict[str, PageHint] | None = None) -> None:
     cv2.setNumThreads(1)
-    _WORKER.update(base_dir=base_dir, rules=list(rules),
+    _WORKER.update(base_dir=base_dir, rules=list(rules), hints=hints or {},
                    predict=ctd_predictor() if ctd else None)
 
 
@@ -287,15 +308,20 @@ def _score(item: tuple[PageRecord, np.ndarray | None, np.ndarray | None]
     gray = read_gray(base / record.image)
     if boxes is None:   # predicted here (CTD runs on CPU, one page per worker)
         boxes, mask = _WORKER["predict"](gray)
-    return page_counts_for_rules(gray, read_gray(base / record.mask),
-                                 np.asarray(record.boxes, np.float32).reshape(-1, 4),
-                                 boxes, mask, _WORKER["rules"])
+    labels = np.asarray(record.boxes, np.float32).reshape(-1, 4)
+    truth, excused = apply_hint(_WORKER["hints"], record, read_gray(base / record.mask),
+                                labels, boxes)
+    pages = page_counts_for_rules(gray, truth, labels, boxes, mask, _WORKER["rules"])
+    for page in pages:
+        page["pred"] -= int(excused.sum())
+    return pages
 
 
 def erase_check(checkpoint: Path | None, data_dir: Path, split: str = "val", *,
                 box_threshold: float = 0.3, mask_threshold: float = 0.5,
                 limit: int | None = None, device: str = "cpu", workers: int = 1,
-                rules: Sequence[Rule] = (OFF,)) -> dict:
+                rules: Sequence[Rule] = (OFF,),
+                hints: dict[str, PageHint] | None = None) -> dict:
     """Run a detector over a split and score the app's erase step.
 
     With a ``checkpoint``, pages are predicted one at a time in this process
@@ -307,6 +333,8 @@ def erase_check(checkpoint: Path | None, data_dir: Path, split: str = "val", *,
     Args:
         rules: Partial-mask rule settings to score, from one prediction per
             page; the first one also fills the top-level numbers.
+        hints: Page hints of the split: unlabelled text they name is excused
+            (:func:`apply_hint`).
 
     Returns:
         :func:`summarize` of all pages for ``rules[0]``, the settings used,
@@ -334,30 +362,8 @@ def erase_check(checkpoint: Path | None, data_dir: Path, split: str = "val", *,
                             score_threshold=box_threshold, device=device)
             yield record, found.boxes, (found.mask > mask_threshold).astype(np.uint8)
 
-    counts: list[list[dict[str, int]]] = []
-    if workers > 1:
-        import multiprocessing
-
-        names = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
-        saved = {name: os.environ.get(name) for name in names}
-        for name in names:
-            os.environ.setdefault(name, "1")
-        try:
-            with multiprocessing.get_context("spawn").Pool(workers, _init_worker,
-                                                            (base, rules, ctd)) as pool:
-                for n, page in enumerate(pool.imap(_score, predictions(), chunksize=2), 1):
-                    counts.append(page)
-                    if n % 500 == 0:
-                        logger.info("Erase check: %d / %d pages", n, len(records))
-        finally:
-            for name, value in saved.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
-    else:
-        _init_worker(base, rules, ctd)
-        counts = [_score(item) for item in predictions()]
+    counts = list(score_in_pool(_score, predictions(), workers=workers,
+                                initializer=_init_worker, initargs=(base, rules, ctd, hints)))
     variants = [{"rule": rule.name, "partial_ratio": rule.ratio,
                  "dark_level": rule.dark_level,
                  **summarize(page[i] for page in counts)}
@@ -365,5 +371,5 @@ def erase_check(checkpoint: Path | None, data_dir: Path, split: str = "val", *,
     settings = ({"detector": "ctd"} if ctd else
                 {"detector": "checkpoint", "box_threshold": box_threshold,
                  "mask_threshold": mask_threshold})
-    return {**summarize(page[0] for page in counts), "split": split, **settings,
-            "variants": variants}
+    return {**summarize(page[0] for page in counts), "split": split, "hints": bool(hints),
+            **settings, "variants": variants}

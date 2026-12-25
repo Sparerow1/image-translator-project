@@ -11,6 +11,7 @@ Usage (from the repo root)::
     python -m training.detection hardset  --pages IDS.json [--images PNG ...] [--out DIR]
     python -m training.detection train    --run RUN [--data DIR] [--epochs 30] ...
     python -m training.detection evaluate --checkpoint RUN/best.pt [--split val]
+    python -m training.detection validate --checkpoints RUN/rounds/*.pt [--hints FILE]
     python -m training.detection erase-check --checkpoint RUN/best.pt [--split val] ...
     python -m training.detection erase-check --ctd [--partial-ratio 0 0.3 0.5] ...
     python -m training.detection export-onnx --checkpoint RUN/best.pt --onnx OUT.onnx
@@ -31,7 +32,8 @@ from pathlib import Path
 from .synthetic.fonts import DEFAULT_FONT_DIR, download_fonts, find_fonts
 
 DEFAULT_OUT = Path.home() / "datasets" / "manga109-detector"
-SPLITS = ["train", "val", "test", "testset", "hardset"]
+MAX_STRAY = 3550.0  # evaluate.validation.MAX_STRAY, without importing OpenCV here
+SPLITS = ["train", "val", "val-hard", "test", "testset", "hardset"]
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -122,7 +124,13 @@ def _parser() -> argparse.ArgumentParser:
     train.add_argument("--crop", type=int, default=768)
     train.add_argument("--workers", type=int, default=8)
     train.add_argument("--limit-train", type=int, help="only this many pages (smoke run)")
-    train.add_argument("--val-pages", type=int, default=300)
+    train.add_argument("--val-pages", type=int,
+                       help="real validation pages per round (default: all)")
+    train.add_argument("--val-hints", type=Path,
+                       help="page hints of the val split: excuse text Manga109 never labelled")
+    train.add_argument("--val-workers", type=int, default=4, help="validation scoring processes")
+    train.add_argument("--max-stray", type=float, default=MAX_STRAY,
+                       help="most erased art pixels per page for a good round")
     train.add_argument("--log-every", type=int, default=50)
     train.add_argument("--no-pretrained", action="store_true")
     train.add_argument("--no-synthetic", action="store_true")
@@ -138,7 +146,8 @@ def _parser() -> argparse.ArgumentParser:
                        help="BCE weight of text pixels (>1: missed ink costs more)")
     train.add_argument("--tversky-beta", type=float, default=0.5,
                        help="overlap-loss weight of missed text (0.5 = Dice)")
-    train.add_argument("--select-by", default="score", choices=["score", "score_v2"],
+    train.add_argument("--select-by", default="erase_score",
+                       choices=["erase_score", "score", "score_v2"],
                        help="validation score that picks best.pt")
 
     evaluate = commands.add_parser("evaluate", help="score a checkpoint")
@@ -147,6 +156,15 @@ def _parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--split", default="val", choices=SPLITS)
     evaluate.add_argument("--limit", type=int, help="score only this many pages")
     evaluate.add_argument("--device", default="cpu")
+
+    validate = commands.add_parser("validate", help="score checkpoints the way training does")
+    validate.add_argument("--checkpoints", type=Path, nargs="+", required=True)
+    validate.add_argument("--data", type=Path, default=DEFAULT_OUT)
+    validate.add_argument("--hints", type=Path, help="page hints of the val split")
+    validate.add_argument("--val-pages", type=int, help="real pages (default: all)")
+    validate.add_argument("--max-stray", type=float, default=MAX_STRAY)
+    validate.add_argument("--device", default="cpu")
+    validate.add_argument("--workers", type=int, default=1, help="scoring processes")
 
     erase = commands.add_parser("erase-check", help="ink left / art erased by the app's erase")
     source = erase.add_mutually_exclusive_group(required=True)
@@ -157,6 +175,8 @@ def _parser() -> argparse.ArgumentParser:
     erase.add_argument("--split", default="val", choices=SPLITS)
     erase.add_argument("--box-threshold", type=float, default=0.3)
     erase.add_argument("--mask-threshold", type=float, default=0.5)
+    erase.add_argument("--hints", type=Path,
+                       help="page hints of the split: excuse text Manga109 never labelled")
     erase.add_argument("--limit", type=int, help="score only this many pages")
     erase.add_argument("--device", default="cpu")
     erase.add_argument("--workers", type=int, default=1, help="scoring processes")
@@ -317,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
             init_from=str(args.init_from) if args.init_from else None,
             hints=str(args.hints) if args.hints else None, hard_repeat=args.hard_repeat,
             skip_unlabelled_ends=args.skip_unlabelled_ends, select_by=args.select_by,
+            val_hints=str(args.val_hints) if args.val_hints else None,
+            val_workers=args.val_workers, max_stray=args.max_stray,
             loss=LossConfig(mask_pos_weight=args.mask_pos_weight,
                             tversky_beta=args.tversky_beta))
         if args.device:
@@ -331,9 +353,24 @@ def main(argv: list[str] | None = None) -> int:
         base, records = split_records(args.data, args.split, args.limit)
         scores = evaluate_pages(lambda g: predict(model, g, device=args.device), base, records)
         print(json.dumps(scores_as_dict(scores), indent=2))
+    elif args.command == "validate":
+        from .evaluate.validation import validate_detector
+        from .model.inference import predict
+        from .train.hints import read_hints
+        from .train.loop import load_model
+
+        results = {}
+        for path in args.checkpoints:
+            model = load_model(path, args.device)
+            results[str(path)] = validate_detector(
+                lambda g, model=model: predict(model, g, device=args.device), args.data,
+                pages=args.val_pages, hints=read_hints(args.hints) if args.hints else None,
+                max_stray=args.max_stray, workers=args.workers)
+        best = max(results, key=lambda name: results[name]["erase_score"])
+        print(json.dumps({"best": best, "checkpoints": results}, indent=2))
     elif args.command == "erase-check":
         from .evaluate.erase_check import erase_check, rules_for
-        from .train.hints import DARK_INK
+        from .train.hints import DARK_INK, read_hints
 
         if not all(0 <= r <= 1 for r in args.partial_ratio):
             print("--partial-ratio values must be between 0 and 1", file=sys.stderr)
@@ -342,7 +379,8 @@ def main(argv: list[str] | None = None) -> int:
                              box_threshold=args.box_threshold,
                              mask_threshold=args.mask_threshold, limit=args.limit,
                              device=args.device, workers=args.workers,
-                             rules=rules_for(args.partial_ratio, args.dark_level or [DARK_INK]))
+                             rules=rules_for(args.partial_ratio, args.dark_level or [DARK_INK]),
+                             hints=read_hints(args.hints) if args.hints else None)
         print(json.dumps(result, indent=2))
     elif args.command == "export-onnx":
         from .model.onnx_export import check_onnx, export_onnx

@@ -49,6 +49,7 @@ def test_train_writes_checkpoints_and_resumes(data_dir, tmp_path):
     first = train(_config(data_dir, run, epochs=1))
     assert {"box_f1", "mask_f1", "score"} <= set(first)
     assert (run / "last.pt").is_file() and (run / "best.pt").is_file()
+    assert "erase_score" in first and first["round"] == 1
     lines = [json.loads(line) for line in (run / "metrics.jsonl").read_text().splitlines()]
     assert any("validation" in line for line in lines)
     assert all(np.isfinite(line["total"]) for line in lines if "total" in line)
@@ -59,6 +60,68 @@ def test_train_writes_checkpoints_and_resumes(data_dir, tmp_path):
     assert state["epoch"] == 1 and state["step"] == 2 * step_after_one
     assert second["epoch"] == 1
     assert load_model(run / "best.pt").config.pyramid_channels == 16
+    # Every round is kept (det-v4 lost rounds 1 and 3-5), each with its own weights.
+    assert sorted(p.name for p in (run / "rounds").iterdir()) == ["round-01.pt", "round-02.pt"]
+    one, two = (load_model(run / "rounds" / f"round-0{n}.pt").state_dict() for n in (1, 2))
+    assert any(not torch.equal(one[key], two[key]) for key in one)
+    assert all(torch.equal(two[key], value) for key, value in state["model"].items())
+
+
+def test_best_follows_the_erase_score_not_the_last_round(data_dir, tmp_path, monkeypatch):
+    from training.detection.train import loop
+
+    scores = iter([97.0, 99.0, 98.0])
+    monkeypatch.setattr(loop, "validate", lambda model, config: {
+        "erase_score": next(scores), "score_v2": 0.5})
+    train(_config(data_dir, tmp_path / "run", epochs=3))
+    best = torch.load(tmp_path / "run" / "best.pt", weights_only=False)
+    assert (best["epoch"], best["best"]) == (1, 99.0)
+
+
+def test_a_first_round_with_a_negative_score_is_still_saved_as_best(data_dir, tmp_path,
+                                                                    monkeypatch):
+    from training.detection.train import loop
+
+    monkeypatch.setattr(loop, "validate", lambda model, config: {"erase_score": -40.0})
+    train(_config(data_dir, tmp_path / "run", epochs=1))
+    assert (tmp_path / "run" / "best.pt").is_file()
+
+
+def test_resuming_with_another_selection_score_is_refused(data_dir, tmp_path):
+    run = tmp_path / "run"
+    config = _config(data_dir, run, epochs=1)
+    config.select_by = "score_v2"
+    train(config)
+    saved = (run / "config.json").read_text()
+    with pytest.raises(ValueError, match="select_by"):
+        train(_config(data_dir, run, epochs=2))
+    assert (run / "config.json").read_text() == saved
+
+
+def test_validation_uses_hard_pages_and_hints_and_the_cli_agrees(data_dir, tmp_path, capsys,
+                                                                 make_font):
+    """A run validated on real + hard pages with hints; `validate` gives the same scores."""
+    from training.detection.train.hints import PageHint, write_hints
+
+    font = make_font(tmp_path / "fonts" / "T.ttf", "右左テキストです0123456789")
+    make_synthetic_set(data_dir, data_dir, 2, [font], split="val", seed=1,
+                       config=SyntheticConfig(min_contrast=0, placement_tries=200))
+    records = (data_dir / "manga109" / "val" / "labels.jsonl").read_text().splitlines()
+    hints_file = tmp_path / "val-hints.jsonl"
+    write_hints(hints_file, [PageHint(json.loads(line)["id"], [[0, 0, 200, 25]])
+                             for line in records])
+    config = _config(data_dir, tmp_path / "run", epochs=1)
+    config.val_pages, config.val_hints = None, str(hints_file)
+    summary = train(config)
+    assert (summary["pages"], summary["hard_pages"]) == (len(records), 2)
+
+    checkpoint = tmp_path / "run" / "rounds" / "round-01.pt"
+    assert cli_main(["validate", "--checkpoints", str(checkpoint), "--data", str(data_dir),
+                     "--hints", str(hints_file), "--workers", "2"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["best"] == str(checkpoint)
+    scored = result["checkpoints"][str(checkpoint)]
+    assert set(scored) == set(summary) - {"epoch", "round", "step"}
 
 
 def test_train_uses_synthetic_pages_when_present(data_dir, tmp_path, make_font):
