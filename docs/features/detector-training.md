@@ -42,8 +42,9 @@ the fonts and the 20,000 synthetic pages.
    rescaled at random (0.7–1.3 × the 1024-px inference size), cropped to
    768 px around text, with light brightness/contrast/blur noise. No flips.
 4. **Loop** (`train/loop.py`): AdamW, warm-up then cosine decay, bf16 on GPU.
-   After every epoch, 300 validation pages (other books) are scored and
-   `best.pt` keeps the best. `metrics.jsonl` logs losses and scores.
+   After every epoch the validation books are scored ("How a round is
+   picked"), `best.pt` keeps the best and `rounds/` keeps every round.
+   `metrics.jsonl` logs losses and scores.
 5. **Scores** (`evaluate/scores.py`): box precision/recall/F1 at IoU 0.5 and mask
    precision/recall/F1/IoU (ignoring grey pixels). `--split testset` scores
    only the 200 hand-checked pages the user approved.
@@ -218,6 +219,51 @@ All 2,384 val pages, box threshold 0.3 (ink left / art erased per page):
   (48 % → 0 % ink left), but not `AkkeraKanjinchou__038_R` (37 %; its
   mask covers more than 20 % of the dark pixels).
 
+## How a round is picked (since 2026-12-25)
+
+```bash
+D=~/datasets/manga109-detector
+# Once: hints and hard pages for the validation books (made 2026-12-25).
+python -m training.detection hints --split val --checkpoint <det-v3 best.pt> \
+    --manga109 <release> --hints $D/hints-det-v3-val.jsonl --device cuda --workers 4
+python -m training.detection synthetic --split val --count 600 --seed 7001 --recipe det-v4 \
+    --skip-unlabelled-ends --hints $D/hints-det-v3-val.jsonl
+# Score saved rounds the way training does:
+python -m training.detection validate --checkpoints RUN/rounds/*.pt \
+    --hints $D/hints-det-v3-val.jsonl --device cuda --workers 3
+```
+
+- **`erase_score`** = 100 minus the text left after the app's erase step, as the
+  geometric mean of the real val pages (all 2,384) and 600 synthetic hard pages
+  drawn on the same books. The 61 hand-checked hard pages are not used, so they
+  stay the final test.
+- **Erased art is a limit, not part of the score:** a round over CTD's level
+  ranks below every round within it (1,600 px per page with hints, 3,550
+  without). CTD: 1,573 with hints on 300 pages; round 6: 1,269 on all pages.
+- **Hints** excuse text Manga109 never labelled. They come from det-v3, so
+  det-v3's own false alarms on these pages are excused too.
+
+Checked on the six saved det-v4 rounds:
+
+| Round | Hard-case set: text left | Real val | Hard val | `erase_score` | `score_v2` (old) |
+|---|---|---|---|---|---|
+| 2 | 26.3 % | 1.10 % | 3.17 % | 98.14 | **0.9430** |
+| **6** | **18.7 %** | **0.93 %** | 2.52 % | **98.47** | 0.9378 |
+| 7 | 22.0 % | 1.16 % | 2.38 % | 98.34 | 0.9399 |
+| 8 | 20.9 % | 1.06 % | 2.39 % | 98.41 | 0.9395 |
+| 9 | 23.9 % | 1.17 % | 2.40 % | 98.32 | 0.9423 |
+| 10 | 22.5 % | 1.18 % | **2.32 %** | 98.35 | 0.9404 |
+
+- Rank correlation with the hard-case set: `erase_score` +0.94, `score_v2` -1.00
+  (exactly reversed). Only six rounds of one run, so check it on the next run.
+- **Close rounds stay uncertain.** Resampling the pages (from a 596-page sample
+  of real pages) picks round 6 57 % of the time, round 10 39 %, round 2 never.
+  Compare the top rounds on the hard-case set and in a gallery.
+- The hard val pages look like the training pages, so they favour later rounds;
+  that is why they count only half.
+- Per-page numbers and scripts (local):
+  `../image-translator-runs/det-v4/validation-2026-12-25/`.
+
 ## Hard-case set results (2026-12-22)
 
 The 61 approved hard pages, app settings (box threshold 0.3 for det-v3),
@@ -266,7 +312,8 @@ better), art erased by mistake, and boxes found:
 
 - **Round 6 is the recommended checkpoint.** `best.pt` is round 2, picked by
   `score_v2` on 300 ordinary val pages, and is no better than det-v3 on hard
-  text. Next run: keep every round and choose with the erase check.
+  text. Since fixed: "How a round is picked". The user confirmed round 6 on
+  2026-12-25.
 - Hard-set mask (round 6 vs det-v3): 1-px-tolerant F1 0.864 vs 0.729, blocks
   found 86 % vs 73 %.
 - How sure: resampling the 61 pages puts round 6's gain over det-v3 between 0.7 and

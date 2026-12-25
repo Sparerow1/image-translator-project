@@ -142,12 +142,17 @@ D=~/datasets/manga109-detector
 PRESET=det-v4 HINTS=$D/hints-det-v3.jsonl bash training/runpod/setup.sh
 ```
 
+Also copy `hints-det-v3-val.jsonl` and add `VAL_HINTS=$D/hints-det-v3-val.jsonl`
+to that line: validation then doesn't punish text Manga109 never labelled. The
+setup draws 600 hard validation pages too, and `best.pt` follows `erase_score`
+(`docs/features/detector-training.md`, "How a round is picked").
+
 The setup makes 26,000 pages and prints the full training command. Keep its
 `--skip-unlabelled-ends`: without it the 665 unlabelled cover, contents and
-publisher pages come back. Copy `runs/det-v4/best.pt` and `metrics.jsonl` home and
+publisher pages come back. Copy `runs/det-v4/rounds/` and `metrics.jsonl` home and
 score them there on `--split hardset` (`erase-check`, `evaluate`) and on val,
 against det-v3 and CTD.
 
-Bring back only `best.pt` (or the ONNX file) and `metrics.jsonl`. The pod's
+Bring back only the checkpoints (or the ONNX file) and `metrics.jsonl`. The pod's
 container disk may be wiped when the pod stops, so copy results off
 before stopping it. Delete the Manga109 data on the pod when you're done.

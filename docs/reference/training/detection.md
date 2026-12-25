@@ -31,7 +31,7 @@ Layout (since 2026-12-21; module names in the flow above are short forms):
 | `testset/` | `core` (test-set logic), `review_tool` |
 | `model/` | `network` (the detector), `losses`, `inference`, `onnx_export` |
 | `train/` | `loop` (training loop, checkpoints), `data`, `hints` |
-| `evaluate/` | `scores`, `erase_check` |
+| `evaluate/` | `scores`, `erase_check`, `validation` (picks the round), `pool` |
 
 Import by full path, e.g. `from training.detection.model.network import
 …`. The command line (`python -m training.detection …`) did not change, and
@@ -465,7 +465,7 @@ Pen-written notes from a font (det-v4), drawn at `SCALE=3` times the size.
   counts as JSON; `--workers > 1` uses `make_hints_parallel` (same file)
 - `erase-check (--checkpoint PT | --ctd) [--data DIR] [--split val]
   [--box-threshold 0.3] [--mask-threshold 0.5] [--limit N] [--device cpu]
-  [--workers 1] [--partial-ratio 0 [R ...]] [--dark-level 170 [L ...]]`:
+  [--workers 1] [--hints FILE] [--partial-ratio 0 [R ...]] [--dark-level 170 [L ...]]`:
   scores the app's erase step with the checkpoint, or with CTD at the app's
   settings (`--ctd`; the thresholds then don't apply), and prints JSON
   (`evaluate/erase_check.py`). `--partial-ratio` and `--dark-level` give
@@ -477,13 +477,17 @@ Pen-written notes from a font (det-v4), drawn at `SCALE=3` times the size.
   an existing set, an unknown id or an unreadable image
 - `review [--set testset|hardset]`: opens the tool on `<out>/<set>`
 - `train --run RUN [--data DIR] [--epochs 30] [--batch-size 16] [--lr 1e-3]
-  [--crop 768] [--workers 8] [--limit-train N] [--val-pages 300]
+  [--crop 768] [--workers 8] [--limit-train N] [--val-pages N (default all)]
+  [--val-hints FILE] [--val-workers 4] [--max-stray PX]
   [--log-every 50] [--no-pretrained] [--no-synthetic] [--device]
   [--warmup-steps 500] [--init-from PT] [--hints FILE] [--hard-repeat 1]
-  [--mask-pos-weight 1] [--tversky-beta 0.5] [--select-by score|score_v2]`:
+  [--mask-pos-weight 1] [--tversky-beta 0.5] [--select-by erase_score|score|score_v2]`:
   prints the last validation scores as JSON; resumes `RUN/last.pt` if present
-- `evaluate --checkpoint PT [--data DIR] [--split val|train|test|testset|hardset]
+- `evaluate --checkpoint PT [--data DIR] [--split val|val-hard|train|test|testset|hardset]
   [--limit N] [--device cpu]`: prints scores as JSON
+- `validate --checkpoints PT [PT ...] [--hints FILE] [--val-pages N]
+  [--max-stray PX] [--device cpu] [--workers 1]`: scores saved rounds the way
+  training does; prints JSON with `best` (highest `erase_score`)
 - `export-onnx --checkpoint PT --onnx OUT`: writes the ONNX file and checks
   it in `cv2.dnn`
 
@@ -616,17 +620,20 @@ Pen-written notes from a font (det-v4), drawn at `SCALE=3` times the size.
 - `split_records(data_dir, split, limit=None)`: `train`/`val`/`test` from
   the export, or a hand-checked set (`HAND_CHECKED` = `testset`,
   `hardset`, read from the folder of that name) with status `approved`
-  only. `limit` takes an even spread across the list.
+  only. `VAL_HARD` =
+  `val-hard` is `synthetic/val`. `limit` takes an even spread over the whole
+  list (until 2026-12-25 a limit of 300 left out the last val book).
 - `scores_as_dict(scores)`: summary + raw totals for JSON.
 
 ## `train/loop.py` (was `train.py`)
 
 - `TrainConfig`: paths, `epochs=30`, `batch_size=16`, `lr=1e-3`,
   `weight_decay=1e-4`, `warmup_steps=500`, `workers=8`, `pretrained`,
-  `synthetic`, `limit_train`, `val_pages=300`, `log_every=50`, `seed=109`,
-  `device`, `init_from`, `hints`, `hard_repeat=1`, `select_by="score"`,
+  `synthetic`, `limit_train`, `val_pages=None` (all), `val_hints`,
+  `val_workers=1`, `max_stray=None` (CTD's level), `log_every=50`, `seed=109`,
+  `device`, `init_from`, `hints`, `hard_repeat=1`, `select_by="erase_score"`,
   plus `augment`, `model`, `loss` configs.
-- `SELECT_KEYS = ("score", "score_v2")`.
+- `SELECT_KEYS = ("erase_score", "score", "score_v2")`.
 - `init_weights(model, path, device)`: loads a checkpoint's weights only;
   raises `ValueError` if its network settings differ.
 - `lr_factor(step, total, warmup)`: linear warm-up, then cosine to 1 %.
@@ -634,13 +641,18 @@ Pen-written notes from a font (det-v4), drawn at `SCALE=3` times the size.
   (Linux/macOS); DataLoader workers ran out of descriptors at 1024.
 - `save_checkpoint(...)` (atomic `.tmp` + rename), `load_model(path,
   device)` (eval mode).
-- `validate(model, config)`: scores `val_pages` validation pages.
+- `save_round(run, model, epoch, step, config) -> Path`: weights after a
+  0-based `epoch` as `rounds/round-NN.pt` (1-based; no optimiser state, about
+  90 MB). `load_model` reads it.
+- `validate(model, config)`: `validate_detector` with the run's settings.
 - `train(config) -> dict`: writes `config.json`, `metrics.jsonl`, `last.pt`
-  and `best.pt` (best validation `score`) in `run_dir`; resumes from
+  `best.pt` and `rounds/` in `run_dir`; resumes from
   `last.pt` (with a fresh seed so epoch 0 isn't replayed), otherwise starts
   from `init_from`'s weights if set (fresh optimiser and schedule). With
   `hints`, hard pages are repeated and ignore regions used. `best.pt`
-  follows the validation key `select_by` (`ValueError` for an unknown one). AdamW, bf16
+  follows the validation key `select_by` (`ValueError` for an unknown one). Resuming with another `select_by`,
+  `val_pages` or `max_stray`, or with `val_hints` switched on or off, raises
+  `ValueError`; a missing `val_hints` file fails before training. AdamW, bf16
   autocast and channels-last on CUDA, gradient clipping at 10. Raises
   `ValueError` without training pages or with fewer than one batch, and
   `FloatingPointError` on a non-finite loss (before the step is applied).
@@ -750,13 +762,16 @@ scored from one prediction per page. Results: `docs/features/detector-training.m
   `text_left_pct`, `text_left_outside_box_pct`, `text_left_inside_box_pct`
   (share of all letter pixels), `stray_px_per_page`,
   `boxes`, `box_precision`, `box_recall`.
+- `apply_hint(hints, record, truth, label_boxes, boxes) -> (truth, excused)`:
+  the label mask with the page's hint regions as `IGNORE`, and a flag per box
+  that matches no label and lies mostly in them (not counted in `pred`).
 - `make_ctd()`: the app's `CTDDetector` at its default settings (weights
   download on first use). `ctd_predictor() -> Predictor`: page (grey) →
   `(boxes most confident first, page mask)`, run as the app does (RGB
   page, CPU `cv2.dnn`).
 - `erase_check(checkpoint, data_dir, split="val", *, box_threshold=0.3,
-  mask_threshold=0.5, limit=None, device="cpu", workers=1, rules=(OFF,))
-  -> dict`: with a checkpoint, predicts each page in this process; with
+  mask_threshold=0.5, limit=None, device="cpu", workers=1, rules=(OFF,),
+  hints=None) -> dict`: with a checkpoint, predicts each page in this process; with
   `checkpoint=None`, scores CTD, which runs once in this process first (so
   its weights download once; workers downloading at once clashed on the
   same temp file) and then in each worker. Scores in `workers` spawned
@@ -766,3 +781,28 @@ scored from one prediction per page. Results: `docs/features/detector-training.m
   `partial_ratio`, `dark_level`. On the B300 pod, 2,384 val pages take
   about 25 s with a checkpoint (12 workers) and 7.5 min with CTD (13
   workers).
+
+## `evaluate/validation.py`
+
+Scores a round on the validation books; `best.pt` follows its `erase_score`.
+Why and results: `docs/features/detector-training.md`, "How a round is picked".
+
+- `MAX_STRAY = 3550`, `MAX_STRAY_WITH_HINTS = 1600`: erased art pixels per real
+  page a round may have, CTD's level without and with hints.
+- `erase_score(real, hard, max_stray=MAX_STRAY) -> float`: 100 minus the
+  geometric mean of both sets' `text_left_pct` (each at least `FLOOR_PCT` =
+  0.01); `hard=None` uses the real pages alone. Over `max_stray` it is always
+  negative, below every round within the limit.
+- `validate_detector(detect, data_dir, *, pages=None, hints=None, hard=True,
+  max_stray=None, workers=1) -> dict`: real val pages (`pages` spread over the
+  books, or all) and every `synthetic/val` page. Returns the box/mask scores
+  and erase numbers of the real pages, the same as `hard_*`, and `erase_score`.
+  Warns when there are no hard pages or the round is over the limit.
+- `merge(parts) -> Scores`: totals of several `Scores`.
+
+## `evaluate/pool.py`
+
+- `score_in_pool(score, items, *, workers, initializer, initargs=())`: yields
+  `score(item)` in order from spawned processes (1 = this process) while
+  `items` runs the detector here. Reads at most `WAITING_PER_WORKER` = 8 pages
+  per worker ahead, so masks don't fill the memory. Errors are passed on.
