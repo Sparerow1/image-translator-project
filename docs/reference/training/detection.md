@@ -496,12 +496,17 @@ Pen-written notes from a font (det-v4), drawn at `SCALE=3` times the size.
 - Constants: `STRIDES = (8, 16, 32)`, `SIZE_MULTIPLE = 32` (input height and
   width must be multiples of it), `GRAY_MEAN`/`GRAY_STD` (ImageNet mean/std
   averaged over RGB).
-- `DetectorConfig(pyramid_channels=128, head_convs=2, mask_channels=64)`.
+- `DetectorConfig(pyramid_channels=128, head_convs=2, mask_channels=64,
+  backbone="resnet34")`. Checkpoints from before the setting are ResNet-34.
+- `BACKBONES`: `resnet34` and `regnet_x_3_2gf`, each a function
+  `(pretrained) -> BackboneParts(stem, pool, stages, stem_channels,
+  stage_channels)`. Both use torchvision's V1 ImageNet weights (same simple
+  recipe), so a comparison shows the design, not better pretraining.
 - `DetectorOutput(scores, distances, centerness, mask)`: per-stride lists of
   logits `(N,1,h,w)`, distances in pixels `(N,4,h,w)` (left, top, right,
   bottom; never negative), centerness logits; mask logits `(N,1,H,W)`.
 - `TextDetector(config=None, pretrained=False)`:
-  - ResNet-34 backbone with a 1-channel stem. With `pretrained=True` the
+  - the backbone named in the config (`ValueError` if unknown) with a 1-channel stem. With `pretrained=True` the
     torchvision ImageNet weights are downloaded and the stem's RGB filters
     are summed into one channel;
   - FPN (lateral 1×1 + top-down nearest upsampling + 3×3 smoothing) on
@@ -543,7 +548,8 @@ Pen-written notes from a font (det-v4), drawn at `SCALE=3` times the size.
 - `ignore_points(points, regions) -> (P,) bool`: points inside any region.
 - `BatchTargets(labels, boxes, fallback, ignore=None)`: `(N, P)` /
   `(N, P, 4)` targets (`ignore` defaults to all false); `stack(items)`,
-  `to(device)`.
+  `pin_memory()` (called by the DataLoader, for copies that don't make the
+  CPU wait), `to(device)`.
 - `centerness_target(points, boxes)`: FCOS centerness, 0..1.
 - `decode(points, distances)`: distances → x0,y0,x1,y1.
 - `mask_loss(logits, masks, config=None) -> (bce, overlap)`: both skip
@@ -557,7 +563,8 @@ Pen-written notes from a font (det-v4), drawn at `SCALE=3` times the size.
   positives), `mask_bce`, `mask_dice`. Computed in float32, for the whole
   batch at once; targets are assigned from `boxes` only when `targets` is
   `None`. Moving assignment to the workers made training steps ~1.6× faster
-  on the B300.
+  on the B300. Leave `targets` on the CPU: the positive points are looked up
+  before the copy, because on the GPU that makes the CPU wait.
 
 ## `model/inference.py`
 
@@ -636,6 +643,7 @@ Everything here except `predict` lives in `image_translator/providers/text_net.p
   `synthetic`, `limit_train`, `val_pages=None` (all), `val_hints`,
   `val_workers=1`, `max_stray=None` (CTD's level), `log_every=50`, `seed=109`,
   `device`, `init_from`, `hints`, `hard_repeat=1`, `select_by="erase_score"`,
+  `compile=False` (`torch.compile`), `fused=False` (AdamW's single-kernel update),
   plus `augment`, `model`, `loss` configs.
 - `SELECT_KEYS = ("erase_score", "score", "score_v2")`.
 - `init_weights(model, path, device)`: loads a checkpoint's weights only;
@@ -648,6 +656,11 @@ Everything here except `predict` lives in `image_translator/providers/text_net.p
 - `save_round(run, model, epoch, step, config) -> Path`: weights after a
   0-based `epoch` as `rounds/round-NN.pt` (1-based; no optimiser state, about
   90 MB). `load_model` reads it.
+- `make_loader(config, items, hints) -> DataLoader`: shuffled training batches.
+- `Trainer(config)`: network, optimiser and `step(batch, lr) -> losses`
+  (plus `grad_norm`; tensors still on the device). Shared by `train` and the
+  benchmark. `model` is always the uncompiled network, so checkpoints look
+  the same with `compile`.
 - `validate(model, config)`: `validate_detector` with the run's settings.
 - `train(config) -> dict`: writes `config.json`, `metrics.jsonl`, `last.pt`
   `best.pt` and `rounds/` in `run_dir`; resumes from
@@ -659,7 +672,32 @@ Everything here except `predict` lives in `image_translator/providers/text_net.p
   `ValueError`; a missing `val_hints` file fails before training. AdamW, bf16
   autocast and channels-last on CUDA, gradient clipping at 10. Raises
   `ValueError` without training pages or with fewer than one batch, and
-  `FloatingPointError` on a non-finite loss (before the step is applied).
+  `FloatingPointError` on a non-finite loss or gradient. That is checked every
+  `log_every` steps and before a round is saved, not every step (reading the
+  loss makes the CPU wait for the GPU). Resuming with another network raises
+  `ValueError`; resuming uses the new run's `fused` setting.
+
+## `train/benchmark.py`
+
+Times the real training step (`Trainer.step`, learning rate 0) in several
+setups. Each model runs in its own process; nothing is saved but the results.
+
+- `VARIANTS`: `plain`, `fused`, `compile`, `fast` (both).
+- `Setup(backbones, batch_size, variant)`: several backbones = side by side.
+- `ModelSpeed(backbone, pages_per_s, memory_gb, error, started, ended)`.
+- `plan(backbones, batch_sizes, variants, together) -> list[Setup]`.
+- `config_for(setup, backbone, base)`: the `TrainConfig` a setup means.
+- `Together(count)`: shared flags instead of a barrier. Every model keeps
+  training until all have warmed up and, later, until all have been timed; a
+  failed or killed one stops the rest (`PartnerFailedError`).
+- `GpuMonitor`: `nvidia-smi` samples; `summary(start, end)` gives mean power
+  and most memory between two moments (`None` if unknown).
+- `measure(setup, base, *, seconds=20, warmup=20, from_loader=False) -> dict`:
+  one setup. By default 4 batches are repeated (what the GPU can do);
+  `from_loader` reads new pages all the time (does the CPU keep up?), after
+  throwing away the pages read ahead during the warm-up. Failures are
+  reported in the result.
+- `format_row(result) -> str`: one printed line.
 
 ## `model/onnx_export.py`
 

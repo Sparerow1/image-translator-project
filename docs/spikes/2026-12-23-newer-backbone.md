@@ -48,6 +48,11 @@ between runs. The full detector adds its own parts on top.
 
 - torchvision code is BSD, like the ResNet-34 we use. Check the terms of
   the chosen pretrained weights before training.
+- Checked 2026-12-26: torchvision's RegNetX-3.2GF weights carry no licence of
+  their own, and neither do the ResNet-34 weights Inksight 4 started from. The
+  code is BSD; whether ImageNet's research-only terms reach the weights is
+  [not settled](https://discuss.pytorch.org/t/license-clarification-for-torchvision-resnet50-weights-and-fine-tuned-checkpoints/225542).
+  So RegNetX adds no new licence problem compared with ResNet-34.
 - DINOv3 ConvNeXt weights: [custom licence](https://ai.meta.com/resources/models-and-libraries/dinov3-license)
   (pass the licence on, show "Built with DINOv3", use limits). Avoid for an MIT app.
 - YOLO backbones from Ultralytics: AGPL, ruled out (D3, D10).

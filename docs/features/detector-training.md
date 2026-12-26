@@ -53,6 +53,24 @@ the fonts and the 20,000 synthetic pages.
 
 Reference: `docs/reference/training/detection.md`.
 
+## Backbones and speed (since 2026-12-26)
+
+- The network's backbone can be chosen with `--backbone`: ResNet-34 (all models
+  so far) or RegNetX-3.2GF, for the comparison planned in
+  `docs/spikes/2026-12-23-newer-backbone.md`. RegNetX has not been trained for
+  real yet, only in a 300-step trial.
+- `--compile` and `--fused` make steps faster without changing what is learned
+  beyond rounding. Without them, ResNet-34 trains bit for bit as before.
+- `benchmark` measures pages per second alone and side by side. How to use it:
+  `training/README.md`, "Compare two backbones".
+- Code: `model/network.py`, `train/loop.py`, `train/benchmark.py`
+  (`docs/reference/training/detection.md`). Tests:
+  `tests/unit/test_training_backbones_benchmark.py` and the end of
+  `tests/integration/test_training_detector_train.py`.
+
+On the local RTX 3060 (batch 2, crop 640): ResNet-34 22.7 pages/s plain, 25 fast;
+RegNetX 15 plain, 17.5 fast. The B300 has not been measured.
+
 ## Fine-tuning for missed text (det-v2)
 
 det-v1 boxes text well but its mask skips handwritten notes, big titles and

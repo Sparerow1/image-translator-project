@@ -58,6 +58,39 @@ bash training/runpod/setup.sh       # venv with a current PyTorch, fonts, 20k sy
 ~/venv/bin/python -m training.detection train --run runs/<name> --batch-size 32 --workers 32
 ```
 
+### Compare two backbones
+
+`--backbone` picks the network: `resnet34` (default) or `regnet_x_3_2gf`. For a
+fair comparison both start from ImageNet weights with the same data, batch
+size, learning rate and rounds, so leave out `--init-from`. Prepare the pod as
+for det-v4 below (its `setup.sh` line, with `VAL_HINTS`), then find the fastest
+setup before training:
+
+```bash
+PY=~/venv/bin/python; R=~/speed.jsonl
+$PY -m training.detection benchmark --backbones resnet34 --batch-sizes 32 \
+    --variants plain fused compile fast --results $R          # which settings help
+$PY -m training.detection benchmark --batch-sizes 32 64 128 --variants fast \
+    --together --results $R                                   # batch size; side by side
+$PY -m training.detection benchmark --batch-sizes 64 --variants fast --together \
+    --from-loader --seconds 60 --results $R                   # can the CPU keep up?
+```
+
+- Judge by pages per second, not watts. A setup that needs too much GPU memory
+  is reported as failed and the rest carry on. det-v4 used 36 GB at batch 32, so
+  two models at batch 128 may not fit in a B300.
+- Side by side is worth it if both models finish sooner than one after the
+  other, `pages / speed alone` added up. Don't compare the total with one
+  model's speed: RegNetX is slower than ResNet-34.
+- If side by side is not faster, NVIDIA's MPS (`nvidia-cuda-mps-control -d`,
+  stopped with `echo quit | nvidia-cuda-mps-control`) may help. Not tried here,
+  and some pods don't allow it.
+- A larger batch means fewer, larger steps, so it changes how the model learns
+  and needs its own learning rate (det-v1: 1e-3 at batch 32).
+
+Train with the winning settings, adding `--compile --fused` for `fast`, and one
+run folder per backbone.
+
 ### Fine-tune for missed text (det-v2)
 
 det-v1 learned to skip handwritten notes and titles, because Manga109 often
