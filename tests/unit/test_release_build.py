@@ -106,6 +106,8 @@ def test_licence_texts_are_collected(tmp_path):
     assert build.licence_texts(_library(tmp_path, "lib", "Be nice.")) == ["Be nice."]
     qt = build.licence_texts(_library(tmp_path, "PySide6_Essentials", None))
     assert "LESSER GENERAL PUBLIC LICENSE" in qt[0]
+    for part in ("HarfBuzz", "PCRE2", "ICU", "UNICODE, INC. LICENSE AGREEMENT"):
+        assert part in qt[-1]
 
 
 def test_library_without_a_licence_text_stops_the_build(tmp_path):
@@ -122,6 +124,37 @@ def test_unusually_named_licence_files_are_collected_too(tmp_path):
 
 def test_python_licence_is_found():
     assert "PYTHON SOFTWARE FOUNDATION LICENSE" in build.python_licence()
+
+
+def test_licences_of_libraries_inside_python_are_collected():
+    texts = build.python_library_licences(" ".join(build.PYTHON_LIBRARIES))
+    assert set(texts) == {path.stem for path in (build.LICENCES / "python").iterdir()}
+    assert "Oracle" in texts["bdb"]
+
+
+def test_unknown_library_inside_python_stops_the_build():
+    with pytest.raises(SystemExit, match="-lgdbm"):
+        build.python_library_licences("-lz -lgdbm")
+
+
+def test_written_licence_file_covers_parts_of_python(app, monkeypatch):
+    monkeypatch.setattr(build, "distributions", lambda: [])
+    monkeypatch.setattr(build.sys, "platform", "linux")
+    monkeypatch.setattr(build.sysconfig, "get_config_var", lambda name: "-ldb -lm")
+    build.add_licences(app, [])
+    text = (app / "THIRD_PARTY_LICENSES.txt").read_text(encoding="utf-8")
+    assert "bdb (inside Python)" in text
+    assert (build.LICENCES / "python/bdb.txt").read_text(encoding="utf-8") in text
+
+
+def test_build_with_a_python_from_the_home_folder_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(build, "check_weights", lambda path: path)
+    monkeypatch.setattr(build.subprocess, "run", lambda *args, **options: pytest.fail("built"))
+    monkeypatch.setattr(build.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(build.sys, "base_prefix", str(tmp_path / "python"))
+    monkeypatch.setattr(sys, "argv", ["build.py", "--out", str(tmp_path / "out")])
+    with pytest.raises(SystemExit, match="home folder"):
+        build.main()
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="uses dpkg")
@@ -151,13 +184,16 @@ def test_archive_is_made_only_if_the_packaged_app_passes_its_check(tmp_path, mon
             app.mkdir(parents=True)
             Path(options["env"]["SYSTEM_LIBRARIES"]).write_text("")
         elif not passes:
-            raise subprocess.CalledProcessError(1, command)
+            if options.get("check"):
+                raise subprocess.CalledProcessError(1, command)
+            return subprocess.CompletedProcess(command, 1)
+        return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setenv("LD_LIBRARY_PATH", "/somewhere")
     monkeypatch.setattr(build.subprocess, "run", run)
-    monkeypatch.setattr(build, "check_weights", lambda path: path)
+    monkeypatch.setattr(build, "check_weights", lambda path: calls.append("weights") or path)
     monkeypatch.setattr(build, "add_licences", lambda app, libraries: None)
-    monkeypatch.setattr(build, "check_contents", lambda app: None)
+    monkeypatch.setattr(build, "check_contents", lambda app: calls.append("contents"))
     monkeypatch.setattr(build.sys, "base_prefix", "/neutral")
     monkeypatch.setattr(sys, "argv", ["build.py", "--work", str(tmp_path / "work"),
                                       "--out", str(tmp_path / "out")])
@@ -166,5 +202,7 @@ def test_archive_is_made_only_if_the_packaged_app_passes_its_check(tmp_path, mon
     else:
         with pytest.raises(subprocess.CalledProcessError):
             build.main()
+    assert calls[0] == "weights"
+    assert calls[-2] == "contents"
     assert calls[-1][1] == "--self-check"
     assert len(list(tmp_path.glob("out/*"))) == passes

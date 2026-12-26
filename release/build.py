@@ -36,9 +36,20 @@ from image_translator.providers.weights import (  # noqa: E402
 BUILD_TOOLS = {"pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pip",
                "wheel", "uv", "pytest", "pytest-qt", "pluggy", "iniconfig", "fonttools"}
 # Libraries whose own files don't include their licence.
-MISSING_TEXTS = {"pyside6-essentials": ("LGPL-3", "GPL-3"), "shiboken6": ("LGPL-3", "GPL-3"),
+MISSING_TEXTS = {"pyside6-essentials": ("LGPL-3", "GPL-3", "qt-6.11.1-third-party"),
+                 "shiboken6": ("LGPL-3", "GPL-3"),
                  "tokenizers": ("Apache-2.0",)}
 LICENCE_FILE = re.compile(r"(licen[cs]e|notice|copying)", re.IGNORECASE)
+# Libraries inside the bundled Linux Python (python-build-standalone 20250409), as the
+# linker flags it was built with, and their files in licenses/python. None: part of
+# Python's own licence text, the C library, or GCC's runtime (free to include).
+PYTHON_LIBRARIES = {
+    "-lbz2": "bzip2", "-lffi": "libffi", "-lncursesw": "ncurses", "-lpanelw": "ncurses",
+    "-ldb": "bdb", "-lmpdec": "mpdecimal", "-lexpat": "expat", "-lcrypto": "openssl-3",
+    "-lssl": "openssl-3", "-llzma": "liblzma", "-lsqlite3": "sqlite", "-ltcl8.6": "tcl",
+    "-ltk8.6": "tcl", "-lX11": "libX11", "-lxcb": "libxcb", "-lXau": "libXau",
+    "-luuid": "libuuid", "-ledit": "libedit", "-lz": "zlib",
+    "-ldl": None, "-lm": None, "-lrt": None, "-l:libatomic.a": None}
 CODE_SUFFIXES = {".py", ".pyi", ".pyc", ".so", ".dll", ".pyd", ".h", ".json"}
 # Libraries under the GPL alone, which this package can't include.
 GPL_ONLY = ("libjbig", "libreadline", "libgdbm")
@@ -47,6 +58,13 @@ LICENCE_INTRO = """Libraries included in this package, each with its licence.
 Qt (PySide6, shiboken6) is used under the LGPL version 3. Its libraries are separate
 files in the "_internal" folder and can be replaced with your own build. Source code:
 https://download.qt.io/official_releases/QtForPython/ and https://code.qt.io/
+
+The Linux package's Python contains Berkeley DB, whose licence asks for the source code of
+the programs that use it: https://github.com/Sparerow1/image-translator-project (this app),
+https://www.python.org/downloads/source/ (Python),
+https://github.com/astral-sh/python-build-standalone (how that Python is built, with links
+to the source code of Berkeley DB and its other libraries) and https://pypi.org/ (the
+Python libraries listed below).
 
 The Linux package also has copies of common system libraries from the computer it was
 built on. They are listed last, followed by the LGPL version 2.1, which some of them
@@ -131,6 +149,22 @@ def python_licence() -> str:
     raise SystemExit("Python's LICENSE.txt was not found")
 
 
+def python_library_licences(flags: str) -> dict[str, str]:
+    """Licence text of each library linked into the bundled Python.
+
+    Exits on a library that isn't in :data:`PYTHON_LIBRARIES`.
+
+    Args:
+        flags: The linker flags Python was built with (``MODLIBS``).
+    """
+    unknown = set(flags.split()) - set(PYTHON_LIBRARIES)
+    if unknown:
+        raise SystemExit(f"Add the licences of these parts of Python: {sorted(unknown)}")
+    names = {PYTHON_LIBRARIES[flag] for flag in flags.split()} - {None}
+    return {name: (LICENCES / f"python/{name}.txt").read_text(encoding="utf-8")
+            for name in sorted(names)}
+
+
 def _heading(text: str) -> str:
     return f"{'=' * 79}\n{text}\n{'=' * 79}"
 
@@ -140,6 +174,9 @@ def add_licences(app: Path, system_libraries: list[str]) -> None:
     for name in ("LICENSE", "THIRD_PARTY_MODELS.md"):
         shutil.copy(ROOT / name, app / name)
     parts = [LICENCE_INTRO, _heading(f"Python {platform.python_version()}"), python_licence()]
+    if sys.platform == "linux":   # Windows: already in Python's own licence file
+        for name, text in python_library_licences(sysconfig.get_config_var("MODLIBS")).items():
+            parts += [_heading(f"{name} (inside Python)"), text]
     for dist in sorted(distributions(), key=lambda d: d.metadata["Name"].lower()):
         if dist.metadata["Name"].lower().replace("_", "-") in BUILD_TOOLS:
             continue

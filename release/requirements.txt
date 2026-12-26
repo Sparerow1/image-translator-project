@@ -3,7 +3,7 @@
 # PySide6: the Addons wheel has GPL-only modules, and the app needs none of them.
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.12.0+cpu
-PySide6-Essentials==6.11.1
+PySide6-Essentials==6.11.1  # a new version needs new notices: licenses/qt-*-third-party.txt
 numpy==2.3.1
 opencv-python-headless==4.13.0.92
 pillow==12.2.0
