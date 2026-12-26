@@ -33,7 +33,7 @@ def detector_fallbacks(model_id: str) -> tuple[str, ...]:
 
 def build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True
                            ) -> ModelRegistry:
-    """Return a registry populated with the upstream models (``PLAN.md``).
+    """Return a registry with the upstream models (``PLAN.md``) and our own detector.
 
     Args:
         allow_downloads: Called each time a model that needs downloaded

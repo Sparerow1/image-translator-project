@@ -16,7 +16,7 @@ from image_translator.models.enums import Orientation
 from image_translator.models.geometry import BBox
 from image_translator.pipeline.cropper import build_restoration_mask
 from image_translator.providers.detection import DetV4Detector, has_mask_ink
-from image_translator.providers.text_net import STRIDES
+from image_translator.providers.text_net import STRIDES, prepare_page, to_page
 from image_translator.providers.weights import WeightSpec, ensure_weights
 
 SIZE = 1024   # a 1024 px page is fed to the network unscaled
@@ -73,6 +73,45 @@ def test_regions_and_mask_come_back_in_reading_order(monkeypatch):
     assert mask[200, 130] == 255 and mask[500, 500] == 0
 
 
+def test_reading_order_is_not_the_network_order(monkeypatch):
+    # The network lists boxes top to bottom, left to right; readers go right to left.
+    boxes = [(100, 100, 160, 200), (700, 110, 760, 210), (400, 800, 460, 900)]
+    regions, _ = _detector(monkeypatch, _FakeNet(boxes, ink=boxes)).detect_with_mask(PAGE)
+    assert [round(r.bbox.x) for r in regions] == [700, 100, 400]
+
+
+@pytest.mark.parametrize(("score", "found"), [(0.29, 0), (0.31, 1)])
+def test_default_score_threshold(monkeypatch, score, found):
+    net = _FakeNet([LEFT], ink=[LEFT], score=score)
+    assert len(_detector(monkeypatch, net).detect(PAGE)) == found
+
+
+def test_default_mask_threshold(monkeypatch):
+    net = _FakeNet([LEFT], ink=[])
+    net.out["mask"][0, 0, 100:300, 100:130] = 0.51
+    net.out["mask"][0, 0, 100:300, 130:160] = 0.49
+    _, mask = _detector(monkeypatch, net).detect_with_mask(PAGE)
+    assert mask[200, 110] == 255 and mask[200, 150] == 0
+
+
+def test_mask_padding_is_cut_off(monkeypatch):
+    # 1000 px wide: the network sees 24 px of white padding on the right.
+    net = _FakeNet([], ink=[(1000, 0, 1024, 1024), (500, 500, 510, 510)])
+    _, mask = _detector(monkeypatch, net).detect_with_mask(Image.new("RGB", (1000, 1024)))
+    assert mask.shape == (1024, 1000)
+    assert mask[:, 990:].max() == 0
+    ys, xs = np.nonzero(mask)
+    assert (xs.min(), xs.max(), ys.min(), ys.max()) == (500, 509, 500, 509)
+
+
+@pytest.mark.parametrize("size", [(1, 4096), (4096, 1)])
+def test_one_pixel_wide_image_does_not_crash(size):
+    prepared = prepare_page(np.zeros(size[::-1], np.uint8))
+    none = np.zeros((0, 4), np.float32)
+    found = to_page(prepared, none, np.zeros(0, np.float32), np.zeros_like(prepared.image))
+    assert found.mask.shape == size[::-1]
+
+
 def test_box_without_marked_letters_is_dropped(monkeypatch):
     # Regression for the patterned dress: the app erases a box without mask ink whole.
     net = _FakeNet([LEFT, RIGHT], ink=[(110, 110, 150, 290)])
@@ -97,11 +136,6 @@ def test_has_mask_ink_agrees_with_the_erase_step(pixels, at):
         Image.new("L", (100, 80)), [TextRegion(id=0, bbox=box)], mask)) > 0
     whole = bool(erased.sum() == 41 * 31)
     assert has_mask_ink(box, mask) is (not whole) is (pixels >= 8)
-
-
-def test_low_scores_are_ignored(monkeypatch):
-    net = _FakeNet([LEFT], ink=[LEFT], score=0.29)
-    assert _detector(monkeypatch, net).detect(PAGE) == []
 
 
 def test_network_is_loaded_once(monkeypatch):

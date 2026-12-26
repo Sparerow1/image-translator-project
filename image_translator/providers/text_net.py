@@ -111,7 +111,8 @@ def to_page(prepared: PreparedPage, boxes: np.ndarray, scores: np.ndarray,
         out_boxes[:, [1, 3]] = out_boxes[:, [1, 3]].clip(0, height)
         keep = (out_boxes[:, 2] > out_boxes[:, 0]) & (out_boxes[:, 3] > out_boxes[:, 1])
         out_boxes, scores = out_boxes[keep], scores[keep]
-    new_h, new_w = round(height * prepared.scale), round(width * prepared.scale)
+    new_h = max(1, round(height * prepared.scale))   # as in prepare_page
+    new_w = max(1, round(width * prepared.scale))
     page_mask = cv2.resize(mask[:new_h, :new_w], (width, height),
                            interpolation=cv2.INTER_LINEAR)
     return Detections(out_boxes.astype(np.float32), scores.astype(np.float32),
