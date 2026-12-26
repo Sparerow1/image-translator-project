@@ -48,14 +48,18 @@ decided lives in `docs/DECISIONS.md`.
   - **Done (2026-12-25): training evaluation fixed.** Rounds are judged by text
     left after erasing (`erase_score`) on all val pages plus 600 synthetic hard
     pages; every round is kept. See `docs/features/detector-training.md`, "How a
-    round is picked". 
+    round is picked".
   - **Done (2026-12-25): round 6 vs CTD on the 200 test pages.** Round 6 is
     clearly better at boxes (F1 0.944 vs 0.838) and at what OCR reads (4.2 % vs
     21.4 % character error), and faster; text left is a tie; it erases more
     outside labels, mostly from boxes with no letters marked, which the app
     erases whole. Table: `docs/features/detector-training.md`, "Test-set
-    results". **NEXT (needs the user's OK):** check "don't erase a box with no
-    marked letters" on val, then add round 6 to the app as a detector with CTD
+    results". **Fix checked on val (2026-12-26):**
+    dropping boxes with no marked letters cuts wrongly erased px by about
+    two thirds for +0.09 points of text left. Gallery of all 200 pages (local
+    only): `../image-translator-runs/gallery-test-vs-ctd/index.html`.
+    **NEXT (needs the user's OK):** build that rule into round 6's detector and
+    add round 6 to the app as a detector with CTD
     as the fallback. How users get the weights is still open.
   - **IDEA (user, 2026-12-23): try a newer backbone** than ResNet-34, after the
     evaluation fix and the missing labels. Researched:
@@ -502,6 +506,13 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-26 — Empty-box fix checked, test gallery (D10)
+
+- Dropping round 6's boxes with no marked letters works on the validation pages
+  (numbers: `docs/features/detector-training.md`, "Test-set results").
+- Gallery of round 6 and CTD on the 200 test pages, with and without the fix.
+  No code in the repo changed.
 
 ### 2026-12-25 — det-v4 round 6 vs CTD on the test set (D10)
 

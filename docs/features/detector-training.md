@@ -181,6 +181,14 @@ difference when whole books are resampled.
   sound effects or an unlabelled cover title. Not erasing them would give 903
   px/page and 2.51 % text left (CTD 1,210 and 2.57 %). This was tried after
   seeing the results, so check it on the validation pages before using it.
+- **The fix holds on validation (2026-12-26).** Dropping round 6's boxes with no
+  marked letters, on all 2,384 val pages (hints used): erased outside labels
+  1,269 -> 458 px/page, text left 0.93 % -> 1.02 %. On the 600 synthetic hard
+  pages: 485 -> 289 px/page, 2.52 % -> 2.55 %. Of the 382 + 75 boxes dropped,
+  33 + 14 match a label; those blocks would stay untranslated. CTD hardly
+  changes (300 val pages: 1,573 -> 1,508 px/page), so the rule belongs in
+  round 6's detector, not in the app's erase step: there, boxes the user draws
+  by hand must still be erased whole. Not in the app yet.
 - **Text left rests on a few pages:** one page (`BurariTessenTorimonocho__048_L`,
   big brush lettering) holds 46 % of round 6's leftovers, and one other page 31 %
   of CTD's. With the 5 broad-paint pages included it is 4.03 % vs 3.53 %.
