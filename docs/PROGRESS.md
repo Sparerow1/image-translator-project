@@ -11,6 +11,37 @@ decided lives in `docs/DECISIONS.md`.
 
 *Last updated 2026-12-26 (two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
+- **NEXT SESSION (user, 2026-12-26): train the text detector with a new
+  backbone.** First candidate: RegNetX-3.2GF (runs in `cv2.dnn`, smaller than
+  ResNet-34, backbone about 1.5x slower on CPU). Plan:
+  `docs/spikes/2026-12-23-newer-backbone.md`, "Suggested test".
+  - To do first: make the backbone selectable in
+    `training/detection/model/network.py` (ResNet-34 is fixed there), check the
+    terms of the pretrained weights, a short smoke run, an ONNX export check.
+  - For the user to decide: also train a ResNet-34 the same way (needed for a
+    fair comparison, since det-v4 started from det-v3; doubles the cost), a second
+    seed or not, and starting a GPU pod.
+  - The missing Manga109 labels, which the idea was meant to come after, are
+    still open.
+- **TODO: finish the Linux package (step 9; paused by the user 2026-12-26).**
+  The code is in `release/`, committed **locally only: don't push before QA
+  passes**. Any push of `main` includes it.
+  - The first package worked, but QA failed it on licences: it held GPL-only
+    `libjbig`, and some licence texts were missing.
+  - Fixes are written (also: no user name in the package, the build ignores
+    `LD_LIBRARY_PATH`, more tests). Their 58 tests pass, and the rebuilt app
+    passed its self-check. The build was stopped while packing the archive, so
+    there is no archive now.
+  - Left: rebuild (about 5-10 minutes), full test suite, QA again, docs (a new
+    `docs/features/release-package.md`, which `build.py` already names;
+    reference, README, D8/D12), push. List the X11 libraries Linux users need:
+    on X11 the packaged app doesn't start here without `libxkbcommon-x11` and
+    several `libxcb-*`; Wayland works.
+  - Build: `~/.cache/image-translator-build/venv/bin/python release/build.py
+    --out ../image-translator-runs/package --page samples/ja/101.png`. That
+    environment uses the Python in `/var/tmp/image-translator-python`.
+  - Not published anywhere; publishing needs the user's OK.
+- **Windows package: later (user, 2026-12-26).** Has to be built on Windows.
 - **Checkpoints and galleries moved (2026-12-25)** to
   `../image-translator-runs/` (next to this repo): `det-v1/` to `det-v4/`,
   `det-v4-gallery/`, `gallery-det-v4-pages/`, `gallery-title-styles/`. Where
