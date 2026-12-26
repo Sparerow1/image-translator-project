@@ -1,10 +1,11 @@
 """First-run model weight download with SHA-256 verification.
 
-Weights are never committed or bundled (``docs/DECISIONS.md`` D3 rule 2).
-They download from the original upstream source into
+Weights are never committed, and other people's are never bundled
+(``docs/DECISIONS.md`` D3 rule 2). They download from the original upstream source into
 ``~/.cache/image-translator/models/<subdir>/`` the first time a provider
 needs them, and every file is checked against a pinned SHA-256 before use.
-Sources and licenses are listed in ``THIRD_PARTY_MODELS.md``.
+Sources and licenses are listed in ``THIRD_PARTY_MODELS.md``. The release package
+carries our own Inksight weights (D12), found through :data:`BUNDLED_MODELS_DIR`.
 
 Downloads stream to a ``.part`` file that is hashed on the fly and only
 renamed into place once the checksum matches, so an interrupted or tampered
@@ -25,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from ..config import models_cache_dir
+from ..config import RESOURCES_DIR, models_cache_dir
 from ..errors import ModelLoadError
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,9 @@ _CHUNK = 1 << 20  # 1 MiB
 _DOWNLOAD_ERRORS = (urllib.error.URLError, OSError, TimeoutError,
                     http.client.HTTPException)
 _TIMEOUT_S = 60
+
+# Where the release package keeps the weights it ships; absent in a source checkout.
+BUNDLED_MODELS_DIR = RESOURCES_DIR / "models"
 
 # One lock per target file so two jobs never download the same weights at once.
 _locks: dict[Path, threading.Lock] = {}
@@ -83,8 +87,9 @@ CTD_ONNX = WeightSpec(
     size_bytes=94_669_756,
 )
 
-# Inksight 4, our own detector (docs/DECISIONS.md D10): det-v4, round 6. Not published, so
-# there is no URL; the app offers it only when the file is in the cache.
+# Inksight 4, our own detector (docs/DECISIONS.md D10): det-v4, round 6. It ships in
+# the release package and has no URL; otherwise the app offers it only when the file is
+# in the cache.
 DET_V4_ONNX = WeightSpec(
     name="Inksight 4 text detector",
     filename="det-v4-round06.onnx",
@@ -112,6 +117,16 @@ def weight_path(spec: WeightSpec, cache_root: Path | None = None) -> Path:
     return (cache_root or models_cache_dir()) / spec.subdir / spec.filename
 
 
+def bundled_path(spec: WeightSpec) -> Path | None:
+    """The copy of ``spec`` shipped with the release package, if there is one."""
+    path = BUNDLED_MODELS_DIR / spec.subdir / spec.filename
+    return path if _has_size(path, spec) else None
+
+
+def _has_size(path: Path, spec: WeightSpec) -> bool:
+    return path.is_file() and path.stat().st_size == spec.size_bytes
+
+
 def sha256_of(path: Path) -> str:
     """Return the hex SHA-256 of a file, read in chunks."""
     digest = hashlib.sha256()
@@ -122,13 +137,12 @@ def sha256_of(path: Path) -> str:
 
 
 def is_cached(spec: WeightSpec, cache_root: Path | None = None) -> bool:
-    """Return True if a file of the expected size is already cached.
+    """Return True if a file of the expected size is already cached or bundled.
 
     A cheap check (no hashing) used to decide whether to warn the user that a
     download is about to happen; :func:`ensure_weights` still verifies the hash.
     """
-    path = weight_path(spec, cache_root)
-    return path.is_file() and path.stat().st_size == spec.size_bytes
+    return bundled_path(spec) is not None or _has_size(weight_path(spec, cache_root), spec)
 
 
 def _lock_for(path: Path) -> threading.Lock:
@@ -167,6 +181,13 @@ def ensure_weights(spec: WeightSpec, *, allow_download: bool = True,
     """
     path = weight_path(spec, cache_root)
     with _lock_for(path):
+        if bundled := bundled_path(spec):
+            try:
+                if sha256_of(bundled) == spec.sha256:
+                    return bundled
+            except OSError:
+                logger.debug("Could not read %s", bundled, exc_info=True)
+            logger.warning("Bundled %s at %s is damaged; ignoring it", spec.name, bundled)
         try:
             if path.is_file():
                 if (path.stat().st_size == spec.size_bytes

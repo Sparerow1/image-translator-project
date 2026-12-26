@@ -17,6 +17,11 @@ build/
 .ruff_cache/
 .benchmarks/
 
+# Model weights (never committed; docs/DECISIONS.md D3, D12)
+*.onnx
+*.pt
+image_translator/resources/models/
+
 # Sample images (local only)
 samples/
 tests/fixtures/**/*.png

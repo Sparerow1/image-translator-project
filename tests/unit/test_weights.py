@@ -10,6 +10,7 @@ import urllib.error
 import pytest
 
 from image_translator.errors import ModelLoadError
+from image_translator.providers import weights
 from image_translator.providers.weights import (
     CTD_ONNX,
     WeightSpec,
@@ -168,3 +169,29 @@ def test_big_lama_spec_pins_spike_verified_source():
     assert BIG_LAMA_MANGA.url.startswith(
         "https://github.com/Sanster/models/releases/download/AnimeMangaInpainting/")
     assert BIG_LAMA_MANGA.subdir == "restoration"
+
+
+# --- weights shipped with the release package -------------------------------
+@pytest.fixture
+def bundled(tmp_path, monkeypatch):
+    """The path where a package would ship the fake weights (not written yet)."""
+    monkeypatch.setattr(weights, "BUNDLED_MODELS_DIR", tmp_path / "bundled")
+    path = tmp_path / "bundled" / "detection" / "fake.onnx"
+    path.parent.mkdir(parents=True)
+    return path
+
+
+def test_bundled_weights_are_used_without_a_download(bundled, tmp_path):
+    bundled.write_bytes(PAYLOAD)
+    opener = _Opener()
+    assert is_cached(_spec(), tmp_path / "cache")
+    assert ensure_weights(_spec(), cache_root=tmp_path / "cache", opener=opener) == bundled
+    assert not opener.calls
+
+
+def test_damaged_bundled_weights_are_ignored_and_kept(bundled, tmp_path):
+    damaged = b"x" * len(PAYLOAD)
+    bundled.write_bytes(damaged)
+    path = ensure_weights(_spec(), cache_root=tmp_path / "cache", opener=_Opener())
+    assert path == tmp_path / "cache" / "detection" / "fake.onnx"
+    assert bundled.read_bytes() == damaged
