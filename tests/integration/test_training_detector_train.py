@@ -377,3 +377,77 @@ def test_det_v3_tools_end_to_end(data_dir, tmp_path, capsys, make_font):
     assert 0 <= result["ink_left_pct"] <= 100
     assert result["ink_left_pct"] == pytest.approx(
         result["left_outside_box_pct"] + result["left_inside_box_pct"], abs=0.002)
+
+
+def test_regnet_run_trains_resumes_and_exports_from_the_command_line(data_dir, tmp_path, capsys):
+    run = tmp_path / "regnet"
+
+    def command(epochs, backbone):
+        return ["train", "--run", str(run), "--data", str(data_dir), "--epochs", epochs,
+                "--batch-size", "2", "--crop", "128", "--workers", "0", "--limit-train", "4",
+                "--val-pages", "1", "--log-every", "1", "--no-pretrained", "--device", "cpu",
+                "--backbone", backbone, "--fused"]
+
+    assert cli_main(command("1", "regnet_x_3_2gf")) == 0
+    saved = (run / "config.json").read_text()
+    assert json.loads(saved)["model"]["backbone"] == "regnet_x_3_2gf"
+    assert json.loads(saved)["fused"] is True and json.loads(saved)["compile"] is False
+    with pytest.raises(ValueError, match="another run folder"):
+        cli_main(command("2", "resnet34"))
+    assert (run / "config.json").read_text() == saved
+    assert cli_main(command("2", "regnet_x_3_2gf")) == 0
+    assert torch.load(run / "last.pt", weights_only=False)["epoch"] == 1
+    capsys.readouterr()
+    assert cli_main(["export-onnx", "--checkpoint", str(run / "best.pt"),
+                     "--onnx", str(tmp_path / "regnet.onnx")]) == 0
+    assert "cv2.dnn matches" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("log_every, saved_at", [(1, 1), (1000, 3)])
+def test_a_broken_loss_stops_the_run_before_the_round_is_saved(data_dir, tmp_path, monkeypatch,
+                                                               log_every, saved_at):
+    from training.detection.train import loop
+
+    real, calls = loop.detector_loss, []
+
+    def broken_once(*args):
+        losses = real(*args)
+        calls.append(1)
+        if len(calls) == 1:   # later losses may look fine again: it must still stop
+            losses["total"] = losses["total"] * float("nan")
+        return losses
+
+    monkeypatch.setattr(loop, "detector_loss", broken_once)
+    monkeypatch.setattr(torch.optim.AdamW, "step", lambda self: None)
+    config = _config(data_dir, tmp_path / "run", epochs=1)
+    config.log_every = log_every
+    with pytest.raises(FloatingPointError, match=f"step {saved_at}"):
+        train(config)
+    assert len(calls) == saved_at
+    assert not (tmp_path / "run" / "rounds").exists() and not (tmp_path / "run/last.pt").exists()
+
+
+def test_benchmark_times_models_alone_and_side_by_side(data_dir, tmp_path, capsys):
+    results = tmp_path / "out" / "speed.jsonl"
+    assert cli_main(["benchmark", "--data", str(data_dir), "--batch-sizes", "2", "--variants",
+                     "fused", "--together", "--crop", "64", "--workers", "0", "--seconds", "0.5",
+                     "--warmup", "1", "--device", "cpu", "--results", str(results)]) == 0
+    rows = [json.loads(line) for line in results.read_text().splitlines()]
+    assert [row["backbones"] for row in rows] == [
+        ["resnet34"], ["regnet_x_3_2gf"], ["resnet34", "regnet_x_3_2gf"]]
+    for row in rows:
+        speeds = [model["pages_per_s"] for model in row["models"]]
+        assert [model["backbone"] for model in row["models"]] == row["backbones"]
+        assert all(speed > 0 for speed in speeds)
+        assert row["total_pages_per_s"] == pytest.approx(sum(speeds), abs=0.11)
+    assert capsys.readouterr().out.count("pages/s") == 3
+
+
+def test_benchmark_reports_a_setup_that_fails_and_carries_on(data_dir, tmp_path, capsys):
+    assert cli_main(["benchmark", "--data", str(data_dir), "--backbones", "resnet34",
+                     "--batch-sizes", "5000", "2", "--variants", "plain", "--crop", "64",
+                     "--workers", "0", "--seconds", "0.2", "--warmup", "1",
+                     "--device", "cpu"]) == 0
+    first, second = capsys.readouterr().out.splitlines()
+    assert "failed" in first and "fewer than one batch of 5000" in first
+    assert "pages/s" in second

@@ -129,6 +129,12 @@ class BatchTargets:
         return cls(torch.stack(labels), torch.stack(boxes), torch.stack(fallback),
                    torch.stack(ignore))
 
+    def pin_memory(self) -> BatchTargets:
+        """Copy to page-locked memory. The DataLoader calls this; without it the
+        targets stay pageable and every copy to the GPU makes the CPU wait."""
+        return BatchTargets(*(t.pin_memory()
+                              for t in (self.labels, self.boxes, self.fallback, self.ignore)))
+
     def to(self, device: torch.device | str) -> BatchTargets:
         """Copy to ``device``."""
         return BatchTargets(*(t.to(device, non_blocking=True)
@@ -281,7 +287,8 @@ def detector_loss(out: DetectorOutput, boxes: list[torch.Tensor], masks: torch.T
         masks: ``(N, H, W)`` uint8 masks.
         config: Loss weights.
         targets: Box targets made in advance (e.g. by the DataLoader
-            workers); computed here from ``boxes`` when ``None``.
+            workers); computed here from ``boxes`` when ``None``. Best left
+            on the CPU: they are copied here.
 
     Normalisation: the score and centerness losses are divided by the number
     of positive points in the batch, the box loss by the sum of its weights
@@ -294,6 +301,9 @@ def detector_loss(out: DetectorOutput, boxes: list[torch.Tensor], masks: torch.T
         targets = BatchTargets.stack([
             (t.labels, t.boxes, t.fallback, torch.zeros_like(t.labels))
             for t in (assign_targets(b.to(device), sizes, config) for b in boxes)])
+    # Found before the copy to the GPU: there, nonzero makes the CPU wait for the result.
+    image_index, point_index = (index.to(device, non_blocking=True) for index
+                                in torch.nonzero(targets.labels, as_tuple=True))
     targets = targets.to(device)
     points = all_points(sizes, device)                                       # (P, 2)
 
@@ -305,7 +315,6 @@ def detector_loss(out: DetectorOutput, boxes: list[torch.Tensor], masks: torch.T
     score = flat(out.scores).squeeze(2)
     score_loss = sigmoid_focal_loss(score, labels.float(), reduction="none")
     score_loss = (score_loss * (~targets.ignore).float()).sum() / norm
-    image_index, point_index = torch.nonzero(labels, as_tuple=True)
     dist = flat(out.distances)[image_index, point_index]
     ctr = flat(out.centerness).squeeze(2)[image_index, point_index]
     pos_points = points[point_index]

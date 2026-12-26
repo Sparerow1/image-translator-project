@@ -1,4 +1,4 @@
-"""Text detector network: ResNet-34 backbone, feature pyramid, box head, mask head (D10).
+"""Text detector network: a backbone, feature pyramid, box head, mask head (D10).
 
 One grey page goes in; two things come out:
 
@@ -9,6 +9,9 @@ One grey page goes in; two things come out:
 - **A pixel mask** at full resolution: U-Net style, the pyramid's finest
   level is upsampled twice and joined with the backbone's early features.
 
+The backbone is chosen by name (:data:`BACKBONES`; ResNet-34 by default) and
+starts from torchvision's ImageNet weights.
+
 Everything is plain convolutions, batch norm, ReLU, nearest-neighbour
 upsampling and adds/concats, so the ONNX export runs in OpenCV's ``cv2.dnn``.
 Inputs must be padded to a multiple of :data:`SIZE_MULTIPLE`.
@@ -18,12 +21,18 @@ Only PyTorch/torchvision (BSD) are used; no CTD or Ultralytics code (D3).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
 from torch import nn
-from torchvision.models import ResNet34_Weights, resnet34
+from torchvision.models import (
+    RegNet_X_3_2GF_Weights,
+    ResNet34_Weights,
+    regnet_x_3_2gf,
+    resnet34,
+)
 
 from image_translator.providers.text_net import SIZE_MULTIPLE as SIZE_MULTIPLE
 from image_translator.providers.text_net import STRIDES
@@ -35,11 +44,69 @@ GRAY_STD = 0.226
 
 @dataclass(frozen=True)
 class DetectorConfig:
-    """Shape of the network (saved in checkpoints)."""
+    """Shape of the network (saved in checkpoints).
+
+    ``backbone`` is a name in :data:`BACKBONES`; checkpoints from before the
+    setting existed don't have it and are ResNet-34.
+    """
 
     pyramid_channels: int = 128
     head_convs: int = 2
     mask_channels: int = 64
+    backbone: str = "resnet34"
+
+
+@dataclass(frozen=True)
+class BackboneParts:
+    """A backbone cut into the pieces :class:`TextDetector` uses.
+
+    Attributes:
+        stem: first convolution (one grey channel), batch norm and ReLU; stride 2.
+        pool: what comes between the stem and the first stage.
+        stages: four stages, ending at strides 4, 8, 16 and 32.
+        stem_channels: channels after ``stem``.
+        stage_channels: channels after each stage.
+    """
+
+    stem: nn.Sequential
+    pool: nn.Module
+    stages: tuple[nn.Module, nn.Module, nn.Module, nn.Module]
+    stem_channels: int
+    stage_channels: tuple[int, int, int, int]
+
+
+def _grey_input(conv: nn.Conv2d) -> nn.Conv2d:
+    """``conv`` for one grey channel: its RGB weights are summed."""
+    grey = nn.Conv2d(1, conv.out_channels, conv.kernel_size, stride=conv.stride,
+                     padding=conv.padding, bias=False)
+    with torch.no_grad():
+        grey.weight.copy_(conv.weight.sum(dim=1, keepdim=True))
+    return grey
+
+
+def _resnet34_parts(pretrained: bool) -> BackboneParts:
+    net = resnet34(weights=ResNet34_Weights.IMAGENET1K_V1 if pretrained else None)
+    return BackboneParts(nn.Sequential(_grey_input(net.conv1), net.bn1, net.relu), net.maxpool,
+                         (net.layer1, net.layer2, net.layer3, net.layer4),
+                         64, (64, 128, 256, 512))
+
+
+def _regnet_x_3_2gf_parts(pretrained: bool) -> BackboneParts:
+    # V1 weights: the same simple ImageNet recipe as ResNet-34's only weights, so
+    # a comparison shows the network's design and not a better pretraining.
+    net = regnet_x_3_2gf(weights=RegNet_X_3_2GF_Weights.IMAGENET1K_V1 if pretrained else None)
+    conv, norm, relu = net.stem
+    blocks = net.trunk_output
+    return BackboneParts(nn.Sequential(_grey_input(conv), norm, relu), nn.Identity(),
+                         (blocks.block1, blocks.block2, blocks.block3, blocks.block4),
+                         32, (96, 192, 432, 1008))
+
+
+BACKBONES: dict[str, Callable[[bool], BackboneParts]] = {
+    "resnet34": _resnet34_parts,
+    "regnet_x_3_2gf": _regnet_x_3_2gf_parts,
+}
+"""Backbones by name; each takes ``pretrained`` (ImageNet weights, downloaded once)."""
 
 
 @dataclass
@@ -77,21 +144,22 @@ class TextDetector(nn.Module):
         pretrained: Start the backbone from torchvision's ImageNet weights
             (downloaded once into the torch cache). The first convolution's
             RGB weights are summed so it takes one grey channel.
+
+    Raises:
+        ValueError: if ``config.backbone`` is not in :data:`BACKBONES`.
     """
 
     def __init__(self, config: DetectorConfig | None = None, *, pretrained: bool = False) -> None:
         super().__init__()
         self.config = config or DetectorConfig()
         c = self.config.pyramid_channels
-        net = resnet34(weights=ResNet34_Weights.IMAGENET1K_V1 if pretrained else None)
-        stem = nn.Conv2d(1, 64, 7, stride=2, padding=3, bias=False)
-        with torch.no_grad():
-            stem.weight.copy_(net.conv1.weight.sum(dim=1, keepdim=True))
-        self.stem = nn.Sequential(stem, net.bn1, net.relu)          # stride 2, 64 ch
-        self.pool = net.maxpool                                      # stride 4
-        self.layer1, self.layer2 = net.layer1, net.layer2            # 4: 64, 8: 128
-        self.layer3, self.layer4 = net.layer3, net.layer4            # 16: 256, 32: 512
-        self.lateral = nn.ModuleList(nn.Conv2d(ch, c, 1) for ch in (64, 128, 256, 512))
+        if self.config.backbone not in BACKBONES:
+            raise ValueError(f"backbone must be one of {', '.join(BACKBONES)}, "
+                             f"got {self.config.backbone!r}")
+        parts = BACKBONES[self.config.backbone](pretrained)
+        self.stem, self.pool = parts.stem, parts.pool                # stride 2
+        self.layer1, self.layer2, self.layer3, self.layer4 = parts.stages  # 4, 8, 16, 32
+        self.lateral = nn.ModuleList(nn.Conv2d(ch, c, 1) for ch in parts.stage_channels)
         self.smooth = nn.ModuleList(_conv_bn_relu(c, c) for _ in range(4))
         self.box_tower = nn.Sequential(*[_conv_bn_relu(c, c)
                                          for _ in range(self.config.head_convs)])
@@ -101,7 +169,7 @@ class TextDetector(nn.Module):
         self.level_scales = nn.Parameter(torch.ones(len(STRIDES)))
         m = self.config.mask_channels
         self.mask_fuse = _conv_bn_relu(c, m)                          # stride 4
-        self.mask_up1 = _conv_bn_relu(m + 64, m)                      # stride 2, + stem
+        self.mask_up1 = _conv_bn_relu(m + parts.stem_channels, m)     # stride 2, + stem
         self.mask_up2 = _conv_bn_relu(m, m // 2)                      # stride 1
         self.mask_out = nn.Conv2d(m // 2, 1, 1)
         # Start the text score low (few cells are text), as in FCOS/RetinaNet.

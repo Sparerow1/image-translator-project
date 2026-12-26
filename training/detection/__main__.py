@@ -10,6 +10,7 @@ Usage (from the repo root)::
     python -m training.detection review   [--out DIR] [--set testset|hardset]
     python -m training.detection hardset  --pages IDS.json [--images PNG ...] [--out DIR]
     python -m training.detection train    --run RUN [--data DIR] [--epochs 30] ...
+    python -m training.detection benchmark [--batch-sizes 32 128] [--together] ...
     python -m training.detection evaluate --checkpoint RUN/best.pt [--split val]
     python -m training.detection validate --checkpoints RUN/rounds/*.pt [--hints FILE]
     python -m training.detection erase-check --checkpoint RUN/best.pt [--split val] ...
@@ -32,6 +33,8 @@ from pathlib import Path
 from .synthetic.fonts import DEFAULT_FONT_DIR, download_fonts, find_fonts
 
 DEFAULT_OUT = Path.home() / "datasets" / "manga109-detector"
+BACKBONE_NAMES = ["resnet34", "regnet_x_3_2gf"]
+VARIANT_NAMES = ["plain", "fused", "compile", "fast"]
 SPLITS = ["train", "val", "val-hard", "test", "testset", "hardset"]
 
 
@@ -149,6 +152,28 @@ def _parser() -> argparse.ArgumentParser:
     train.add_argument("--select-by", default="erase_score",
                        choices=["erase_score", "score", "score_v2"],
                        help="validation score that picks best.pt")
+    train.add_argument("--backbone", default="resnet34", choices=BACKBONE_NAMES)
+    train.add_argument("--compile", action="store_true",
+                       help="torch.compile the network (slow first steps, then faster)")
+    train.add_argument("--fused", action="store_true", help="AdamW's single-kernel update")
+
+    bench = commands.add_parser("benchmark", help="pages per second of training setups")
+    bench.add_argument("--data", type=Path, default=DEFAULT_OUT)
+    bench.add_argument("--backbones", nargs="+", default=BACKBONE_NAMES, choices=BACKBONE_NAMES)
+    bench.add_argument("--batch-sizes", type=int, nargs="+", default=[32, 64, 128])
+    bench.add_argument("--variants", nargs="+", default=["plain", "fast"], choices=VARIANT_NAMES,
+                       help="fast = --compile and --fused")
+    bench.add_argument("--together", action="store_true",
+                       help="also train all the backbones side by side")
+    bench.add_argument("--from-loader", action="store_true",
+                       help="read new pages all the time, as training does (default: repeat "
+                            "a few batches, to see what the GPU alone can do)")
+    bench.add_argument("--crop", type=int, default=896)
+    bench.add_argument("--workers", type=int, default=8, help="page-reading processes per model")
+    bench.add_argument("--seconds", type=float, default=20.0, help="timed part of each setup")
+    bench.add_argument("--warmup", type=int, default=20, help="steps before the timing starts")
+    bench.add_argument("--device", help="cuda or cpu (default: cuda if available)")
+    bench.add_argument("--results", type=Path, help="also append each result here (JSON lines)")
 
     evaluate = commands.add_parser("evaluate", help="score a checkpoint")
     evaluate.add_argument("--checkpoint", type=Path, required=True)
@@ -326,6 +351,7 @@ def main(argv: list[str] | None = None) -> int:
         from dataclasses import replace
 
         from .model.losses import LossConfig
+        from .model.network import DetectorConfig
         from .train.data import AugmentConfig
         from .train.loop import TrainConfig, train
 
@@ -341,10 +367,31 @@ def main(argv: list[str] | None = None) -> int:
             val_hints=str(args.val_hints) if args.val_hints else None,
             val_workers=args.val_workers, max_stray=args.max_stray,
             loss=LossConfig(mask_pos_weight=args.mask_pos_weight,
-                            tversky_beta=args.tversky_beta))
+                            tversky_beta=args.tversky_beta),
+            model=DetectorConfig(backbone=args.backbone), compile=args.compile,
+            fused=args.fused)
         if args.device:
             config.device = args.device
         print(json.dumps(train(config), indent=2))
+    elif args.command == "benchmark":
+        from dataclasses import replace
+
+        from .train.benchmark import format_row, measure, plan
+        from .train.data import AugmentConfig
+        from .train.loop import TrainConfig
+
+        config = TrainConfig(data_dir=str(args.data), run_dir="", workers=args.workers,
+                             augment=replace(AugmentConfig(), crop=args.crop))
+        if args.device:
+            config.device = args.device
+        for setup in plan(args.backbones, args.batch_sizes, args.variants, args.together):
+            result = measure(setup, config, seconds=args.seconds, warmup=args.warmup,
+                             from_loader=args.from_loader)
+            print(format_row(result), flush=True)
+            if args.results:
+                args.results.parent.mkdir(parents=True, exist_ok=True)
+                with args.results.open("a", encoding="utf-8") as file:
+                    file.write(json.dumps(result) + "\n")
     elif args.command == "evaluate":
         from .evaluate.scores import evaluate_pages, scores_as_dict, split_records
         from .model.inference import predict

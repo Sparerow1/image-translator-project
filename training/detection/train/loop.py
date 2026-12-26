@@ -26,6 +26,7 @@ import logging
 import math
 import random
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -45,7 +46,7 @@ from .data import (
     with_hard_pages,
     worker_init,
 )
-from .hints import read_hints
+from .hints import PageHint, read_hints
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +89,10 @@ class TrainConfig:
     """Leave out cover, contents and publisher pages without labels."""
     select_by: str = "erase_score"
     """Validation key that picks ``best.pt``: ``erase_score``, ``score`` or ``score_v2``."""
+    compile: bool = False
+    """Run the network through ``torch.compile`` (slow first steps, then faster)."""
+    fused: bool = False
+    """AdamW's single-kernel update (same maths)."""
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
     augment: AugmentConfig = field(default_factory=AugmentConfig)
     model: DetectorConfig = field(default_factory=DetectorConfig)
@@ -148,6 +153,66 @@ def load_model(path: Path, device: torch.device | str = "cpu") -> TextDetector:
     return model.to(device).eval()
 
 
+def make_loader(config: TrainConfig, items: list, hints: dict[str, PageHint]) -> DataLoader:
+    """Shuffled batches of random crops of ``items`` (:func:`training_records`)."""
+    dataset = PageDataset(items, config.augment, seed=config.seed, loss_config=config.loss,
+                          hints=hints)
+    return DataLoader(dataset, batch_size=config.batch_size, shuffle=True,
+                      num_workers=config.workers, collate_fn=collate, drop_last=True,
+                      worker_init_fn=worker_init,
+                      pin_memory=torch.device(config.device).type == "cuda",
+                      persistent_workers=config.workers > 0)
+
+
+class Trainer:
+    """The network, its optimiser and one training step.
+
+    Shared by :func:`train` and the speed benchmark, so that the benchmark
+    times the real step.
+
+    Attributes:
+        model: The network. With ``config.compile`` the compiled version shares
+            its weights, so checkpoints and validation always use this one.
+        optimizer: AdamW.
+    """
+
+    def __init__(self, config: TrainConfig) -> None:
+        self.config = config
+        self.device = torch.device(config.device)
+        on_gpu = self.device.type == "cuda"
+        model = TextDetector(config.model, pretrained=config.pretrained).to(self.device)
+        if on_gpu:
+            # NHWC is several times faster for convolutions on recent GPUs.
+            model = model.to(memory_format=torch.channels_last)
+            torch.backends.cudnn.benchmark = True
+        self.model = model
+        self.optimizer = torch.optim.AdamW(model.parameters(), lr=config.lr,
+                                           weight_decay=config.weight_decay,
+                                           fused=True if config.fused else None)
+        self._forward: Callable = torch.compile(model) if config.compile else model
+        self._use_bf16 = on_gpu
+
+    def step(self, batch: tuple, lr: float) -> dict[str, torch.Tensor]:
+        """Learn from one :func:`~training.detection.train.data.collate` batch.
+
+        Returns:
+            The losses, still on the device: reading one waits for the GPU.
+        """
+        images, masks, boxes, targets = batch
+        for group in self.optimizer.param_groups:
+            group["lr"] = lr
+        images = images.to(self.device, non_blocking=True, memory_format=torch.channels_last)
+        masks = masks.to(self.device, non_blocking=True)
+        with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self._use_bf16):
+            out = self._forward(images)
+        losses = detector_loss(out, boxes, masks, self.config.loss, targets)
+        self.optimizer.zero_grad(set_to_none=True)
+        losses["total"].backward()
+        torch.nn.utils.clip_grad_norm_(self.model.parameters(), 10.0)
+        self.optimizer.step()
+        return {name: loss.detach() for name, loss in losses.items()}
+
+
 def _log(run: Path, entry: dict) -> None:
     with (run / "metrics.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")
@@ -180,8 +245,13 @@ def raise_open_file_limit(target: int = 65536) -> None:
 
 
 def _check_same_selection(last: Path, config: TrainConfig) -> None:
-    """Refuse to resume when the saved best score isn't comparable with new ones."""
-    saved = torch.load(last, map_location="cpu", weights_only=False)["train_config"]
+    """Refuse to resume another network, or when the saved best score isn't
+    comparable with new ones."""
+    state = torch.load(last, map_location="cpu", weights_only=False)
+    if "model_config" in state and DetectorConfig(**state["model_config"]) != config.model:
+        raise ValueError(f"{last} has network settings {state['model_config']}, this run has "
+                         f"{asdict(config.model)}: use another run folder")
+    saved = state["train_config"]
     before = {"select_by": saved.get("select_by", "score")}   # det-v1 had no choice
     # Runs older than a setting don't have it: nothing to compare.
     before |= {key: saved[key] for key in ("val_pages", "max_stray") if key in saved}
@@ -194,12 +264,20 @@ def _check_same_selection(last: Path, config: TrainConfig) -> None:
                              f"resume with the same {key}")
 
 
+def _check_finite(finite: torch.Tensor, step: int) -> None:
+    """Stop the run if any loss since the round began was NaN or infinite."""
+    if not bool(finite):
+        raise FloatingPointError(f"Loss is not finite at or before step {step}")
+
+
 def train(config: TrainConfig) -> dict:
     """Run (or resume) training; returns the last validation scores.
 
     Raises:
         ValueError: if there are no training pages, or the run being resumed
-            picked its best round another way.
+            has another network or picked its best round another way.
+        FloatingPointError: if the loss stops being finite (checked every
+            ``log_every`` steps and before a round is saved).
         OSError: if a hints file can't be read.
     """
     if config.select_by not in SELECT_KEYS:
@@ -228,21 +306,11 @@ def train(config: TrainConfig) -> dict:
         items = with_hard_pages(items, hints, config.hard_repeat)
         logger.info("Hints for %d pages; %d training items with hard pages repeated",
                     len(hints), len(items))
-    dataset = PageDataset(items, config.augment, seed=config.seed, loss_config=config.loss,
-                          hints=hints)
-    loader = DataLoader(dataset, batch_size=config.batch_size, shuffle=True,
-                        num_workers=config.workers, collate_fn=collate, drop_last=True,
-                        worker_init_fn=worker_init,
-                        pin_memory=device.type == "cuda",
-                        persistent_workers=config.workers > 0)
+    loader = make_loader(config, items, hints)
     if len(loader) == 0:
         raise ValueError(f"{len(items)} pages is fewer than one batch of {config.batch_size}")
-    model = TextDetector(config.model, pretrained=config.pretrained).to(device)
-    if device.type == "cuda":
-        # NHWC is several times faster for convolutions on recent GPUs.
-        model = model.to(memory_format=torch.channels_last)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=config.lr,
-                                  weight_decay=config.weight_decay)
+    trainer = Trainer(config)
+    model, optimizer = trainer.model, trainer.optimizer
     start_epoch, step, best = 0, 0, -math.inf
     if last.is_file():
         state = torch.load(last, map_location=device, weights_only=False)
@@ -256,38 +324,26 @@ def train(config: TrainConfig) -> dict:
         init_weights(model, Path(config.init_from), device)
         logger.info("Started from the weights of %s", config.init_from)
     total = config.epochs * len(loader)
-    use_bf16 = device.type == "cuda"
-    if device.type == "cuda":
-        torch.backends.cudnn.benchmark = True
     summary: dict = {}
     for epoch in range(start_epoch, config.epochs):
         model.train()
         started = time.time()
-        for images, masks, boxes, targets in loader:
-            for group in optimizer.param_groups:
-                group["lr"] = config.lr * lr_factor(step, total, config.warmup_steps)
-            images = images.to(device, non_blocking=True,
-                               memory_format=torch.channels_last)
-            masks = masks.to(device, non_blocking=True)
-            targets = targets.to(device)
-            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_bf16):
-                out = model(images)
-            losses = detector_loss(out, boxes, masks, config.loss, targets)
-            if not math.isfinite(float(losses["total"].detach())):
-                raise FloatingPointError(f"Loss is not finite at step {step}: {losses}")
-            optimizer.zero_grad(set_to_none=True)
-            losses["total"].backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 10.0)
-            optimizer.step()
+        # Kept on the GPU: reading the loss every step would make the CPU wait each time.
+        finite = torch.ones((), dtype=torch.bool, device=device)
+        for batch in loader:
+            losses = trainer.step(batch, config.lr * lr_factor(step, total, config.warmup_steps))
+            finite &= torch.isfinite(losses["total"])
             step += 1
             if step % config.log_every == 0:
+                _check_finite(finite, step)
                 entry = {"step": step, "epoch": epoch, "lr": optimizer.param_groups[0]["lr"],
-                         **{k: round(float(v.detach()), 5) for k, v in losses.items()},
+                         **{k: round(float(v), 5) for k, v in losses.items()},
                          "pages_per_s": round(config.batch_size * config.log_every
                                               / max(1e-6, time.time() - started), 2)}
                 started = time.time()
                 _log(run, entry)
                 logger.info("step %d %s", step, entry)
+        _check_finite(finite, step)   # never save a broken round
         # Saved before validation, so a crash while scoring can't lose the round.
         save_round(run, model, epoch, step, config)
         summary = {"epoch": epoch, "round": epoch + 1, "step": step, **validate(model, config)}
