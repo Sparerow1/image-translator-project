@@ -32,12 +32,15 @@ fresh machine with no GPU and no model weights.
   download fails (offline, timeout, dropped connection, disk error); the
   checksum doesn't match; or OpenCV can't load the file. All of these raise
   `ModelLoadError` (`providers/weights.py`, `CTDDetector._load`).
+- **When Inksight 4 (`det_v4`) falls back:** its weights file is missing, is the
+  wrong file, or can't be loaded. It falls back to **CTD** first (which may
+  download), then to OpenCV.
 - **When LaMa falls back:** the same download cases, plus torch not
   installed, or an inference error such as GPU out of memory
   (`ProviderUnavailableError`). The rest of the job then uses OpenCV
   inpainting.
 - **Fallback ids** live in `registry/builtin.py`
-  (`FALLBACK_DETECTOR = "opencv"`, `FALLBACK_RESTORER = "opencv_inpaint"`).
+  (`detector_fallbacks(model_id)`, `FALLBACK_DETECTOR = "opencv"`, `FALLBACK_RESTORER = "opencv_inpaint"`).
 - **Graceful fallback** in `pipeline/orchestrator.py`: `_detect()` / `_inpaint()`
   catch `ProviderUnavailableError` / `ModelLoadError` from the selected model,
   create the registered fallback via the registry, emit a `StageResult` note,
@@ -62,7 +65,7 @@ See `docs/reference/image_translator/providers.md`,
 - Defaults: detector `ctd`, restorer `lama_manga` (big-LaMa; PLAN.md still
   says `lama_mpe`, see D5); the
   OpenCV providers are **alternates/fallbacks**, also directly selectable in
-  Settings (labelled "… (no weights)").
+  Settings (the detector is shown as "Basic").
 - CTD needs no extra install: its weights download on first use (Settings
   toggle `allow_model_downloads`). Restoration models will need the
   `[restore]` extra (PyTorch, already present with `[ocr-manga]`).

@@ -188,7 +188,8 @@ difference when whole books are resampled.
   33 + 14 match a label; those blocks would stay untranslated. CTD hardly
   changes (300 val pages: 1,573 -> 1,508 px/page), so the rule belongs in
   round 6's detector, not in the app's erase step: there, boxes the user draws
-  by hand must still be erased whole. Not in the app yet.
+  by hand must still be erased whole. In the app since 2026-12-26 as
+  **Inksight 4** (`docs/features/detection-crop-furigana.md`).
 - **Text left rests on a few pages:** one page (`BurariTessenTorimonocho__048_L`,
   big brush lettering) holds 46 % of round 6's leftovers, and one other page 31 %
   of CTD's. With the 5 broad-paint pages included it is 4.03 % vs 3.53 %.

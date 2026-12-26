@@ -10,7 +10,7 @@ checksum before use, and stores it in the per-user model cache:
 - Windows: `%LOCALAPPDATA%\image-translator\Cache\models\`
 
 You can turn downloads off in **Settings → "Download models on first use"**.
-When off, the app uses its built-in OpenCV detector and inpainter, which need
+When off, the app uses its built-in OpenCV detector ("Basic") and inpainter, which need
 no weights (lower quality).
 
 No code from the projects below is copied into this app. Where a model came
@@ -52,6 +52,13 @@ Installed through the `manga-ocr` Python package (`[ocr-manga]` extra), which
 downloads its own weights from Hugging Face on first use.
 Source: [kha-white/manga-ocr](https://github.com/kha-white/manga-ocr)
 (Apache-2.0). Trained on Manga109-s and synthetic data.
+
+## Inksight 4 (our own detector, optional)
+
+Not a third-party model, listed here for completeness: trained by this project
+on Manga109, starting from torchvision's ImageNet ResNet-34 weights (BSD). It is
+**not published and not included**; the app offers it only when
+`det-v4-round06.onnx` is already in the model cache under `detection/`.
 
 ## Note on Manga109 (non-commercial)
 

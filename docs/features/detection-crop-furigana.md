@@ -22,7 +22,15 @@ polluted with duplicated readings (`PLAN.md` "Furigana handling").
     tagged `DIALOGUE` (CTD has no SFX class). It also returns a pixel text
     mask (`detect_with_mask`, from its `seg` output) that restoration uses
     to erase only text ink (`docs/features/restoration-typesetting.md`).
-  - `OpenCVDetector` (weightless **speech-bubble** detection, works offline —
+  - `DetV4Detector` (id `det_v4`, shown as **Inksight 4**) — our own detector
+    (det-v4, round 6; `docs/features/detector-training.md`), run from ONNX with
+    `cv2.dnn` on CPU, about 1.2 s/page. Better than CTD at keeping neighbouring
+    bubbles apart. A box in which it marks fewer than 8 letter pixels is
+    dropped, because the app would erase that box whole. The weights are not
+    published: Settings lists it only when
+    `~/.cache/image-translator/models/detection/det-v4-round06.onnx` exists
+    (SHA-256-checked, never downloaded, never deleted). CTD stays the default.
+  - `OpenCVDetector` (shown as **Basic**; weightless **speech-bubble** detection, works offline —
     the automatic fallback when CTD is unavailable; boxes are much looser).
   - `FakeDetector` (deterministic, for tests; attaches `furigana_regions` to
     vertical JA `TextRegion`s).
@@ -58,6 +66,10 @@ See `docs/reference/image_translator/providers.md` and
   tensors (scoring, threshold, NMS, nested boxes, scaling/clipping, slivers),
   letterbox, orientation, reading order; detector wiring with a fake network;
   clear `ModelLoadError`s; download notice.
+- `tests/unit/test_det_v4_detector.py` — Inksight 4 with a fake network: empty
+  boxes dropped, thresholds, padding, reading order, missing or wrong file.
+- `tests/integration/test_det_v4_real.py` — its real weights on a sample page
+  (skips without them).
 - `tests/unit/test_weights.py` — download, checksum, cache reuse/repair,
   network/dropped-connection/disk failures, downloads off.
 - `tests/integration/test_ctd_real.py` — the **real** CTD weights on a

@@ -561,6 +561,10 @@ Pen-written notes from a font (det-v4), drawn at `SCALE=3` times the size.
 
 ## `model/inference.py`
 
+Everything here except `predict` lives in `image_translator/providers/text_net.py`
+(shared with the app) and is re-exported, as are `STRIDES` and `SIZE_MULTIPLE` in
+`model/network.py`.
+
 - `DEFAULT_LONG_SIDE = 1024`.
 - `PreparedPage(image, scale, size)`; `Detections(boxes, scores, mask)` in
   page pixels (mask = text probability, page size).

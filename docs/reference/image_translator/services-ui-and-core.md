@@ -57,7 +57,8 @@
 - `review_panel.ReviewPanel` — per-region editor; staged edits committed on
   Apply; `applied`/`sfx_toggled`/`region_picked` signals.
 - `settings_dialog.SettingsDialog(config, registry, compute, parent=None, *, open_glossary=None)` — a **Series Glossary…** button when `open_glossary` is given; model and
-  provider dropdowns, a **"Translation review pass"** choice (`auto`/`on`/
+  provider dropdowns (the detector list shows names: CTD, Inksight 4, Basic, and
+  saves ids), a **"Translation review pass"** choice (`auto`/`on`/
   `off` → `providers.page_review`), API keys, toggles (GPU, review, SFX,
   **"Download models on first use"**, tooltip pointing to
   `THIRD_PARTY_MODELS.md`);

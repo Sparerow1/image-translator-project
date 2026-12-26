@@ -51,16 +51,18 @@ Thread-agnostic plain callables; the UI runs them on a QThread.
   `translate_sfx` off, a failed translation, text cleared in review) keeps its
   original text instead of becoming an empty bubble.
 - `_run_detector(detector, image) -> (regions, text_mask)` — calls
-  `detect_with_mask` when the detector has it (CTD), else `detect` with
+  `detect_with_mask` when the detector has it (CTD, Inksight 4), else `detect` with
   `text_mask=None`. `run_pre_review` stores the mask on `page.text_mask`.
 - Model resolution via the registry (`models.detector`, `models.ocr`,
   `models.restorer`).
-- **Graceful fallback**: `_detect()` (returns `(regions, text_mask,
-  detector, note)`) / `_inpaint()` catch
-  `ProviderUnavailableError` / `ModelLoadError` from the selected
-  detector / restorer and retry via the registry's fallback
-  (`FALLBACK_DETECTOR` `opencv`, `FALLBACK_RESTORER` `opencv_inpaint`, from
-  `registry/builtin.py`), emitting a user-visible `StageResult` note.
+- **Graceful fallback**: `_detect()` / `_inpaint()` catch
+  `ProviderUnavailableError` / `ModelLoadError` from the selected detector /
+  restorer and switch to a fallback from `registry/builtin.py`, with a
+  user-visible `StageResult` note. `_detect()` is a generator: it tries
+  `detector_fallbacks(selected_id)` in order (`det_v4` → `ctd` → `opencv`),
+  yields a note and any download message before each one, and returns
+  `(regions, text_mask, detector_to_reuse)`. `_inpaint()` uses
+  `FALLBACK_RESTORER` (`opencv_inpaint`).
 - `_run_ocr(ocr, page) -> dict[int, OCRResult]` — recognizes every crop; an
   unavailable engine raises `PipelineError("OCR unavailable: …")` (no OCR
   fallback). If the selected model already is

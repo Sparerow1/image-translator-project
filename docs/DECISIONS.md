@@ -225,6 +225,10 @@ art or screentone.
 
 - How trained weights reach users (opt-in download / private only).
   The user chose to decide this later. Full Manga109 is academic-only.
+- **Decided (2026-12-26):** round 6 is a selectable detector in the app, named
+  **Inksight 4** (id `det_v4`); the OpenCV detector is shown as **Basic**. CTD
+  stays the default and is Inksight's first fallback. It drops boxes with no
+  marked letters. Listed only when its weights file is on the computer.
 - Whether round 6 replaces CTD as the app's default detector. On the test set it
   is better at boxes and OCR and ties on text left
   (`docs/features/detector-training.md`, "Test-set results").

@@ -3,11 +3,13 @@
 Open-source desktop app (PySide6) that visually translates **Japanese manga**
 into **English** or **Chinese (Simplified)**.
 
-It runs on **upstream pre-trained models**; no custom training is involved.
+By default it runs on **upstream pre-trained models**. Our own text detector,
+**Inksight 4**, can be chosen in Settings once its weights file is installed; the
+weights are not published yet.
 
 | Stage | Default | Fallback |
 |-------|---------|----------|
-| Detection | CTD | OpenCV speech-bubble detector (no weights) |
+| Detection | CTD | "Basic": OpenCV speech-bubble detector (no download) |
 | OCR | MangaOCR | — |
 | Restoration | big-LaMa (anime-manga) | OpenCV inpaint (no weights) |
 | Translation | `auto`: Sakura (→ZH) / Ollama (→EN), or Claude / OpenAI | — |
@@ -64,7 +66,7 @@ Turn this off in Settings → "Download models on first use".
 
 **Runs without model downloads:** if the CTD or LaMa weights aren't
 available, the pipeline automatically falls back to the built-in weightless
-**OpenCV** detection and inpainting and shows a note instead of failing.
+**OpenCV** detection (called **Basic** in Settings) and inpainting and shows a note instead of failing.
 MangaOCR (`[ocr-manga]`) is required for OCR. Translation needs a configured
 provider (a local server or a cloud API key); without one, regions are flagged
 for review rather than failing the job. See

@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-25 (round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-26 (round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Checkpoints and galleries moved (2026-12-25)** to
   `../image-translator-runs/` (next to this repo): `det-v1/` to `det-v4/`,
@@ -58,9 +58,11 @@ decided lives in `docs/DECISIONS.md`.
     dropping boxes with no marked letters cuts wrongly erased px by about
     two thirds for +0.09 points of text left. Gallery of all 200 pages (local
     only): `../image-translator-runs/gallery-test-vs-ctd/index.html`.
-    **NEXT (needs the user's OK):** build that rule into round 6's detector and
-    add round 6 to the app as a detector with CTD
-    as the fallback. How users get the weights is still open.
+  - **Done (2026-12-26): round 6 is in the app as "Inksight 4"** (id `det_v4`,
+    Settings → Detector), with that rule built in; CTD stays the default and is
+    its fallback. The weights file is in this computer's model cache only.
+    **Open:** how users get the weights; whether it becomes the default; big
+    brush lettering (needs better training); missing Manga109 labels.
   - **IDEA (user, 2026-12-23): try a newer backbone** than ResNet-34, after the
     evaluation fix and the missing labels. Researched:
     `docs/spikes/2026-12-23-newer-backbone.md`. ConvNeXt-Tiny does not load
@@ -442,6 +444,8 @@ build-and-test → independent QA → docs.
 - **`CLAUDE.md` is stale too (not PLAN.md):** it still says "No custom model
   training: use upstream pre-trained models only" and that training was
   archived, which conflicts with D9/D10. The user should update it.
+- **Detector choices (2026-12-26):** PLAN.md's model registry does not list our
+  own `det_v4` ("Inksight 4").
 - **Repository structure:** the `model-fine-tune/` layout is flattened to the
   repo root; samples live in `samples/ja/`.
 - **Detection (CTD, 2026-12-13):** PLAN.md names `comictextdetector.pt`; the
@@ -506,6 +510,17 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-26 — Inksight 4 in the app (D10)
+
+- New `DetV4Detector`; page decoding moved to `providers/text_net.py`, shared
+  with training. On 36 test pages it matches the scored predictions exactly,
+  minus the dropped empty boxes.
+- Fallback order for it: CTD, then OpenCV. The Detector list shows names (the
+  user chose "Inksight 4" and "Basic"); saved settings keep the ids.
+- QA passed twice (803 tests, 0 failed, 0 skipped). Its findings were fixed: a
+  crash on one-pixel-wide images and tests that could not fail.
+- Left as is: the OCR and Restorer lists still show ids.
 
 ### 2026-12-26 — Empty-box fix checked, test gallery (D10)
 

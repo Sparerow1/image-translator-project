@@ -40,6 +40,14 @@ via `ModelRegistry`; heavy deps are lazy-imported and raise
     (95 MB, first run only)..." if the next `detect()` will download; `None`
     when cached, already loaded, or downloads are off. The orchestrator shows
     it as a progress message.
+- `DetV4Detector(device, confidence_threshold=0.3, mask_threshold=0.5,
+  cache_root=None)` (id `det_v4`, shown as "Inksight 4") — our own detector
+  through `cv2.dnn` (CPU, load and forward under a lock). `detect` /
+  `detect_with_mask` return the same things as CTD's; boxes without mask ink are
+  dropped. `is_installed(cache_root=None)` checks the weights file's size.
+  Raises `ModelLoadError` when the file is missing, wrong or unreadable.
+- `has_mask_ink(box, mask) -> bool` — at least `MIN_MASK_PIXELS` (8, in
+  `models/regions.py`) marked pixels, counted as `build_restoration_mask` does.
 - `letterbox(rgb, size) -> (canvas, scale)` — long side to `size`, pad
   bottom/right with black to a square.
 - `decode_ctd_blocks(blk, *, scale, image_size, confidence_threshold,
@@ -68,6 +76,13 @@ via `ModelRegistry`; heavy deps are lazy-imported and raise
 - `FakeDetector(region_count, orientation, with_furigana)` — deterministic
   bands; attaches furigana columns for vertical JA.
 
+## `text_net.py`
+
+Page preparation and decoding for our own detector (NumPy + OpenCV, no torch),
+shared with `training/detection/model/inference.py`: `STRIDES`, `SIZE_MULTIPLE`,
+`DEFAULT_LONG_SIDE`, `PreparedPage`, `Detections`, `prepare_page`,
+`decode_boxes`, `to_page` (described in `docs/reference/training/detection.md`).
+
 ## `weights.py`
 
 First-run weight download with SHA-256 verification (D3 rule 2; sources in
@@ -75,6 +90,8 @@ First-run weight download with SHA-256 verification (D3 rule 2; sources in
 
 - `WeightSpec(name, filename, subdir, url, sha256, size_bytes)` + `size_mb`.
 - `CTD_ONNX` — the pinned CTD file (spike-verified 2026-12-11).
+- `DET_V4_ONNX` — Inksight 4. Its `url` is "": never downloaded, and a file that
+  fails the check raises `ModelLoadError` but is left in place.
 - `BIG_LAMA_MANGA` — the pinned anime-manga big-LaMa file (subdir
   `restoration`, 206 MB, same spike).
 - `weight_path(spec, cache_root=None) -> Path` —
