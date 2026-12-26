@@ -82,7 +82,14 @@ def test_app_start_installs_the_fonts_and_shows_the_notice(app, monkeypatch):
     from image_translator import app as app_module
 
     shown = []
-    monkeypatch.setattr(fonts, "install_cjk_fonts", lambda _app: ["Japanese"])
+    def install(qt_app):
+        # Fields made before the fonts load would keep showing squares.
+        assert not [w for w in qt_app.topLevelWidgets() if isinstance(w, MainWindow)
+                    and w not in existing]
+        return ["Japanese"]
+
+    existing = app.topLevelWidgets()
+    monkeypatch.setattr(fonts, "install_cjk_fonts", install)
     monkeypatch.setattr(MainWindow, "show",
                         lambda self: shown.append(self.statusBar().currentMessage()))
     monkeypatch.setattr(type(app), "exec", lambda *a: 0)

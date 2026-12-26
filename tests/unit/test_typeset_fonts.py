@@ -23,7 +23,13 @@ from image_translator.typeset.font_analyzer import (
     background_clashes,
     contrast_color,
 )
-from image_translator.typeset.fonts import FontChoice, find_font, font_covers, load_font
+from image_translator.typeset.fonts import (
+    COVERAGE_SAMPLES,
+    FontChoice,
+    find_font,
+    font_covers,
+    load_font,
+)
 from image_translator.typeset.layout import FontResolver, layout_text, normalize_text
 
 WHITE = (255, 255, 255)
@@ -90,6 +96,21 @@ def test_find_font_zh_returns_none_without_a_cjk_font(font_dirs, make_font):
     installed, _ = font_dirs
     make_font(installed / "latin.ttf", chars="Ag")
     assert find_font("zh") is None
+
+
+def test_find_font_ja_picks_the_japanese_face_of_a_collection(font_dirs, make_font):
+    from fontTools.ttLib import TTCollection, TTFont
+
+    bundled, installed = font_dirs
+    chars = COVERAGE_SAMPLES["ja"]
+    faces = [make_font(installed.parent / f"{lang}.ttf", chars, family=f"Noto CJK {lang}")
+             for lang in ("KR", "SC", "JP")]
+    collection = TTCollection()
+    collection.fonts = [TTFont(face) for face in faces]
+    path = installed / "notosanscjk-regular.ttc"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    collection.save(str(path))
+    assert find_font("ja", search_dirs=(installed,), bundled_dir=bundled) == FontChoice(path, 2)
 
 
 def test_find_font_en_without_bundled_font_uses_pillow_default(font_dirs, make_font):
