@@ -70,7 +70,8 @@ class SettingsDialog(QDialog):
         self._detector.setToolTip(
             "CTD: the default. Inksight 4: our own detector, better at keeping "
             "neighbouring bubbles apart; listed only when its weights file is "
-            "installed. OpenCV: built-in, no weights.")
+            "installed. Basic: built-in, "
+            "needs no download, less accurate.")
         form.addRow("Detector", self._detector)
         self._ocr = self._combo(
             registry.available(Stage.OCR, compute), config.models.ocr)
@@ -125,8 +126,8 @@ class SettingsDialog(QDialog):
         self._downloads.setToolTip(
             "Model weights download once from their original source and are "
             "checksum-verified. Sources and licenses: THIRD_PARTY_MODELS.md. "
-            "When off, the app uses its built-in OpenCV detector and inpainter "
-            "instead.")
+            "When off, the app uses its Basic detector and a simpler built-in "
+            "text remover instead.")
         self._downloads.setChecked(config.allow_model_downloads)
         layout.addWidget(self._downloads)
 

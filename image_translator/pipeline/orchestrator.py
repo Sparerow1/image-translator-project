@@ -30,7 +30,7 @@ from ..models.job import JobResult, TranslationJob
 from ..models.regions import OCRResult, Page, TextRegion, TranslatedRegion, TranslationResult
 from ..models.translation import GlossaryEntry, GlossaryHit
 from ..rag.workspace import SeriesWorkspace
-from ..registry.builtin import FALLBACK_DETECTOR, FALLBACK_RESTORER, detector_fallbacks
+from ..registry.builtin import FALLBACK_RESTORER, detector_fallbacks
 from ..registry.registry import ModelRegistry
 from ..translation.orchestrator import OrchestratedTranslation, TranslationOrchestrator
 from ..translation.page import PageItem
@@ -350,10 +350,8 @@ class PipelineOrchestrator:
             if (Stage.DETECTION, fallback_id) not in self.registry:
                 continue
             fallback = self.registry.create(Stage.DETECTION, fallback_id, self.compute)
-            using = ("the built-in OpenCV detector (no weights)"
-                     if fallback_id == FALLBACK_DETECTOR else self._detector_label(fallback_id))
             note = (f"{self._detector_label(failed_id)} detector unavailable — "
-                    f"using {using}.")
+                    f"using {self._detector_label(fallback_id)}.")
             logger.warning("%s (%s)", note, cause)
             yield StageResult("detect", percent, page_index, note)
             notice = self._download_notice(fallback)

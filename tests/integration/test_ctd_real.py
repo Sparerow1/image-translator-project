@@ -74,7 +74,7 @@ def test_pipeline_runs_with_real_ctd(fake_translation, sample_image_ja, tmp_path
     events += list(orch.resume_post_review(state))
 
     messages = [e.message for e in events]
-    assert not any("OpenCV detector" in m for m in messages)   # no fallback
+    assert not any("using Basic" in m for m in messages)   # no fallback
     assert not any("Downloading" in m for m in messages)       # already cached
     assert len(state.pages[0].translated) >= 1
     assert list(tmp_path.glob("*_translated*"))

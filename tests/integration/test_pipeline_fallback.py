@@ -50,7 +50,7 @@ class _UnavailableOCR:
 def _registry() -> ModelRegistry:
     reg = ModelRegistry()
     reg.register(Stage.DETECTION, "ctd", lambda c: _UnavailableDetector())
-    reg.register(Stage.DETECTION, "opencv", lambda c: OpenCVDetector())
+    reg.register(Stage.DETECTION, "opencv", lambda c: OpenCVDetector(), label="Basic")
     reg.register(Stage.OCR, "manga_ocr", lambda c: FakeOCRProvider(default_text="あ"))
     reg.register(Stage.RESTORATION, "lama_manga", lambda c: _UnavailableRestorer())
     reg.register(Stage.RESTORATION, "opencv_inpaint", lambda c: OpenCVInpaintRestorer())
@@ -71,7 +71,7 @@ def test_pipeline_falls_back_to_opencv_and_completes(fake_translation, make_imag
                             restorer="lama_manga")
     events = list(orch.run(job, models))
     messages = [e.message for e in events]
-    assert any("OpenCV detector" in m for m in messages)
+    assert any("using Basic" in m for m in messages)
     assert any("OpenCV inpainter" in m for m in messages)
     assert list(tmp_path.glob("*_translated*"))
 
@@ -112,7 +112,7 @@ def test_no_fallback_loop_when_opencv_itself_fails(fake_translation, make_image,
 def _ctd_registry(detector_factory) -> ModelRegistry:
     reg = ModelRegistry()
     reg.register(Stage.DETECTION, "ctd", detector_factory, label="CTD")
-    reg.register(Stage.DETECTION, "opencv", lambda c: OpenCVDetector())
+    reg.register(Stage.DETECTION, "opencv", lambda c: OpenCVDetector(), label="Basic")
     reg.register(Stage.OCR, "fake", lambda c: FakeOCRProvider(default_text="あ"))
     reg.register(Stage.RESTORATION, "fake", lambda c: FakeRestorer())
     return reg
@@ -153,7 +153,7 @@ def test_failed_ctd_download_announces_then_falls_back(fake_translation, make_im
                                                restorer="fake")))
     messages = [e.message for e in events]
     download_at = next(i for i, m in enumerate(messages) if "Downloading the CTD" in m)
-    fallback_at = next(i for i, m in enumerate(messages) if "OpenCV detector" in m)
+    fallback_at = next(i for i, m in enumerate(messages) if "using Basic" in m)
     assert download_at < fallback_at
     assert list(tmp_path.glob("*_translated*"))
 
@@ -244,7 +244,7 @@ def test_missing_det_v4_falls_back_to_ctd_and_keeps_using_it(fake_translation, m
     notes = [i for i, m in enumerate(messages) if "unavailable" in m]
     assert [messages[i] for i in notes] == ["Inksight 4 detector unavailable — using CTD."]
     assert messages[notes[0] + 1] == "Downloading the CTD text detector"
-    assert not any("OpenCV detector" in m for m in messages)
+    assert not any("using Basic" in m for m in messages)
     assert [d.pages for d in made] == [2]   # one CTD, reused for the second page
 
 
@@ -253,6 +253,6 @@ def test_missing_det_v4_and_ctd_fall_back_to_opencv(fake_translation, make_image
     messages = _detect_messages(reg, fake_translation, [make_image()], tmp_path)
     notes = [m for m in messages if "unavailable" in m]
     assert notes[0].startswith("Inksight 4 detector unavailable")
-    assert notes[1].startswith("CTD detector unavailable") and "OpenCV detector" in notes[1]
+    assert notes[1].startswith("CTD detector unavailable") and "using Basic" in notes[1]
     assert len(notes) == 2
     assert list(tmp_path.glob("*_translated*"))

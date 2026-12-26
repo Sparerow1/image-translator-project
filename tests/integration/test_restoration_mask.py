@@ -165,7 +165,7 @@ def test_ctd_failing_mid_job_keeps_earlier_masks(fake_translation, make_image, t
     restorer = _RecordingRestorer()
     reg = ModelRegistry()
     reg.register(Stage.DETECTION, "det", lambda c: _FailsOnSecondPage())
-    reg.register(Stage.DETECTION, "opencv", lambda c: OpenCVDetector())
+    reg.register(Stage.DETECTION, "opencv", lambda c: OpenCVDetector(), label="Basic")
     reg.register(Stage.OCR, "fake", lambda c: FakeOCRProvider(default_text="テスト"))
     reg.register(Stage.RESTORATION, "rec", lambda c: restorer)
     orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
@@ -180,6 +180,6 @@ def test_ctd_failing_mid_job_keeps_earlier_masks(fake_translation, make_image, t
     first, second = state.pages
     assert first.text_mask is not None
     assert second.text_mask is None
-    assert any("OpenCV detector" in e.message for e in events)
+    assert any("using Basic" in e.message for e in events)
     assert len(restorer.masks) == 2
     assert np.count_nonzero(restorer.masks[0]) == 200   # page 1: ink only

@@ -295,8 +295,8 @@ def test_settings_lists_det_v4_only_when_installed_and_keeps_ctd_default(
         dialog = SettingsDialog(AppConfig(), build_default_registry(), CPUBackend())
         qtbot.addWidget(dialog)
         options = [dialog._detector.itemText(i) for i in range(dialog._detector.count())]
-        assert options == (["CTD", "Inksight 4", "OpenCV (no weights)"] if installed
-                           else ["CTD", "OpenCV (no weights)"])
+        assert options == (["CTD", "Inksight 4", "Basic"] if installed
+                           else ["CTD", "Basic"])
         assert dialog._detector.currentText() == "CTD"
         assert dialog.updated_config().models.detector == "ctd"   # the id is saved
 
