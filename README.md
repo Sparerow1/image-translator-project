@@ -5,7 +5,7 @@ into **English** or **Chinese (Simplified)**.
 
 By default it runs on **upstream pre-trained models**. Our own text detector,
 **Inksight 4**, can be chosen in Settings once its weights file is installed; the
-weights are not published yet.
+weights are not published yet and are for **non-commercial / research use only**.
 
 | Stage | Default | Fallback |
 |-------|---------|----------|
@@ -101,4 +101,9 @@ manga + manhwa scope and a custom-training track; see `docs/PROGRESS.md` →
 
 ## License
 
-MIT
+- **Code and docs:** MIT.
+- **Inksight model weights:** non-commercial / research use only (CC BY-NC 4.0).
+  They were trained on Manga109. The MIT license does not cover them.
+
+Full terms: **[LICENSE](LICENSE)**. Models by others:
+[THIRD_PARTY_MODELS.md](THIRD_PARTY_MODELS.md).

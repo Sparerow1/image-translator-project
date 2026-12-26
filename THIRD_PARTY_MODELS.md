@@ -1,6 +1,6 @@
 # Third-party models
 
-image-translator is MIT-licensed. It uses pre-trained models made by other
+image-translator's code is MIT-licensed. It uses pre-trained models made by other
 people. **No model weights are included in this repository or in any release
 package.** The app downloads each model the first time it is needed, directly
 from the original publisher. It verifies every file against a pinned SHA-256
@@ -59,6 +59,9 @@ Not a third-party model, listed here for completeness: trained by this project
 on Manga109, starting from torchvision's ImageNet ResNet-34 weights (BSD). It is
 **not published and not included**; the app offers it only when
 `det-v4-round06.onnx` is already in the model cache under `detection/`.
+
+**License: non-commercial / research use only (CC BY-NC 4.0)**, not MIT. See
+[LICENSE](LICENSE), Part 2.
 
 ## Note on Manga109 (non-commercial)
 

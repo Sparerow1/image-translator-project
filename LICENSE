@@ -1,0 +1,71 @@
+This repository uses two licenses:
+
+  Part 1. Source code and documentation: MIT License
+  Part 2. Inksight model weights: NON-COMMERCIAL / RESEARCH USE ONLY
+          (CC BY-NC 4.0)
+
+The MIT License in Part 1 does NOT apply to the model weights in Part 2.
+
+
+===============================================================================
+Part 1. Source code and documentation
+===============================================================================
+
+MIT License
+
+Copyright (c) 2026 Sparerow1
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+===============================================================================
+Part 2. Inksight model weights
+===============================================================================
+
+Copyright (c) 2026 Sparerow1
+
+"Inksight model weights" means the trained weights of the Inksight text
+detectors made by this project (including Inksight 4, file
+"det-v4-round06.onnx"), in any file format, wherever they are obtained,
+including when they are packaged with the application.
+
+The Inksight model weights are for NON-COMMERCIAL AND RESEARCH USE ONLY. They
+are licensed under the Creative Commons Attribution-NonCommercial 4.0
+International License (CC BY-NC 4.0):
+
+  Summary:    https://creativecommons.org/licenses/by-nc/4.0/
+  Full terms: https://creativecommons.org/licenses/by-nc/4.0/legalcode
+
+In short (the full terms apply): you may use, share and adapt the weights for
+non-commercial purposes if you give credit and say what you changed. You may
+not use them, or models adapted from them, for commercial purposes.
+
+Training data: the weights were trained on the Manga109 dataset (Aizawa Lab,
+The University of Tokyo), whose terms limit the dataset to academic purposes
+and forbid commercial use. This license covers only the weights. It grants no
+rights to the Manga109 dataset or to any manga in it, none of which is
+included here. Anyone using Manga109 must follow its own terms.
+
+
+===============================================================================
+Third-party models
+===============================================================================
+
+Other models the application downloads (such as CTD, big-LaMa and MangaOCR) are
+not covered by this file. See THIRD_PARTY_MODELS.md for their sources and terms.

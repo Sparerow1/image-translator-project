@@ -10,6 +10,35 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
+## D12 — Inksight weights: open, non-commercial / research use only
+
+**Status:** Decided (2026-12-26, user).
+
+### Context
+
+Inksight 4 was trained on the full Manga109, whose readme says "academic purposes
+only", no commercial use and no transfer of the data. It says nothing about
+trained models. Manga109-s (87 books) explicitly allows publishing trained models
+with credit; CTD was trained on that version.
+
+### Decision
+
+- Inksight is an open-weights model for **non-commercial / research use only**
+  (CC BY-NC 4.0). The code stays MIT (D3). Both are stated in `LICENSE`.
+- The user wants to distribute it with the app.
+
+### Consequences
+
+- D3 rule 2 (weights never bundled) still holds for other people's models. A
+  release package may include Inksight weights together with `LICENSE`. Weights
+  are still never committed to git.
+- An app package that includes Inksight can't be sold as it is.
+- **Known risk, accepted by the user:** whether "academic purposes only" allows
+  publishing a model trained on the full dataset is not stated. Asking the
+  Manga109 team, or retraining on Manga109-s, would settle it.
+
+---
+
 ## D11 — Byproducts live in `image-translator-runs/`
 
 **Status:** Decided (2026-12-25, user).
@@ -223,8 +252,8 @@ art or screentone.
 
 ### Open
 
-- How trained weights reach users (opt-in download / private only).
-  The user chose to decide this later. Full Manga109 is academic-only.
+- How trained weights reach users: licence and packaging decided in D12; the
+  packaging itself is not built yet (roadmap step 9).
 - **Decided (2026-12-26):** round 6 is a selectable detector in the app, named
   **Inksight 4** (id `det_v4`); the OpenCV detector is shown as **Basic**. CTD
   stays the default and is Inksight's first fallback. It drops boxes with no

@@ -61,7 +61,8 @@ decided lives in `docs/DECISIONS.md`.
   - **Done (2026-12-26): round 6 is in the app as "Inksight 4"** (id `det_v4`,
     Settings → Detector), with that rule built in; CTD stays the default and is
     its fallback. The weights file is in this computer's model cache only.
-    **Open:** how users get the weights; whether it becomes the default; big
+    **Licence decided (D12):** non-commercial / research use only, in `LICENSE`.
+    **Open:** packaging the weights with the app (step 9); whether it becomes the default; big
     brush lettering (needs better training); missing Manga109 labels.
   - **IDEA (user, 2026-12-23): try a newer backbone** than ResNet-34, after the
     evaluation fix and the missing labels. Researched:
@@ -510,6 +511,11 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-26 — LICENSE file added (D12)
+
+- The repo said MIT but had no `LICENSE` file. Added: MIT for code and docs,
+  CC BY-NC 4.0 for the Inksight weights. No code changed.
 
 ### 2026-12-26 — Inksight 4 in the app (D10)
 
