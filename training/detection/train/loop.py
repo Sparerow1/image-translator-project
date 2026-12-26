@@ -196,7 +196,8 @@ class Trainer:
         """Learn from one :func:`~training.detection.train.data.collate` batch.
 
         Returns:
-            The losses, still on the device: reading one waits for the GPU.
+            The losses and ``grad_norm`` (before clipping), still on the device:
+            reading one waits for the GPU.
         """
         images, masks, boxes, targets = batch
         for group in self.optimizer.param_groups:
@@ -208,9 +209,9 @@ class Trainer:
         losses = detector_loss(out, boxes, masks, self.config.loss, targets)
         self.optimizer.zero_grad(set_to_none=True)
         losses["total"].backward()
-        torch.nn.utils.clip_grad_norm_(self.model.parameters(), 10.0)
+        grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), 10.0)
         self.optimizer.step()
-        return {name: loss.detach() for name, loss in losses.items()}
+        return {name: loss.detach() for name, loss in losses.items()} | {"grad_norm": grad_norm}
 
 
 def _log(run: Path, entry: dict) -> None:
@@ -265,9 +266,9 @@ def _check_same_selection(last: Path, config: TrainConfig) -> None:
 
 
 def _check_finite(finite: torch.Tensor, step: int) -> None:
-    """Stop the run if any loss since the round began was NaN or infinite."""
+    """Stop the run if any loss or gradient since the round began was NaN or infinite."""
     if not bool(finite):
-        raise FloatingPointError(f"Loss is not finite at or before step {step}")
+        raise FloatingPointError(f"Loss or gradient is not finite at or before step {step}")
 
 
 def train(config: TrainConfig) -> dict:
@@ -276,7 +277,7 @@ def train(config: TrainConfig) -> dict:
     Raises:
         ValueError: if there are no training pages, or the run being resumed
             has another network or picked its best round another way.
-        FloatingPointError: if the loss stops being finite (checked every
+        FloatingPointError: if the loss or gradient stops being finite (checked every
             ``log_every`` steps and before a round is saved).
         OSError: if a hints file can't be read.
     """
@@ -315,6 +316,8 @@ def train(config: TrainConfig) -> dict:
     if last.is_file():
         state = torch.load(last, map_location=device, weights_only=False)
         model.load_state_dict(state["model"])
+        for group in state["optimizer"]["param_groups"]:
+            group["fused"] = True if config.fused else None   # this run's choice, not the old one
         optimizer.load_state_dict(state["optimizer"])
         start_epoch, step, best = state["epoch"] + 1, state["step"], state["best"]
         logger.info("Resumed from %s at epoch %d", last, start_epoch)
@@ -332,7 +335,8 @@ def train(config: TrainConfig) -> dict:
         finite = torch.ones((), dtype=torch.bool, device=device)
         for batch in loader:
             losses = trainer.step(batch, config.lr * lr_factor(step, total, config.warmup_steps))
-            finite &= torch.isfinite(losses["total"])
+            # A finite loss can still have a NaN gradient, which ruins the weights.
+            finite &= torch.isfinite(losses["total"]) & torch.isfinite(losses["grad_norm"])
             step += 1
             if step % config.log_every == 0:
                 _check_finite(finite, step)

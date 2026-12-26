@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import itertools
 import multiprocessing as mp
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import torch
@@ -20,7 +23,14 @@ from training.detection.model.network import (
 )
 from training.detection.model.onnx_export import check_onnx, export_onnx
 from training.detection.train import benchmark
-from training.detection.train.benchmark import GpuMonitor, ModelSpeed, Setup, format_row, plan
+from training.detection.train.benchmark import (
+    GpuMonitor,
+    ModelSpeed,
+    Setup,
+    Together,
+    format_row,
+    plan,
+)
 from training.detection.train.data import AugmentConfig
 from training.detection.train.loop import TrainConfig, Trainer
 
@@ -146,58 +156,152 @@ def test_plan_measures_each_model_alone_and_then_together():
 
 def test_gpu_numbers_cover_only_the_timed_part_and_missing_ones_are_none():
     monitor = GpuMonitor()
-    assert monitor.summary(10) == {"power_w": None, "gpu_memory_gb": None}
-    monitor._samples = [(0.0, "100.0, 9000\n"), (15.0, "600.0, 1000\n"), (20.0, "700.0, 2000\n")]
-    assert monitor.summary(10) == {"power_w": 650, "gpu_memory_gb": 2.1}
+    assert monitor.summary(0, 10) == {"power_w": None, "gpu_memory_gb": None}
+    monitor._samples = [(4.0, "100.0, 9000\n"), (15.0, "600.0, 1000\n"),
+                        (20.0, "700.0, 2000\n"), (21.0, "20.0, 9000\n")]
+    assert monitor.summary(5, 20.5) == {"power_w": 650, "gpu_memory_gb": 2.1}   # no idle tail
     monitor._samples = [(1.0, "[N/A], 1000\n")]
-    assert monitor.summary(10) == {"power_w": None, "gpu_memory_gb": 1.0}
+    assert monitor.summary(0, 10) == {"power_w": None, "gpu_memory_gb": 1.0}
 
+
+@pytest.mark.parametrize("visible, gpu", [(None, "0"), ("", "0"), ("2,3", "2")])
+def test_the_monitor_watches_the_gpu_that_trains(monkeypatch, visible, gpu):
+    commands = []
+
+    def popen(command, **_options):
+        commands.append(command)
+        raise OSError
+
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    if visible is not None:
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", visible)
+    monkeypatch.setattr(benchmark.subprocess, "Popen", popen)
+    with GpuMonitor():
+        pass
+    assert commands[0][:3] == ["nvidia-smi", "-i", gpu]
 
 def test_monitor_works_without_nvidia_smi(monkeypatch):
     monkeypatch.setenv("PATH", "")
     with GpuMonitor() as monitor:
         pass
-    assert monitor.summary(5)["power_w"] is None
+    assert monitor.summary(0, 5)["power_w"] is None
 
 
-def _die(pipe, barrier):
+class SlowTrainer:
+    """Stands in for the real one: every step takes ``step_s`` seconds."""
+
+    step_s = 0.02
+
+    def __init__(self, config):
+        self.config = config
+        self.seen = self.config.seen = []
+
+    def step(self, batch, _lr):
+        self.seen.append((time.monotonic(), batch))
+        time.sleep(self.step_s)
+
+
+@pytest.fixture
+def fake_training(monkeypatch):
+    monkeypatch.setattr(benchmark, "Trainer", SlowTrainer)
+    monkeypatch.setattr(benchmark, "_batches", lambda _config, _fresh: itertools.count())
+
+
+def _bench_config(batch_size=8, workers=0) -> TrainConfig:
+    return TrainConfig("data", "", batch_size=batch_size, workers=workers, device="cpu")
+
+
+def test_speed_counts_pages_not_steps(fake_training):
+    config = _bench_config(batch_size=8)
+    speed = benchmark._time_steps(config, 0.5, 2, False, Together(1), 0)
+    timed = [t for t, _ in config.seen if speed.started <= t < speed.ended]
+    assert len(timed) == len(config.seen) - 2   # not the warm-up
+    assert speed.pages_per_s == pytest.approx(8 * len(timed) / (speed.ended - speed.started),
+                                              abs=0.1)
+    assert 0.5 <= speed.ended - speed.started < 2
+
+
+def test_pages_read_ahead_are_thrown_away_before_timing(fake_training):
+    fresh, kept = _bench_config(workers=3), _bench_config(workers=3)
+    benchmark._time_steps(fresh, 0.05, 2, True, Together(1), 0)
+    benchmark._time_steps(kept, 0.05, 2, False, Together(1), 0)
+    assert [batch for _, batch in fresh.seen][:3] == [0, 1, 8]   # 2 per worker skipped
+    assert [batch for _, batch in kept.seen][:3] == [0, 1, 2]
+
+
+def test_models_side_by_side_are_timed_while_the_other_trains(fake_training):
+    """One model warms up for much longer: the other trains on, before and after its timing."""
+    together, configs = Together(2), [_bench_config(), _bench_config()]
+    with ThreadPoolExecutor(2) as pool:
+        quick, slow = (job.result() for job in [
+            pool.submit(benchmark._time_steps, config, 0.4, warmup, False, together, index)
+            for index, (config, warmup) in enumerate(zip(configs, (1, 25), strict=True))])
+    warmed_up = configs[1].seen[24][0]
+    assert quick.started > warmed_up and slow.started > warmed_up
+    for config, other in ((configs[0], slow), (configs[1], quick)):
+        assert config.seen[-1][0] >= other.ended - 0.2
+    gaps = [b[0] - a[0] for a, b in itertools.pairwise(configs[0].seen)]
+    assert max(gaps) < 0.35   # it never stood still for the 0.5 s warm-up of the other
+
+
+def _die(_pipe, _together):
     os._exit(9)
 
 
-def _wait_for_partner(pipe, barrier):
-    try:
-        barrier.wait(timeout=60)
-    except Exception as error:
-        pipe.send(ModelSpeed("b", error=type(error).__name__))
+def _train_until_told(pipe, together):
+    end = time.monotonic() + 60
+    while time.monotonic() < end and not together.failed:
+        time.sleep(0.01)
+    pipe.send(ModelSpeed("b", error="told to stop" if together.failed else "never told"))
 
 
-def test_a_killed_process_does_not_leave_the_others_waiting():
+def test_a_killed_process_stops_the_others():
     context = mp.get_context("spawn")
-    barrier, pipes, processes = context.Barrier(2), [], []
-    for target in (_die, _wait_for_partner):
+    together, pipes, processes = Together(2), [], []
+    for target in (_die, _train_until_told):
         ours, theirs = context.Pipe(duplex=False)
-        processes.append(context.Process(target=target, args=(theirs, barrier)))
+        processes.append(context.Process(target=target, args=(theirs, together)))
         processes[-1].start()
         theirs.close()
         pipes.append(ours)
-    first, second = benchmark._collect(Setup(("a", "b"), 2, "plain"), pipes, barrier)
+    first, second = benchmark._collect(Setup(("a", "b"), 2, "plain"), pipes, together)
     for process in processes:
         process.join()
     assert first.backbone == "a" and "killed" in first.error
-    assert second.error == "BrokenBarrierError"
+    assert second.error == "told to stop"
 
 
-def test_running_out_of_gpu_memory_is_reported(monkeypatch):
-    def full(*_args):
-        raise torch.cuda.OutOfMemoryError("no room")
+@pytest.mark.parametrize("error, reported", [
+    (torch.cuda.OutOfMemoryError("no room"), "out of GPU memory"),
+    (ValueError("bad page"), "ValueError: bad page")])
+def test_a_failing_model_is_reported_and_stops_the_others(monkeypatch, error, reported):
+    def fail(*_args):
+        raise error
 
-    monkeypatch.setattr(benchmark, "_time_steps", full)
-    context = mp.get_context("spawn")
-    ours, theirs = context.Pipe(duplex=False)
-    barrier = context.Barrier(2)
-    benchmark._child(TrainConfig("data", ""), 1, 1, False, barrier, theirs)
-    assert ours.recv() == ModelSpeed("resnet34", error="out of GPU memory")
-    assert barrier.broken   # the model beside it stops too
+    together = Together(2)
+
+    def run(index):
+        ours, theirs = mp.get_context("spawn").Pipe(duplex=False)
+        benchmark._child(_bench_config(), 60, 1, False, together, index, theirs)
+        return ours.recv()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(benchmark, "_time_steps", fail)
+        assert run(0) == ModelSpeed("resnet34", error=reported)
+    monkeypatch.setattr(benchmark, "Trainer", SlowTrainer)
+    monkeypatch.setattr(benchmark, "_batches", lambda *_args: itertools.count())
+    assert "another model" in run(1).error
+
+
+def test_each_variant_sets_its_speed_settings():
+    base = _bench_config()
+    settings = {name: benchmark.config_for(Setup(("regnet_x_3_2gf",), 64, name),
+                                           "regnet_x_3_2gf", base) for name in VARIANT_NAMES}
+    assert {name: (c.compile, c.fused) for name, c in settings.items()} == {
+        "plain": (False, False), "fused": (False, True), "compile": (True, False),
+        "fast": (True, True)}
+    assert all((c.batch_size, c.model.backbone) == (64, "regnet_x_3_2gf")
+               for c in settings.values())
 
 
 def test_rows_show_the_sum_or_the_reason_for_failure():

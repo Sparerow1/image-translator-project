@@ -427,6 +427,25 @@ def test_a_broken_loss_stops_the_run_before_the_round_is_saved(data_dir, tmp_pat
     assert not (tmp_path / "run" / "rounds").exists() and not (tmp_path / "run/last.pt").exists()
 
 
+def test_a_nan_gradient_stops_the_run_even_with_a_fine_loss(data_dir, tmp_path, monkeypatch):
+    real = torch.nn.utils.clip_grad_norm_
+    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_",
+                        lambda *args: real(*args) * float("nan"))
+    with pytest.raises(FloatingPointError):
+        train(_config(data_dir, tmp_path / "run", epochs=1))
+    assert not (tmp_path / "run" / "rounds").exists()
+
+
+def test_a_resumed_run_uses_its_own_fused_setting(data_dir, tmp_path):
+    for epochs, fused in ((1, False), (2, True), (3, False)):
+        config = _config(data_dir, tmp_path / "run", epochs=epochs)
+        config.fused = fused
+        train(config)
+        saved = torch.load(tmp_path / "run" / "last.pt", weights_only=False)
+        assert saved["epoch"] == epochs - 1
+        assert bool(saved["optimizer"]["param_groups"][0]["fused"]) is fused
+
+
 def test_benchmark_times_models_alone_and_side_by_side(data_dir, tmp_path, capsys):
     results = tmp_path / "out" / "speed.jsonl"
     assert cli_main(["benchmark", "--data", str(data_dir), "--batch-sizes", "2", "--variants",
@@ -436,6 +455,9 @@ def test_benchmark_times_models_alone_and_side_by_side(data_dir, tmp_path, capsy
     assert [row["backbones"] for row in rows] == [
         ["resnet34"], ["regnet_x_3_2gf"], ["resnet34", "regnet_x_3_2gf"]]
     for row in rows:
+        assert row["variant"] == "fused"
+        started = max(model["started"] for model in row["models"])
+        assert min(model["ended"] for model in row["models"]) > started   # at the same time
         speeds = [model["pages_per_s"] for model in row["models"]]
         assert [model["backbone"] for model in row["models"]] == row["backbones"]
         assert all(speed > 0 for speed in speeds)
