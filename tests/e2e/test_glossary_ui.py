@@ -211,6 +211,8 @@ def test_banner_count_and_page_label(qtbot):
     banner.show()
     banner.set_count(1)
     assert banner.isVisible() and "1 new glossary entry " in banner.label.text()
+    # No emoji: many Linux systems have no font for it and draw a square.
+    assert banner.label.text().isascii()
     banner.set_count(3)
     assert "3 new glossary entries" in banner.label.text()
     banner.set_count(0)

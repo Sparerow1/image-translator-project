@@ -430,7 +430,7 @@ class GlossaryBanner(QFrame):
     def set_count(self, count: int) -> None:
         """Show the banner for ``count`` entries, or hide it when zero."""
         noun = "entry" if count == 1 else "entries"
-        self.label.setText(f"📖 {count} new glossary {noun} from this job need review.")
+        self.label.setText(f"{count} new glossary {noun} from this job need review.")
         self.setVisible(count > 0)
 
 
