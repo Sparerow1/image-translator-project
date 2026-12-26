@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from ..models.enums import RegionKind
 from ..models.regions import TranslatedRegion
+from .fonts import font_for
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class ReviewPanel(QWidget):
 
         layout.addWidget(QLabel("Source (OCR)"))
         self._ocr_edit = QPlainTextEdit()
+        self._ocr_edit.setFont(font_for("ja", self.font()))
         layout.addWidget(self._ocr_edit)
 
         layout.addWidget(QLabel("Translation"))
@@ -106,6 +108,7 @@ class ReviewPanel(QWidget):
         self._current_id = region_id
         region = self._regions[region_id]
         self._ocr_edit.setPlainText(region.ocr.text)
+        self._translation_edit.setFont(font_for(region.target_lang, self.font()))
         self._translation_edit.setPlainText(region.translation.text)
         self._sfx_box.setChecked(region.region.kind is RegionKind.SFX)
         conf = region.translation.confidence

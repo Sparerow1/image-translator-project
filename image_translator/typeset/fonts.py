@@ -36,10 +36,11 @@ FONT_SUFFIXES = (".ttf", ".otf", ".ttc", ".otc")
 # Characters a font must render to count as covering the language. The EN
 # sample includes the macron vowels of romanized names (Shin'ichirō, Yūta); the
 # ZH sample mixes common characters with simplified-only forms (们, 这, 说).
-COVERAGE_SAMPLES: dict[str, str] = {"en": "Agōū", "zh": "中文们这说"}
+# JA is not a target language; the app window uses it to show the source text.
+COVERAGE_SAMPLES: dict[str, str] = {"en": "Agōū", "zh": "中文们这说", "ja": "日本語あア"}
 # What a font must draw for the language to be readable at all (the missing-
 # font notice); Pillow's built-in font meets this for English.
-REQUIRED_SAMPLES: dict[str, str] = {"en": "Ag", "zh": "中文们这说"}
+REQUIRED_SAMPLES: dict[str, str] = {"en": "Ag", "zh": "中文们这说", "ja": "日本語あア"}
 
 # Installed fonts to prefer per language, best first (lower-case file names).
 PREFERRED_FONTS: dict[str, tuple[str, ...]] = {
@@ -71,11 +72,29 @@ PREFERRED_FONTS: dict[str, tuple[str, ...]] = {
         "droidsansfallbackfull.ttf",
         "simsun.ttc",
     ),
+    "ja": (
+        "meiryo.ttc",  # Meiryo (Windows); about as heavy as YaHei on screen
+        "yugothm.ttc",
+        "yugothr.ttc",
+        "msgothic.ttc",
+        "notosanscjkjp-regular.otf",
+        "notosanscjk-regular.ttc",
+        "notosansjp-regular.otf",
+        "notosansjp-regular.ttf",
+        "notosansjp-vf.ttf",
+        "notosansjp[wght].ttf",
+        "ipagp.ttf",
+        "ipag.ttf",
+        "takaopgothic.ttf",
+        "vl-pgothic-regular.ttf",
+        "hiragino kaku gothic pron.ttc",
+    ),
 }
 
-# Family-name hints for picking the Simplified Chinese face in a collection
+# Family-name hints for picking the right language's face in a collection
 # (e.g. "Noto Sans CJK SC" among its JP/KR/TC/HK faces).
-_FACE_HINTS: dict[str, tuple[str, ...]] = {"zh": (" SC", "GB", "YaHei", "Simplified")}
+_FACE_HINTS: dict[str, tuple[str, ...]] = {
+    "zh": (" SC", "GB", "YaHei", "Simplified"), "ja": (" JP",)}
 _MAX_FACES = 32
 _PROBE_SIZE = 24
 _MISSING_PROBE = "\U0010FFFD"  # a private-use code point no font draws
@@ -147,10 +166,10 @@ def system_font_dirs() -> list[Path]:
 
 def find_font(target_lang: str, *, search_dirs: tuple[Path, ...] | None = None,
               bundled_dir: Path | None = None) -> FontChoice | None:
-    """Find a font that renders ``target_lang`` ("en" or "zh").
+    """Find a font that renders ``target_lang`` ("en", "zh" or "ja").
 
     Args:
-        target_lang: Target language code.
+        target_lang: Language code.
         search_dirs: Installed-font folders to search; the usual system
             folders when None (tests pass a temp folder).
         bundled_dir: Folder of app-supplied fonts; ``resources/fonts/`` when
