@@ -11,6 +11,7 @@ installed font that covers the language, else Pillow's scalable default
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from .fonts import FONTS_DIR, REQUIRED_SAMPLES, FontChoice, find_font, font_cove
 logger = logging.getLogger(__name__)
 
 __all__ = ["DEFAULT_SIZE_RANGE", "FONTS_DIR", "MIN_MARGIN_PX", "FontResolver",
-           "LayoutResult", "layout_text", "normalize_text"]
+           "LayoutResult", "ink_span", "layout_text", "normalize_text"]
 
 DEFAULT_SIZE_RANGE = (8, 48)
 MIN_MARGIN_PX = 4
@@ -84,6 +85,11 @@ class LayoutResult:
     orientation: Orientation
     line_spacing: int
 
+    @property
+    def line_step(self) -> int:
+        """Pixels from one line (or column) to the next."""
+        return self.font_size + self.line_spacing
+
 
 # Unicode spaces a model may emit (no-break, en/em, ideographic) are laid out
 # as plain spaces; zero-width characters are dropped. Many fonts lack glyphs
@@ -108,6 +114,21 @@ def normalize_text(text: str) -> str:
 def _measure(font: FontType, text: str) -> tuple[int, int]:
     bbox = font.getbbox(text)
     return bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+
+def _line_spacing(size: int) -> int:
+    return max(1, int(size * 0.2))
+
+
+def ink_span(lines: Sequence[str], font: FontType, line_step: int) -> tuple[int, int]:
+    """Top and bottom of the drawn ink, relative to where the first line is drawn.
+
+    Uses the same line step as the renderer, so a layout that fits by this
+    measure also fits when drawn.
+    """
+    spans = [(i * line_step + box[1], i * line_step + box[3])
+             for i, box in enumerate(font.getbbox(line) for line in lines)]
+    return min(top for top, _ in spans), max(bottom for _, bottom in spans)
 
 
 def _wrap_horizontal(text: str, font: FontType, max_width: int) -> list[str]:
@@ -158,21 +179,22 @@ def _layout_horizontal(text: str, bbox: BBox, resolver: FontResolver,
     avail_h = max(1, int(bbox.height) - 2 * min_margin)
     lo, hi = size_range
     best_size = lo
-    best_lines: list[str] = [text]
+    # Used as is when even the smallest size is too big for the box.
+    best_lines = _wrap_horizontal(text, resolver.get(lo), avail_w)
     while lo <= hi:
         mid = (lo + hi) // 2
         font = resolver.get(mid)
         lines = _wrap_horizontal(text, font, avail_w)
-        line_h = _measure(font, "Ag")[1] or mid
-        total_h = line_h * len(lines)
+        top, bottom = ink_span(lines, font, mid + _line_spacing(mid))
+        total_h = bottom - top
         widest = max((_measure(font, line)[0] for line in lines), default=0)
         if total_h <= avail_h and widest <= avail_w:
             best_size, best_lines = mid, lines
             lo = mid + 1
         else:
             hi = mid - 1
-    spacing = max(1, int(best_size * 0.2))
-    return LayoutResult(tuple(best_lines), best_size, Orientation.HORIZONTAL, spacing)
+    return LayoutResult(tuple(best_lines), best_size, Orientation.HORIZONTAL,
+                        _line_spacing(best_size))
 
 
 def _layout_vertical(text: str, bbox: BBox, resolver: FontResolver,

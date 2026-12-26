@@ -15,7 +15,7 @@ from ..models.enums import Orientation
 from ..models.geometry import BBox
 from ..models.regions import TranslatedRegion
 from .font_analyzer import StyleProfile, analyze_region
-from .layout import FontResolver, LayoutResult, layout_text
+from .layout import FontResolver, LayoutResult, ink_span, layout_text
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -140,20 +140,20 @@ class TypesetEngine:
     def _draw_horizontal(self, draw, layout: LayoutResult, bbox: BBox, font,
                          style: StyleProfile, stroke_width: int, stroke_fill
                          ) -> None:
-        line_h = layout.font_size + layout.line_spacing
-        total_h = line_h * len(layout.lines)
-        y = bbox.y + max(0, (bbox.height - total_h) / 2)
+        # Center the ink itself: fonts leave a different gap above their letters.
+        top, bottom = ink_span(layout.lines, font, layout.line_step)
+        y = bbox.y + max(0, (bbox.height - (bottom - top)) / 2) - top
         for line in layout.lines:
-            text_w = font.getbbox(line)[2]
-            x = bbox.x + max(0, (bbox.width - text_w) / 2)
+            left, _, right, _ = font.getbbox(line)
+            x = bbox.x + max(0, (bbox.width - (right - left)) / 2) - left
             draw.text((x, y), line, font=font, fill=style.text_color,
                       stroke_width=stroke_width, stroke_fill=stroke_fill)
-            y += line_h
+            y += layout.line_step
 
     def _draw_vertical(self, draw, layout: LayoutResult, bbox: BBox, font,
                        style: StyleProfile, stroke_width: int, stroke_fill
                        ) -> None:
-        col_w = layout.font_size + layout.line_spacing
+        col_w = layout.line_step
         # Columns are laid out right-to-left.
         x = bbox.x2 - col_w
         for column in layout.lines:

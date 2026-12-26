@@ -10,8 +10,14 @@ from PIL import Image
 from image_translator.errors import PipelineError
 from image_translator.models.enums import Orientation
 from image_translator.models.geometry import BBox
+from image_translator.models.regions import (
+    OCRResult,
+    TextRegion,
+    TranslatedRegion,
+    TranslationResult,
+)
 from image_translator.pipeline.export import export_image, output_path_for
-from image_translator.typeset.engine import estimate_char_limit
+from image_translator.typeset.engine import TypesetEngine, estimate_char_limit
 from image_translator.typeset.font_analyzer import analyze_region
 from image_translator.typeset.layout import DEFAULT_SIZE_RANGE, FontResolver, layout_text
 
@@ -97,3 +103,39 @@ def test_export_rejects_unknown_format(tmp_path):
 def test_output_path_for_derives_name():
     out = output_path_for(Path("/x/page.png"), Path("/out"))
     assert out == Path("/out/page_translated.png")
+
+
+def _drawn_rows(text, box, lang="en"):
+    """Top and bottom row of the ink drawn for ``text`` in ``box``."""
+    import numpy as np
+
+    page = Image.new("RGB", (400, 500), "white")
+    tr = TranslatedRegion(region=TextRegion(id=0, bbox=box), ocr=OCRResult(text="x"),
+                          translation=TranslationResult(text=text), target_lang=lang)
+    out = np.asarray(TypesetEngine().render_page(page, page, [tr]).convert("L"))
+    rows, cols = (out < 200).nonzero()
+    assert cols.min() >= box.x and cols.max() < box.x2
+    return rows.min(), rows.max()
+
+
+@pytest.mark.parametrize("size", [(90, 60), (120, 90), (80, 200), (200, 50), (150, 150)])
+@pytest.mark.parametrize("text", [
+    "Hello", "Why are you going, Taguchi? My jumpy dog begs you, stay",
+    "gypsy\njumpy\npuppy\ngyp"])
+def test_text_stays_inside_its_box(size, text):
+    # Regression: lines were measured shorter than they were drawn, so the last
+    # one ran past the bottom edge.
+    box = BBox(100, 100, *size)
+    top, bottom = _drawn_rows(text, box)
+    assert box.y <= top and bottom < box.y2
+    assert abs((top - box.y) - (box.y2 - 1 - bottom)) <= 2   # centered
+
+
+def test_text_too_long_for_the_smallest_size_is_still_wrapped():
+    resolver = FontResolver()
+    result = layout_text("far too many words for such a small box " * 3,
+                         BBox(0, 0, 80, 20), Orientation.HORIZONTAL, resolver)
+    assert result.font_size == DEFAULT_SIZE_RANGE[0]
+    font = resolver.get(result.font_size)
+    assert len(result.lines) > 1
+    assert all(font.getbbox(line)[2] <= 80 for line in result.lines)
