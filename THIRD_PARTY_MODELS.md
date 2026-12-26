@@ -57,8 +57,8 @@ Source: [kha-white/manga-ocr](https://github.com/kha-white/manga-ocr)
 
 Not a third-party model, listed here for completeness: trained by this project
 on Manga109, starting from torchvision's ImageNet ResNet-34 weights (BSD). It is
-**not published and not included**; the app offers it only when
-`det-v4-round06.onnx` is already in the model cache under `detection/`.
+**included in the release package** and not published separately. Without the package,
+the app offers it only when `det-v4-round06.onnx` is in the model cache under `detection/`.
 
 **License: non-commercial / research use only (CC BY-NC 4.0)**, not MIT. See
 [LICENSE](LICENSE), Part 2.
