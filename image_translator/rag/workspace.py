@@ -96,7 +96,8 @@ def _build_embedding_function():  # noqa: ANN202
             model_name="intfloat/multilingual-e5-small"
         )
     except Exception:  # sentence-transformers/network unavailable
-        logger.info("multilingual-e5-small unavailable; using offline embeddings")
+        logger.warning("multilingual-e5-small unavailable; using offline embeddings",
+                       exc_info=True)
         return DeterministicEmbeddingFunction()
 
 
@@ -124,15 +125,23 @@ class SeriesWorkspace:
         # share one workspace; serialize its read-modify-write operations.
         self._lock = threading.RLock()
 
+    @property
+    def uses_offline_embeddings(self) -> bool:
+        """Whether the e5 model couldn't be loaded and the simple stand-in is used."""
+        return isinstance(self._ef, DeterministicEmbeddingFunction)
+
     def _build_client(self):  # noqa: ANN202
         try:
             import chromadb
+            from chromadb.config import Settings
         except ImportError as exc:
             raise ProviderUnavailableError(
                 "RAG requires chromadb. Install 'image-translator[rag]'."
             ) from exc
         self._root.mkdir(parents=True, exist_ok=True)
-        return chromadb.PersistentClient(path=str(self._root))
+        # Chroma reports usage to its makers unless told not to.
+        return chromadb.PersistentClient(path=str(self._root),
+                                         settings=Settings(anonymized_telemetry=False))
 
     def _collection(self, target_lang: TargetLang):  # noqa: ANN202
         name = f"glossary_{target_lang.value}"
