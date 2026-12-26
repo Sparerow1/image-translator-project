@@ -83,10 +83,10 @@ CTD_ONNX = WeightSpec(
     size_bytes=94_669_756,
 )
 
-# Our own detector (docs/DECISIONS.md D10): det-v4, round 6. Not published, so
+# Inksight 4, our own detector (docs/DECISIONS.md D10): det-v4, round 6. Not published, so
 # there is no URL; the app offers it only when the file is in the cache.
 DET_V4_ONNX = WeightSpec(
-    name="det-v4 text detector",
+    name="Inksight 4 text detector",
     filename="det-v4-round06.onnx",
     subdir="detection",
     url="",

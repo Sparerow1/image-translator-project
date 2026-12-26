@@ -268,10 +268,10 @@ def test_choosing_det_v4_in_settings_is_used_by_the_next_job(qtbot, window, monk
     window._service.registry.register(
         Stage.DETECTION, "det_v4",
         lambda c: made.append(FakeDetector(region_count=1)) or made[-1],
-        installed=lambda: True)
+        label="Inksight 4", installed=lambda: True)
     monkeypatch.setattr(config_module, "config_dir", lambda: tmp_path)
     monkeypatch.setattr(settings_dialog.SettingsDialog, "exec",
-                        lambda self: self._detector.setCurrentText("det_v4") or 1)
+                        lambda self: self._detector.setCurrentText("Inksight 4") or 1)
     window._open_settings()
     assert window._config.models.detector == "det_v4"
     assert config_module.AppConfig.load(tmp_path / "config.json").models.detector == "det_v4"
@@ -295,8 +295,25 @@ def test_settings_lists_det_v4_only_when_installed_and_keeps_ctd_default(
         dialog = SettingsDialog(AppConfig(), build_default_registry(), CPUBackend())
         qtbot.addWidget(dialog)
         options = [dialog._detector.itemText(i) for i in range(dialog._detector.count())]
-        assert ("det_v4" in options) is installed
-        assert dialog._detector.currentText() == "ctd"
+        assert options == (["CTD", "Inksight 4", "OpenCV (no weights)"] if installed
+                           else ["CTD", "OpenCV (no weights)"])
+        assert dialog._detector.currentText() == "CTD"
+        assert dialog.updated_config().models.detector == "ctd"   # the id is saved
+
+
+def test_settings_shows_the_saved_detector(qtbot, fake_keyring, monkeypatch):
+    from image_translator.config import ModelSelection
+    from image_translator.providers.detection import DetV4Detector
+    from image_translator.registry.builtin import build_default_registry
+    from image_translator.ui.settings_dialog import SettingsDialog
+
+    config = AppConfig(models=ModelSelection(detector="det_v4"))
+    # Weights gone since it was saved: the dialog shows the default instead.
+    for installed, shown in ((True, "Inksight 4"), (False, "CTD")):
+        monkeypatch.setattr(DetV4Detector, "is_installed", lambda value=installed: value)
+        dialog = SettingsDialog(config, build_default_registry(), CPUBackend())
+        qtbot.addWidget(dialog)
+        assert dialog._detector.currentText() == shown
 
 
 def test_settings_offers_big_lama_as_default_restorer(qtbot, fake_keyring):

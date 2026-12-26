@@ -273,7 +273,7 @@ def has_mask_ink(box: BBox, mask: np.ndarray) -> bool:
 
 
 class DetV4Detector:
-    """Our own text detector (det-v4, round 6), run through ``cv2.dnn`` on CPU.
+    """Inksight 4: our own text detector (det-v4, round 6), run with ``cv2.dnn`` on CPU.
 
     Compared with CTD it rarely joins neighbouring bubbles into one box
     (``docs/features/detector-training.md``, "Test-set results"). A box in which
@@ -303,7 +303,7 @@ class DetV4Detector:
         return is_cached(cls.weights, cache_root)
 
     def _load(self):  # noqa: ANN202 - returns cv2.dnn.Net
-        return _read_net(ensure_weights(self.weights, cache_root=self.cache_root), "det-v4")
+        return _read_net(ensure_weights(self.weights, cache_root=self.cache_root), "Inksight 4")
 
     def detect(self, image: Image) -> list[TextRegion]:
         """Detect text blocks on ``image`` and return them in reading order."""

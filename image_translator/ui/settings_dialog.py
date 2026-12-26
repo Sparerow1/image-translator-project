@@ -62,12 +62,15 @@ class SettingsDialog(QDialog):
         layout.addLayout(form)
 
         # --- Models ---
-        self._detector = self._combo(
-            registry.available(Stage.DETECTION, compute), config.models.detector)
+        self._detector = QComboBox()   # shows names, stores model ids
+        for model_id in registry.available(Stage.DETECTION, compute):
+            self._detector.addItem(registry.entry(Stage.DETECTION, model_id).label, model_id)
+        self._detector.setCurrentIndex(
+            max(0, self._detector.findData(config.models.detector)))
         self._detector.setToolTip(
-            "ctd = default. det_v4 = our own detector: better at keeping "
+            "CTD: the default. Inksight 4: our own detector, better at keeping "
             "neighbouring bubbles apart; listed only when its weights file is "
-            "installed. opencv = built-in, no weights.")
+            "installed. OpenCV: built-in, no weights.")
         form.addRow("Detector", self._detector)
         self._ocr = self._combo(
             registry.available(Stage.OCR, compute), config.models.ocr)
@@ -182,7 +185,7 @@ class SettingsDialog(QDialog):
     def updated_config(self) -> AppConfig:
         """Return a new :class:`AppConfig` reflecting the dialog's selections."""
         cfg = self._config.model_copy(deep=True)
-        cfg.models.detector = self._detector.currentText()
+        cfg.models.detector = self._detector.currentData()
         cfg.models.ocr = self._ocr.currentText()
         cfg.models.restorer = self._restorer.currentText()
         cfg.providers.provider = self._provider.currentText()

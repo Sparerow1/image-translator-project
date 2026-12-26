@@ -324,6 +324,10 @@ class PipelineOrchestrator:
             return with_mask(image)
         return detector.detect(image), None
 
+    def _detector_label(self, model_id: str) -> str:
+        """The detector's name as shown to the user."""
+        return self.registry.entry(Stage.DETECTION, model_id).label
+
     def _detect(self, detector, image, page_index: int, total: int, selected_id: str
                 ) -> Generator[StageResult, None, tuple[list[TextRegion], Any, Any]]:
         """Detect, trying the selected model's fallbacks if it is unavailable.
@@ -347,8 +351,9 @@ class PipelineOrchestrator:
                 continue
             fallback = self.registry.create(Stage.DETECTION, fallback_id, self.compute)
             using = ("the built-in OpenCV detector (no weights)"
-                     if fallback_id == FALLBACK_DETECTOR else f"'{fallback_id}'")
-            note = f"'{failed_id}' detector unavailable — using {using}."
+                     if fallback_id == FALLBACK_DETECTOR else self._detector_label(fallback_id))
+            note = (f"{self._detector_label(failed_id)} detector unavailable — "
+                    f"using {using}.")
             logger.warning("%s (%s)", note, cause)
             yield StageResult("detect", percent, page_index, note)
             notice = self._download_notice(fallback)

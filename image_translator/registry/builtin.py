@@ -49,7 +49,7 @@ def build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True
                       label="CTD")
     registry.register(Stage.DETECTION, "det_v4",
                       lambda c: DetV4Detector(device=c.torch_device),
-                      label="det-v4 (our own)", installed=DetV4Detector.is_installed)
+                      label="Inksight 4", installed=DetV4Detector.is_installed)
     registry.register(Stage.DETECTION, "opencv",
                       lambda c: OpenCVDetector(device=c.torch_device),
                       label="OpenCV (no weights)")

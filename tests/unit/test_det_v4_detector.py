@@ -140,5 +140,5 @@ def test_file_opencv_cannot_load_is_a_model_load_error(tmp_path):
                                   hashlib.sha256(body).hexdigest(), len(body))
     (tmp_path / "detection").mkdir()
     (tmp_path / "detection" / "x.onnx").write_bytes(body)
-    with pytest.raises(ModelLoadError, match="Could not load det-v4"):
+    with pytest.raises(ModelLoadError, match="Could not load Inksight 4"):
         detector.detect(PAGE)
