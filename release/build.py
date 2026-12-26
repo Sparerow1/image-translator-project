@@ -23,7 +23,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LICENCES = ROOT / "release/licenses"
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "release")]
+
+import rust_notices  # noqa: E402
 
 from image_translator import __version__  # noqa: E402
 from image_translator.providers.weights import (  # noqa: E402
@@ -35,10 +37,11 @@ from image_translator.providers.weights import (  # noqa: E402
 # Installed for the build only, so not in the package.
 BUILD_TOOLS = {"pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pip",
                "wheel", "uv", "pytest", "pytest-qt", "pluggy", "iniconfig", "fonttools"}
-# Libraries whose own files don't include their licence.
+# Libraries whose own files don't include their licence, or that of code inside them.
 MISSING_TEXTS = {"pyside6-essentials": ("LGPL-3", "GPL-3", "qt-6.11.1-third-party"),
                  "shiboken6": ("LGPL-3", "GPL-3"),
-                 "tokenizers": ("Apache-2.0",)}
+                 "tokenizers": ("Apache-2.0",),
+                 "torch": ("torch-2.12.0-intel",), "opencv-python-headless": ("libdrm",)}
 LICENCE_FILE = re.compile(r"(licen[cs]e|notice|copying)", re.IGNORECASE)
 # Libraries inside the bundled Linux Python (python-build-standalone 20250409), as the
 # linker flags it was built with, and their files in licenses/python. None: part of
@@ -58,6 +61,9 @@ LICENCE_INTRO = """Libraries included in this package, each with its licence.
 Qt (PySide6, shiboken6) is used under the LGPL version 3. Its libraries are separate
 files in the "_internal" folder and can be replaced with your own build. Source code:
 https://download.qt.io/official_releases/QtForPython/ and https://code.qt.io/
+
+FFmpeg (included with OpenCV) is used under the LGPL version 2.1. Source code:
+https://ffmpeg.org/download.html and https://github.com/opencv/opencv-python
 
 The Linux package's Python contains Berkeley DB, whose licence asks for the source code of
 the programs that use it: https://github.com/Sparerow1/image-translator-project (this app),
@@ -92,6 +98,12 @@ def check_contents(app: Path) -> None:
     gpl = [p.name for p in app.rglob("*") if p.name.startswith(GPL_ONLY)]
     if gpl:
         raise SystemExit(f"The package must not hold GPL-only libraries, found {gpl}")
+    libraries = [p for p in app.rglob("*") if p.suffix in (".so", ".pyd")]
+    crates = set().union(*map(rust_notices.crates_in, libraries))
+    listed = rust_notices.listed_crates(rust_notices.OUT.read_text(encoding="utf-8"))
+    if crates - listed:
+        raise SystemExit("Run release/rust_notices.py: no licence for these Rust libraries: "
+                         f"{sorted(crates - listed)}")
     for name in ("LICENSE", "THIRD_PARTY_MODELS.md", "THIRD_PARTY_LICENSES.txt"):
         if not (app / name).is_file() or not (app / name).stat().st_size:
             raise SystemExit(f"{name} is missing from the package")
@@ -114,6 +126,9 @@ def licence_texts(dist: Distribution) -> list[str]:
              and (LICENCE_FILE.search(file.name) or "licenses" in file.parts)]
     texts += [(LICENCES / f"{licence}.txt").read_text(encoding="utf-8")
               for licence in MISSING_TEXTS.get(name, ())]
+    parts = LICENCES / f"{name}-parts.txt"   # code inside the library, from its source package
+    if parts.is_file():
+        texts.append(parts.read_text(encoding="utf-8"))
     if not any(text.strip() for text in texts):
         raise SystemExit(f"No licence text found for {name}: add it to MISSING_TEXTS")
     return texts
@@ -183,6 +198,7 @@ def add_licences(app: Path, system_libraries: list[str]) -> None:
         parts += [_heading(f"{dist.metadata['Name']} {dist.version}"), *licence_texts(dist)]
     for package, text in sorted(system_licences(system_libraries).items()):
         parts += [_heading(f"{package} (system library)"), text]
+    parts += [_heading("Rust libraries"), rust_notices.OUT.read_text(encoding="utf-8")]
     parts += [_heading("LGPL version 2.1"),
               (LICENCES / "LGPL-2.1.txt").read_text(encoding="utf-8")]
     (app / "THIRD_PARTY_LICENSES.txt").write_text("\n\n".join(parts), encoding="utf-8")

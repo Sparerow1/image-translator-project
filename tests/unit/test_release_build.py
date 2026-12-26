@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("release_build", ROOT / "release/build.py")
 build = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build)
+rust = build.rust_notices
 
 
 @pytest.fixture
@@ -110,6 +111,14 @@ def test_licence_texts_are_collected(tmp_path):
         assert part in qt[-1]
 
 
+@pytest.mark.parametrize("name, part", [
+    ("scipy", "SuperLU"), ("scikit_learn", "Chih-Jen Lin"), ("chromadb", "hnswlib"),
+    ("opencv-python-headless", "libdrm"), ("torch", "oneDNN")])
+def test_code_inside_a_library_gets_its_licence_too(tmp_path, name, part):
+    texts = build.licence_texts(_library(tmp_path, name, "main"))
+    assert texts[0] == "main" and part in "".join(texts[1:])
+
+
 def test_library_without_a_licence_text_stops_the_build(tmp_path):
     with pytest.raises(SystemExit, match="mystery"):
         build.licence_texts(_library(tmp_path, "mystery", None))
@@ -132,6 +141,44 @@ def test_licences_of_libraries_inside_python_are_collected():
     assert "Oracle" in texts["bdb"]
 
 
+def _binary(crate: str) -> bytes:
+    return b"\0\x7f/root/.cargo/registry/src/index.crates.io-1949cf8c/" + crate.encode() + (
+        b"/src/lib.rs\0")
+
+
+def test_rust_code_without_a_notice_stops_the_build(app):
+    (app / "good.so").write_bytes(_binary("colored-3.0.0"))
+    build.check_contents(app)
+    (app / "bad.so").write_bytes(_binary("mystery-crate-1.2.3+4.5"))
+    with pytest.raises(SystemExit, match="mystery-crate.*1.2.3.4.5"):
+        build.check_contents(app)
+
+
+def test_lock_file_gives_every_dependency_except_those_for_tests():
+    def entry(name, *needs, source='source = "registry+x"'):
+        return (f'[[package]]\nname = "{name}"\nversion = "1.0.0"\n{source}\n'
+                f"dependencies = {list(needs)}\n")
+    lock = (entry("app", "a", "bench", source="") + entry("a", "b 1.0.0") + entry("b", "a")
+            + entry("bench", "gpl", source="") + entry("gpl") + entry("unused"))
+    skip = {"app": rust.test_only_dependencies(
+        {"dependencies": {"a": "1"}, "dev-dependencies": {"a": "1", "bench": "1"}})}
+    assert rust.crates_in_lock(lock, "app", skip) == {("a", "1.0.0"), ("b", "1.0.0")}
+
+
+def test_rust_notices_list_each_text_once_and_can_be_read_back():
+    text = rust.notices([(("b", "1.0.0"), "MIT | Bo", ["same"]),
+                         (("a", "2.0.0+x"), "Apache-2.0", ["same"]),
+                         (("c", "1.0.0"), "ISC", [])], {"ISC": "isc text"})
+    assert text.count("same") == 1 and "isc text" in text and "Bo" in text
+    assert rust.listed_crates(text) == {("a", "2.0.0+x"), ("b", "1.0.0"), ("c", "1.0.0")}
+
+
+@pytest.mark.parametrize("licence, texts", [("GPL-2.0", ["x"]), ("Strange-1.0", [])])
+def test_rust_crates_under_the_gpl_or_without_a_text_are_refused(licence, texts):
+    with pytest.raises(SystemExit, match="bloom"):
+        rust.notices([(("bloom", "0.3.2"), licence, texts)], {"MIT": "mit"})
+
+
 def test_unknown_library_inside_python_stops_the_build():
     with pytest.raises(SystemExit, match="-lgdbm"):
         build.python_library_licences("-lz -lgdbm")
@@ -140,10 +187,11 @@ def test_unknown_library_inside_python_stops_the_build():
 def test_written_licence_file_covers_parts_of_python(app, monkeypatch):
     monkeypatch.setattr(build, "distributions", lambda: [])
     monkeypatch.setattr(build.sys, "platform", "linux")
-    monkeypatch.setattr(build.sysconfig, "get_config_var", lambda name: "-ldb -lm")
+    monkeypatch.setattr(build.sysconfig, "get_config_var", {"MODLIBS": "-ldb -lm"}.get)
     build.add_licences(app, [])
     text = (app / "THIRD_PARTY_LICENSES.txt").read_text(encoding="utf-8")
     assert "bdb (inside Python)" in text
+    assert rust.OUT.read_text(encoding="utf-8") in text
     assert (build.LICENCES / "python/bdb.txt").read_text(encoding="utf-8") in text
 
 

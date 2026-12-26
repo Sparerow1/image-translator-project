@@ -2,7 +2,7 @@
 # CPU-only PyTorch keeps ~3.5 GB of CUDA libraries out. PySide6-Essentials, not
 # PySide6: the Addons wheel has GPL-only modules, and the app needs none of them.
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.12.0+cpu
+torch==2.12.0+cpu  # a new version needs new notices: licenses/torch-*-intel.txt
 PySide6-Essentials==6.11.1  # a new version needs new notices: licenses/qt-*-third-party.txt
 numpy==2.3.1
 opencv-python-headless==4.13.0.92
