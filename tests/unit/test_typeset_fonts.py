@@ -101,7 +101,7 @@ def test_find_font_zh_returns_none_without_a_cjk_font(font_dirs, make_font):
 def test_find_font_ja_picks_the_japanese_face_of_a_collection(font_dirs, make_font):
     from fontTools.ttLib import TTCollection, TTFont
 
-    bundled, installed = font_dirs
+    installed, bundled = font_dirs
     chars = COVERAGE_SAMPLES["ja"]
     faces = [make_font(installed.parent / f"{lang}.ttf", chars, family=f"Noto CJK {lang}")
              for lang in ("KR", "SC", "JP")]
