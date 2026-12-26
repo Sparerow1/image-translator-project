@@ -206,3 +206,15 @@ def test_concurrent_queue_writes_lose_nothing(workspace):
 
     assert sorted(e.target_text for e in workspace.pending(TargetLang.EN)) == sorted(
         f"New{i}" for i in range(25))
+
+
+def test_usage_reporting_to_chroma_is_off(tmp_path, monkeypatch):
+    import chromadb
+
+    from image_translator.rag.workspace import DeterministicEmbeddingFunction, SeriesWorkspace
+
+    monkeypatch.delenv("ANONYMIZED_TELEMETRY", raising=False)
+    used = {}
+    monkeypatch.setattr(chromadb, "PersistentClient", lambda **options: used.update(options))
+    SeriesWorkspace("demo", root=tmp_path, embedding_function=DeterministicEmbeddingFunction())
+    assert used["settings"].anonymized_telemetry is False

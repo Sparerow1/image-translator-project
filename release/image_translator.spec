@@ -35,11 +35,17 @@ hiddenimports = [
 analysis = Analysis(  # noqa: F821
     [str(ROOT / "release/launch.py")], pathex=[str(ROOT)], datas=datas,
     hiddenimports=hiddenimports, excludes=["tkinter", "matplotlib", "pytest", "IPython"])
-# Left out: a stray PyTorch test file (build.py allows no .pt), and Qt's GTK theme
-# plugin with the GTK libraries it pulls in from this system.
-UNWANTED = re.compile(r"\.pt$|/libqgtk3|^lib(gtk|gdk|atk|atspi|epoxy|cairo|pango)")
+# Left out: PyTorch's test programs, and two Qt plugins the app doesn't use with what
+# they pull in from this system: the GTK theme, and TIFF images (libjbig is GPL-only).
+UNWANTED = re.compile(r"^torch/bin/(?!torch_shm_manager)|/libqgtk3|/libqtiff"
+                      r"|^lib(gtk|gdk|atk|atspi|epoxy|cairo|pango|tiff|jbig)[^/]*$")
 analysis.datas = [entry for entry in analysis.datas if not UNWANTED.search(entry[0])]
 analysis.binaries = [entry for entry in analysis.binaries if not UNWANTED.search(entry[0])]
+# Libraries copied from this computer rather than from a Python package; build.py
+# adds their licences.
+OURS = (sys.prefix, sys.base_prefix, str(ROOT))
+Path(os.environ["SYSTEM_LIBRARIES"]).write_text("\n".join(sorted(
+    {source for _, source, _ in analysis.binaries if not source.startswith(OURS)})))
 exe = EXE(PYZ(analysis.pure), analysis.scripts, exclude_binaries=True,  # noqa: F821
           name="image-translator", console=sys.platform != "win32")
 COLLECT(exe, analysis.binaries, analysis.datas, name="image-translator")  # noqa: F821

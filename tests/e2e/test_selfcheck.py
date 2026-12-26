@@ -54,6 +54,41 @@ def test_page_check_fails_when_a_fallback_model_was_used(monkeypatch, tmp_path, 
         selfcheck._check_page(sample_image_ja)
 
 
+def test_page_check_fails_without_the_real_glossary_search(sample_image_ja, monkeypatch):
+    from image_translator.rag import workspace
+
+    monkeypatch.setattr(workspace, "_build_embedding_function",
+                        workspace.DeterministicEmbeddingFunction)
+    with pytest.raises(RuntimeError, match="e5"):
+        selfcheck._check_page(sample_image_ja)
+
+
+def test_page_check_fails_when_no_text_was_read(sample_image_ja, monkeypatch, fake_embeddings):
+    from image_translator.providers.detection import DetV4Detector, OpenCVDetector
+    from image_translator.providers.ocr import FakeOCRProvider
+    from image_translator.providers.restoration import OpenCVInpaintRestorer
+    from image_translator.registry import builtin
+
+    monkeypatch.setattr(DetV4Detector, "is_installed", classmethod(lambda cls: False))
+    monkeypatch.setattr(builtin, "CTDDetector", lambda **kw: OpenCVDetector())
+    monkeypatch.setattr(builtin, "LaMaMangaRestorer", lambda **kw: OpenCVInpaintRestorer())
+    assert "text boxes read" in selfcheck._check_page(sample_image_ja)
+    monkeypatch.setattr(builtin, "MangaOCRProvider",
+                        lambda **kw: FakeOCRProvider(default_text=""))
+    with pytest.raises(RuntimeError, match="no text"):
+        selfcheck._check_page(sample_image_ja)
+
+
+def test_package_without_its_weights_fails_the_check(monkeypatch):
+    from image_translator.providers.detection import DetV4Detector
+
+    monkeypatch.setattr(DetV4Detector, "is_installed", classmethod(lambda cls: False))
+    assert "optional" in selfcheck._check_detector()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    with pytest.raises(RuntimeError, match="missing from the package"):
+        selfcheck._check_detector()
+
+
 @pytest.fixture
 def fake_embeddings(monkeypatch):
     """A quick stand-in for the e5 model that does not count as the offline fallback."""

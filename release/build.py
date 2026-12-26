@@ -15,6 +15,8 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
+import tarfile
 import tempfile
 from importlib.metadata import Distribution, distributions
 from pathlib import Path
@@ -31,13 +33,15 @@ from image_translator.providers.weights import (  # noqa: E402
 )
 
 # Installed for the build only, so not in the package.
-BUILD_TOOLS = {"pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "setuptools", "pip",
+BUILD_TOOLS = {"pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pip",
                "wheel", "uv", "pytest", "pytest-qt", "pluggy", "iniconfig", "fonttools"}
 # Libraries whose own files don't include their licence.
 MISSING_TEXTS = {"pyside6-essentials": ("LGPL-3", "GPL-3"), "shiboken6": ("LGPL-3", "GPL-3"),
                  "tokenizers": ("Apache-2.0",)}
 LICENCE_FILE = re.compile(r"(licen[cs]e|notice|copying)", re.IGNORECASE)
-LICENCE_SUFFIXES = {"", ".txt", ".md", ".rst", ".apache", ".bsd", ".mit"}
+CODE_SUFFIXES = {".py", ".pyi", ".pyc", ".so", ".dll", ".pyd", ".h", ".json"}
+# Libraries under the GPL alone, which this package can't include.
+GPL_ONLY = ("libjbig", "libreadline", "libgdbm")
 LICENCE_INTRO = """Libraries included in this package, each with its licence.
 
 Qt (PySide6, shiboken6) is used under the LGPL version 3. Its libraries are separate
@@ -45,8 +49,8 @@ files in the "_internal" folder and can be replaced with your own build. Source 
 https://download.qt.io/official_releases/QtForPython/ and https://code.qt.io/
 
 The Linux package also has copies of common system libraries from the computer it was
-built on (such as X11, and GLib under the LGPL version 2.1, whose text is at the end).
-Their source code is available from the Linux distribution: https://packages.ubuntu.com/
+built on. They are listed last, followed by the LGPL version 2.1, which some of them
+use. Their source code is available from https://packages.ubuntu.com/
 """
 WEIGHT_SUFFIXES = {".onnx", ".pt", ".pth", ".safetensors"}
 
@@ -67,6 +71,9 @@ def check_contents(app: Path) -> None:
     weights = [p.name for p in app.rglob("*") if p.suffix in WEIGHT_SUFFIXES]
     if weights != [DET_V4_ONNX.filename]:
         raise SystemExit(f"The package must hold only {DET_V4_ONNX.filename}, found {weights}")
+    gpl = [p.name for p in app.rglob("*") if p.name.startswith(GPL_ONLY)]
+    if gpl:
+        raise SystemExit(f"The package must not hold GPL-only libraries, found {gpl}")
     for name in ("LICENSE", "THIRD_PARTY_MODELS.md", "THIRD_PARTY_LICENSES.txt"):
         if not (app / name).is_file() or not (app / name).stat().st_size:
             raise SystemExit(f"{name} is missing from the package")
@@ -85,8 +92,8 @@ def licence_texts(dist: Distribution) -> list[str]:
     name = dist.metadata["Name"].lower().replace("_", "-")
     texts = [Path(str(dist.locate_file(file))).read_text(encoding="utf-8", errors="replace")
              for file in dist.files or []
-             if file.suffix.lower() in LICENCE_SUFFIXES
-             and (LICENCE_FILE.match(file.name) or "licenses" in file.parts)]
+             if file.suffix.lower() not in CODE_SUFFIXES
+             and (LICENCE_FILE.search(file.name) or "licenses" in file.parts)]
     texts += [(LICENCES / f"{licence}.txt").read_text(encoding="utf-8")
               for licence in MISSING_TEXTS.get(name, ())]
     if not any(text.strip() for text in texts):
@@ -94,19 +101,70 @@ def licence_texts(dist: Distribution) -> list[str]:
     return texts
 
 
-def add_licences(app: Path) -> None:
-    """Copy our licence and write out those of every bundled library."""
+def system_licences(libraries: list[str]) -> dict[str, str]:
+    """Copyright file of each Debian/Ubuntu package that ``libraries`` came from.
+
+    Exits if a library belongs to no package: its licence would be unknown.
+    """
+    texts = {}
+    for library in libraries:
+        path = str(Path(library).resolve())
+        # The package may list /lib/x for what is now /usr/lib/x.
+        for name in (path, path.removeprefix("/usr")):
+            found = subprocess.run(["dpkg", "-S", name], capture_output=True, text=True)
+            if found.returncode == 0:
+                break
+        else:
+            raise SystemExit(f"{library} belongs to no system package; unset LD_LIBRARY_PATH?")
+        package = found.stdout.split(":")[0]
+        texts[package] = Path(f"/usr/share/doc/{package}/copyright").read_text(
+            encoding="utf-8", errors="replace")
+    return texts
+
+
+def python_licence() -> str:
+    """Licence text of the Python that is bundled."""
+    for path in (Path(sysconfig.get_path("stdlib")) / "LICENSE.txt",
+                 Path(sys.base_prefix) / "LICENSE.txt"):   # Linux, Windows
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    raise SystemExit("Python's LICENSE.txt was not found")
+
+
+def _heading(text: str) -> str:
+    return f"{'=' * 79}\n{text}\n{'=' * 79}"
+
+
+def add_licences(app: Path, system_libraries: list[str]) -> None:
+    """Copy our licence and write out those of everything bundled."""
     for name in ("LICENSE", "THIRD_PARTY_MODELS.md"):
         shutil.copy(ROOT / name, app / name)
-    parts = [LICENCE_INTRO]
+    parts = [LICENCE_INTRO, _heading(f"Python {platform.python_version()}"), python_licence()]
     for dist in sorted(distributions(), key=lambda d: d.metadata["Name"].lower()):
         if dist.metadata["Name"].lower().replace("_", "-") in BUILD_TOOLS:
             continue
-        parts += [f"{'=' * 79}\n{dist.metadata['Name']} {dist.version}\n{'=' * 79}",
-                  *licence_texts(dist)]
-    parts += [f"{'=' * 79}\nLGPL version 2.1\n{'=' * 79}",
+        parts += [_heading(f"{dist.metadata['Name']} {dist.version}"), *licence_texts(dist)]
+    for package, text in sorted(system_licences(system_libraries).items()):
+        parts += [_heading(f"{package} (system library)"), text]
+    parts += [_heading("LGPL version 2.1"),
               (LICENCES / "LGPL-2.1.txt").read_text(encoding="utf-8")]
     (app / "THIRD_PARTY_LICENSES.txt").write_text("\n\n".join(parts), encoding="utf-8")
+
+
+def make_archive(app: Path, target: Path) -> Path:
+    """Pack ``app`` as ``target`` plus a suffix, without this computer's user name."""
+    if sys.platform == "win32":
+        return Path(shutil.make_archive(str(target), "zip", app.parent, app.name))
+
+    def anonymous(entry: tarfile.TarInfo) -> tarfile.TarInfo:
+        entry.uid = entry.gid = 0
+        entry.uname = entry.gname = "root"
+        return entry
+
+    archive = target.with_name(target.name + ".tar.gz")
+    with tarfile.open(archive, "w:gz", compresslevel=6) as tar:
+        tar.add(app, arcname=app.name, filter=anonymous)
+    return archive
 
 
 def main() -> None:
@@ -118,16 +176,23 @@ def main() -> None:
     parser.add_argument("--page", type=Path, help="also run the packaged app on this page")
     args = parser.parse_args()
     weights = check_weights(args.weights.resolve())
+    if sys.base_prefix.startswith(str(Path.home())):
+        raise SystemExit("This Python is in your home folder, and its path (with your user "
+                         "name) would end up in the package. See docs/features/release-package.md")
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         work = (args.work or Path(temp)).resolve()
+        libraries = work / "system-libraries.txt"
+        env = {**os.environ, "INKSIGHT_WEIGHTS": str(weights),
+               "SYSTEM_LIBRARIES": str(libraries)}
+        env.pop("LD_LIBRARY_PATH", None)   # or the result would depend on this shell
         subprocess.run(
             [sys.executable, "-m", "PyInstaller", "--noconfirm", "--log-level=WARN",
              f"--distpath={work / 'dist'}", f"--workpath={work / 'build'}",
              str(ROOT / "release/image_translator.spec")],
-            check=True, cwd=work, env={**os.environ, "INKSIGHT_WEIGHTS": str(weights)})
+            check=True, cwd=work, env=env)
         app = work / "dist/image-translator"
-        add_licences(app)
+        add_licences(app, libraries.read_text().splitlines() if sys.platform == "linux" else [])
         check_contents(app)
         exe = app / ("image-translator.exe" if sys.platform == "win32" else "image-translator")
         page = [str(args.page.resolve())] if args.page else []
@@ -135,11 +200,8 @@ def main() -> None:
         subprocess.run([str(exe), "--self-check", *page], check=True, cwd=temp)
 
         args.out.mkdir(parents=True, exist_ok=True)
-        kind = "zip" if sys.platform == "win32" else "gztar"
-        archive = shutil.make_archive(str(args.out.resolve() / package_name()), kind,
-                                      root_dir=app.parent, base_dir=app.name)
-    print(f"{archive}  {Path(archive).stat().st_size / 1e6:.0f} MB  sha256 "
-          f"{sha256_of(Path(archive))}")
+        archive = make_archive(app, args.out.resolve() / package_name())
+    print(f"{archive}  {archive.stat().st_size / 1e6:.0f} MB  sha256 {sha256_of(archive)}")
 
 
 if __name__ == "__main__":

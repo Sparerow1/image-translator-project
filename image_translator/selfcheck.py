@@ -10,6 +10,7 @@ models), with a stand-in for the translation.
 from __future__ import annotations
 
 import importlib
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -52,6 +53,8 @@ def _check_detector() -> str:
     from .providers.detection import DetV4Detector
 
     if not DetV4Detector.is_installed():
+        if getattr(sys, "frozen", False):
+            raise RuntimeError("the Inksight 4 weights are missing from the package")
         return "Inksight 4 is not installed (optional)"
     DetV4Detector().detect(Image.new("RGB", (256, 256), "white"))
     return "Inksight 4 loads and runs"
