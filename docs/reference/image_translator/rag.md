@@ -28,6 +28,8 @@ folder doesn't exist.
 - `__init__(series_slug, *, client=None, embedding_function=None, root=None)`
   — injectable client/embedding for offline tests; otherwise a
   `PersistentClient` under `workspaces/{slug}/` and e5 embeddings.
+  Chroma's usage reporting is off.
+- `uses_offline_embeddings` — whether e5 couldn't be loaded (the reason is logged).
 - **Thread safety:** one `RLock` per instance (`_locked` decorator) guards
   every public read/write, so the pipeline thread (`propose`) and the GUI
   (approve/reject/edit) can share a workspace. It works because both use the

@@ -96,11 +96,14 @@ First-run weight download with SHA-256 verification (D3 rule 2; sources in
   `restoration`, 206 MB, same spike).
 - `weight_path(spec, cache_root=None) -> Path` —
   `<models cache>/<subdir>/<filename>`.
-- `is_cached(spec, cache_root=None) -> bool` — present with the expected size
+- `BUNDLED_MODELS_DIR`, `bundled_path(spec) -> Path | None` — the copy the release
+  package ships (`resources/models/<subdir>/`), if it has the expected size.
+- `is_cached(spec, cache_root=None) -> bool` — cached or bundled, with the expected size
   (no hashing; used for the download notice).
 - `sha256_of(path) -> str`.
 - `ensure_weights(spec, *, allow_download=True, cache_root=None, progress=None,
-  opener=None) -> Path` — returns a verified path. A cached file is re-hashed;
+  opener=None) -> Path` — returns a verified path. A bundled file is used first; a
+  damaged one is ignored with a warning, never deleted. A cached file is re-hashed;
   a bad one is deleted and re-downloaded. Downloads stream to `<file>.part`,
   hashed on the fly, then `os.replace`d into place. A per-path lock stops two
   jobs downloading the same file at once. **Every** failure (downloads off,

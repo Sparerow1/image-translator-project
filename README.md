@@ -60,7 +60,7 @@ must use. After a job, a banner shows new suggestions to approve; Settings →
 
 **Model downloads:** the CTD text detector (~95 MB) and the big-LaMa
 inpainting model (~206 MB) download on the first job, from their original
-sources, and are checksum-verified; nothing is bundled.
+sources, and are checksum-verified; none of them is bundled.
 Sources and licenses: **[THIRD_PARTY_MODELS.md](THIRD_PARTY_MODELS.md)**.
 Turn this off in Settings → "Download models on first use".
 
@@ -78,6 +78,14 @@ a CJK font. Windows always has one, and WSL uses the Windows ones. On other
 Linux systems, install one, e.g. `sudo apt install fonts-noto-cjk`. If none is
 found, the app says so. To use
 a font of your choice, put it in `image_translator/resources/fonts/`.
+
+**Check an installation:** `python -m image_translator --self-check [PAGE]` tests each
+part and says what is missing.
+
+### Release package
+
+`release/build.py` builds a Linux package that needs no Python. None is published yet.
+See **[docs/features/release-package.md](docs/features/release-package.md)**.
 
 ### Test
 

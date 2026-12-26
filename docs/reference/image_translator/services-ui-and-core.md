@@ -103,4 +103,9 @@
   config file or logged.
 - `app.py` / `__main__.py` — `run()` (loads the window's Japanese/Chinese fonts,
   then opens it) and the `python -m image_translator`
-  entry point.
+  entry point. `--self-check [PAGE]` runs `selfcheck.py` instead.
+- `selfcheck.py` — `run_self_check(page=None) -> int`: tests libraries, prompts,
+  glossary, detector and window, and with a page the whole pipeline (stand-in
+  translation). Prints a line per part; returns 0, or 1 if any failed. A swapped-in
+  fallback, a page without read text, or missing weights in the packaged app count as
+  failures.
