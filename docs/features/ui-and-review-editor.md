@@ -35,6 +35,11 @@ The PySide6 desktop shell (`PLAN.md` "Architecture", "Review UI"):
   `region_selected` / `region_changed`.
 - `ui/review_panel.py` — `ReviewPanel`; edits are staged and committed on
   **Apply** (non-destructive); flagged regions marked with ⚠.
+- `ui/fonts.py` — Japanese and Chinese text in every window. Where the system
+  has no font for them (common on Linux and WSL), it loads one at startup, e.g.
+  the Windows fonts seen from WSL; with none found, the status bar says so. The
+  OCR field prefers Japanese character shapes, the translation field the target
+  language's.
 - `ui/job_queue.py`, `ui/settings_dialog.py`, `ui/worker.py`
   (`PipelineWorker` QThread), `app.py`, `__main__.py`.
 - The UI never imports model libraries directly — it goes through
@@ -63,7 +68,8 @@ See `docs/reference/image_translator/ui.md`.
   region count > 0; review-pause→continue; a page-review flag shown as ⚠
   in the review list before export; the Settings review-pass choice and its
   save into the service config. `tests/e2e/test_glossary_ui.py`: glossary
-  window, banner and Settings button.
+  window, banner and Settings button. `tests/e2e/test_ui_fonts.py`: Japanese and
+  Chinese show as text, not squares; notice when no font is found.
 - Run with `QT_QPA_PLATFORM=offscreen` (and system GL libs on
   `LD_LIBRARY_PATH` where not installed — see `docs/PROGRESS.md`).
 

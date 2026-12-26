@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-26 (round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-26 (two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Checkpoints and galleries moved (2026-12-25)** to
   `../image-translator-runs/` (next to this repo): `det-v1/` to `det-v4/`,
@@ -116,9 +116,10 @@ decided lives in `docs/DECISIONS.md`.
   boxes and English looked bold. Both are fixed and verified live.
 - **Next step:** roadmap step 9 (PyInstaller packaging + GitHub release); no
   sign-off needed. Step 6 was checked against **live Claude** on 2026-12-15:
-  JSON is reliable (see "Live-model check" below). Before packaging, fix
-  the typeset line-height overflow (text runs past a box's bottom edge) and
-  the low-confidence flag gap (small, needs a D6 change). Ollama/Sakura is still untested live (not installed
+  JSON is reliable (see "Live-model check" below). The two bugs to fix
+  before packaging are done (2026-12-26). PyInstaller builds only for the system
+  it runs on: WSL gives a Linux package; Windows needs a Windows Python (none
+  found on this PC) or a GitHub Actions build. Ollama/Sakura is still untested live (not installed
   on the dev box).
 - **Small wins:** speed up CPU-only text removal (`cv2.inpaint` for plain
   white bubbles, LaMa only on textured art); cache the LaMa model across
@@ -246,23 +247,15 @@ build-and-test → independent QA → docs.
     weights/samples absent).
 
 - **From the live-model check (2026-12-15, Claude Sonnet 4.6):**
-  - **Low-confidence bubbles aren't flagged when review is on.** Claude marks
-    unreadable OCR at confidence 0.05–0.10 and returns a placeholder
-    (`[Garbled/OCR error — untranslatable]`, `……`), the reviewer passes it,
-    and the placeholder is typeset unflagged. `_finish` in
-    `translation/orchestrator.py` only checks low confidence when review is
-    off (D6 "Consequences"). Proposed fix: flag low self-confidence whether or
-    not review ran. Needs the user's OK because it changes D6.
+  - ~~Low-confidence bubbles aren't flagged when review is on~~ (fixed
+    2026-12-26, D6).
   - **Review ping-pong:** the retry adopts the reviewer's `suggested_fix`
     word for word, and the re-review then flags that same text. The bubble
     ends up flagged anyway. Harmless, but it's an extra call and an
     unnecessary flag.
   - **Typesetting:** ~~multi-line captions with `\n` overlap~~ (fixed
     2026-12-15: `\n` starts a new layout line). Still open:
-    - **Line-height overflow.** The last line of a tightly fitted box can
-      run past its bottom edge. `_layout_horizontal` measures line height
-      with `font.getbbox("Ag")`, but `_draw_horizontal` steps by
-      `font_size + line_spacing`.
+    - ~~Line-height overflow~~ (fixed 2026-12-26).
     - **Split narration.** A tall vertical narration line split into 3 CTD
       boxes renders partly untranslated and partly as an unreadable thin
       strip (sample 102).
@@ -511,6 +504,17 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-26 — Pre-packaging bugs and squares fixed
+
+- **Typesetting:** lines were measured shorter than they were drawn. QA's 1,400
+  random boxes: 365 had text past an edge before, 0 now (boxes too small
+  for the smallest font size left out).
+- **Flags:** low self-confidence now flags with review on too (D6).
+- **Squares:** Qt had no Japanese or Chinese font in WSL. New `ui/fonts.py` loads
+  the font the typesetter finds. The 📖 in the glossary banner was also a square,
+  and is gone.
+- Independent QA passed.
 
 ### 2026-12-26 — LICENSE file added (D12)
 

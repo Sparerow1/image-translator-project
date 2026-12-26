@@ -54,6 +54,14 @@
   `approve_all_requested` / `review_requested` signals.
 - `image_canvas.ImageCanvas` / `RegionItem` — page view + selectable,
   drag-movable region overlays; `region_selected`/`region_changed` signals.
+- `fonts` — Japanese and Chinese text in the window:
+  - `can_display(text, font)` — whether Qt can draw all of it (no squares).
+  - `install_cjk_fonts(app, *, search_dirs=None) -> list[str]` — for each
+    language Qt can't draw, loads the font `typeset.fonts.find_font` picks and
+    adds it behind the app's own font. Returns the languages still missing.
+    Must run before widgets are created.
+  - `font_for(lang, base)` — `base` with the loaded fonts, `lang`'s first.
+  - `missing_fonts_notice(missing)` — the status-bar message, or None.
 - `review_panel.ReviewPanel` — per-region editor; staged edits committed on
   Apply; `applied`/`sfx_toggled`/`region_picked` signals.
 - `settings_dialog.SettingsDialog(config, registry, compute, parent=None, *, open_glossary=None)` — a **Series Glossary…** button when `open_glossary` is given; model and
@@ -93,5 +101,6 @@
   this run; it raises `ProviderUnavailableError` only when there is also no
   env-var fallback for the provider. Secrets are never written to a plaintext
   config file or logged.
-- `app.py` / `__main__.py` — `run()` and the `python -m image_translator`
+- `app.py` / `__main__.py` — `run()` (loads the window's Japanese/Chinese fonts,
+  then opens it) and the `python -m image_translator`
   entry point.

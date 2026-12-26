@@ -78,8 +78,8 @@ unparseable or not an object.
 ### Constants
 - `MAX_TRANSLATE_RETRIES = 1` — flagged bubbles are re-translated once.
 - `FALLBACK_CONFIDENCE = 0.5` — bubbles translated by the plain-text fallback.
-- `LOW_CONFIDENCE = 0.5` — with review off, a bubble the model rates below
-  this is flagged `low_confidence: <note>`.
+- `LOW_CONFIDENCE = 0.5` — a bubble the model rates below this is flagged
+  `low_confidence: <note>`, even if the review passed it.
 - `UNPARSEABLE_REVIEW_CONFIDENCE = 0.4` — confidence when the review reply is
   not JSON or the review call fails.
 
@@ -103,7 +103,8 @@ Result per region: `text`, `confidence`, `needs_review`, `review_reasons`,
      context), then re-reviewed. Still flagged → `needs_review` with
      `"<type>: <detail>"` reasons. Review confidence caps each bubble's
      confidence (page-wide value; see PROGRESS follow-ups).
-  4. Empty final text → `needs_review` (`empty_translation`).
+  4. Empty final text → `needs_review` (`empty_translation`); own confidence
+     below `LOW_CONFIDENCE` → `needs_review` (`low_confidence: …`).
 
   Raises `TranslationError` only when a **translate** call fails. A failing
   review call keeps the drafts at `UNPARSEABLE_REVIEW_CONFIDENCE`; a failing

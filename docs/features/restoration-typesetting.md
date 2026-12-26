@@ -55,7 +55,8 @@ translated text back into each region, approximating the original lettering
     3. Pillow's built-in font, which is Latin only.
   - `layout.layout_text()` tidies the text first (Unicode spaces → spaces,
     `\n` starts a new line), then fits it into the bbox:
-    - horizontal: greedy wrap + binary-search font size;
+    - horizontal: greedy wrap + binary-search font size, measured as it is
+      drawn, so the last line stays inside the box;
     - vertical: CJK columns right to left.
   - `engine.TypesetEngine.render_page()` composites the laid-out text onto
     the restored page.
@@ -85,7 +86,8 @@ See `docs/reference/image_translator/typeset.md` and
 ## Testing
 
 - `tests/unit/test_typeset_and_export.py` — layout within size range, smaller
-  box → smaller font, vertical columns, char-limit estimate, style analysis
+  box → smaller font, vertical columns, drawn text stays inside its box and
+  centered, too-long text still wrapped, char-limit estimate, style analysis
   (dark ink on light bg), PNG/JPG export, unsupported-format error.
 - `tests/unit/test_typeset_fonts.py` — covers:
   - glyph coverage;

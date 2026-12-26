@@ -24,9 +24,11 @@ review flags something. Before step 6 the app made 5–9 calls *per bubble*.
 
 **Review default:** `auto` = on for cloud providers (Claude, OpenAI), off for
 local models (Sakura, Ollama, transformers), where the extra call costs more
-time. Settings → *Translation review pass* can force `on` or `off`. With
-review off, a bubble is flagged only if the model rates its own confidence
-below 0.5 or returns nothing.
+time. Settings → *Translation review pass* can force `on` or `off`.
+
+**Low confidence:** a bubble the model itself rates below 0.5 (typically
+unreadable OCR), or returns empty, is flagged whether or not a review ran, even
+if the review passes it. The flag adds no extra calls.
 
 **Weak-model safety:** if a reply's JSON is unusable, the bubbles it missed
 are retried in a smaller batch; if nothing came back the batch is split in
@@ -82,7 +84,7 @@ See `docs/reference/image_translator/translation.md`,
   flagged bubble retried alone with feedback; persistent failure flags only
   that bubble; unknown review ids ignored; unparseable/failed review keeps
   drafts; failed retry keeps the flag; low self-confidence flagged with
-  review off; missing ids retried; batch split sizes `[4,2,1,1,2,1,1]`;
+  review off, and with review on even if it passes; missing ids retried; batch split sizes `[4,2,1,1,2,1,1]`;
   plain-text fallback; empty fallback flagged; glossary injection, terms used
   and candidates; blank bubbles; provider errors; odd review JSON; SFX pass.
 - `tests/unit/test_page_prompts.py` — prompt contents and parser tolerance

@@ -428,6 +428,9 @@ Japanese (omitted subjects, tone).
   in `docs/PROGRESS.md`.
 - With review off (the local default) there is no QA pass; only low
   self-confidence or empty output flags a bubble.
+- **Changed 2026-12-26 (user approved):** low self-confidence (below 0.5) also
+  flags a bubble when the review ran and passed it. Before, a placeholder for
+  unreadable text could be typeset without a flag.
 - Glossary candidates use the translator's own confidence (no separate
   extraction call).
 

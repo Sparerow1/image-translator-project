@@ -13,12 +13,13 @@ Finds a font that can render the target language. No fonts ship with the
 app (`docs/DECISIONS.md` D8). Lookup order:
 1. A font in `resources/fonts/` that covers the language.
 2. A preferred installed font, searched in the usual font folders.
-3. For Chinese only: any installed font that covers it.
+3. For Chinese and Japanese: any installed font that covers it.
 
 - `FONTS_DIR` — `resources/fonts/` (optional, user-supplied fonts).
 - `COVERAGE_SAMPLES` — the characters a font must draw to be *chosen*:
   `"en": "Agōū"` (macron vowels of romanized names), `"zh": "中文们这说"`
-  (includes simplified-only forms).
+  (includes simplified-only forms), `"ja": "日本語あア"`. Japanese is not a
+  target language: the window uses it to show the source text (`ui/fonts.py`).
 - `REQUIRED_SAMPLES` — what a font must draw for the language to be readable
   at all (used by the missing-font notice): `"en": "Ag"`, `"zh"` as above.
   Pillow's built-in font meets the English one.
@@ -27,6 +28,8 @@ app (`docs/DECISIONS.md` D8). Lookup order:
     Noto Sans SC (incl. the variable `NotoSansSC-VF.ttf`), WenQuanYi,
     PingFang, Hiragino Sans GB, SimHei, DengXian, Droid Sans Fallback,
     SimSun.
+  - ja: Meiryo, Yu Gothic, MS Gothic, Noto Sans CJK JP, Noto Sans JP, IPA,
+    Takao, VL Gothic, Hiragino.
   - en: `segoeui.ttf`, `arial.ttf`, Noto Sans, DejaVu Sans, Liberation
     Sans, Ubuntu, Helvetica.
 - `FontChoice(path, index=0)` — a font file plus its face index inside a
@@ -50,7 +53,7 @@ app (`docs/DECISIONS.md` D8). Lookup order:
      Windows, where every font sits in one folder.
   3. Preferred names matched case-insensitively through a recursive listing
      (Linux, e.g. `truetype/dejavu/DejaVuSans.ttf`).
-  4. Chinese only: any installed font that covers the language (logs a
+  4. Chinese and Japanese: any installed font that covers the language (logs a
      warning if none does).
 
   English with no match returns None, so Pillow's built-in font is used. In
@@ -96,12 +99,17 @@ app (`docs/DECISIONS.md` D8). Lookup order:
   ideographic `　`, tab) become plain spaces, zero-width characters are
   removed, runs of spaces collapse, and CR/LF become `\n`. Line breaks are
   kept; blank lines are dropped.
-- `LayoutResult` — `lines`, `font_size`, `orientation`, `line_spacing`.
+- `LayoutResult` — `lines`, `font_size`, `orientation`, `line_spacing`, and
+  `line_step` (pixels from one line or column to the next).
+- `ink_span(lines, font, line_step) -> (top, bottom)` — where the drawn ink
+  starts and ends. Fitting and drawing both use it, so text that fits stays
+  inside its box.
 - `layout_text(text, bbox, orientation, resolver, *, size_range,
   min_margin)` — normalizes the text, then binary-searches the largest size
   that fits.
   - Horizontal: greedy word wrap per `\n` line, with a character wrap for
-    CJK or long tokens.
+    CJK or long tokens. Text too long even at the smallest size is still
+    wrapped, and may run past the box.
   - Vertical: CJK columns, right to left, with whitespace and newlines
     dropped.
 - Constants `DEFAULT_SIZE_RANGE=(8,48)`, `MIN_MARGIN_PX=4`.
