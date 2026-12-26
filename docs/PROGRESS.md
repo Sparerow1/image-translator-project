@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-26 (two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-26 (Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **NEXT SESSION (user, 2026-12-26): train the text detector with a new
   backbone.** First candidate: RegNetX-3.2GF (runs in `cv2.dnn`, smaller than
@@ -23,24 +23,15 @@ decided lives in `docs/DECISIONS.md`.
     seed or not, and starting a GPU pod.
   - The missing Manga109 labels, which the idea was meant to come after, are
     still open.
-- **TODO: finish the Linux package (step 9; paused by the user 2026-12-26).**
-  The code is in `release/`, committed **locally only: don't push before QA
-  passes**. Any push of `main` includes it.
-  - The first package worked, but QA failed it on licences: it held GPL-only
-    `libjbig`, and some licence texts were missing.
-  - Fixes are written (also: no user name in the package, the build ignores
-    `LD_LIBRARY_PATH`, more tests). Their 58 tests pass, and the rebuilt app
-    passed its self-check. The build was stopped while packing the archive, so
-    there is no archive now.
-  - Left: rebuild (about 5-10 minutes), full test suite, QA again, docs (a new
-    `docs/features/release-package.md`, which `build.py` already names;
-    reference, README, D8/D12), push. List the X11 libraries Linux users need:
-    on X11 the packaged app doesn't start here without `libxkbcommon-x11` and
-    several `libxcb-*`; Wayland works.
-  - Build: `~/.cache/image-translator-build/venv/bin/python release/build.py
-    --out ../image-translator-runs/package --page samples/ja/101.png`. That
-    environment uses the Python in `/var/tmp/image-translator-python`.
-  - Not published anywhere; publishing needs the user's OK.
+- **Done (2026-12-26): Linux package (step 9), QA-passed.** 621 MB, at
+  `../image-translator-runs/package/`, Inksight 4 included. How to build it, and what X11
+  users must install: `docs/features/release-package.md`.
+  - **Not published; needs the user's OK.** Rebuild first: `THIRD_PARTY_MODELS.md` inside
+    it still says Inksight 4 isn't included.
+  - Optional, from QA: three crates with another path form escape the build's Rust check
+    (their texts are included); the GPL refusal reads only the start of a licence line; name
+    CDDL-1.0 (`inferno`) in the Rust intro. Also: pin the indirect dependencies.
+  - Not tested: a real X11 desktop, other Linux distributions, the system keyring.
 - **Windows package: later (user, 2026-12-26).** Has to be built on Windows.
 - **Checkpoints and galleries moved (2026-12-25)** to
   `../image-translator-runs/` (next to this repo): `det-v1/` to `det-v4/`,
@@ -145,8 +136,8 @@ decided lives in `docs/DECISIONS.md`.
   OpenCV stays as the fallback for both detection and text removal.
   Typesetting fonts were fixed on 2026-12-15 (D8): Chinese rendered as
   boxes and English looked bold. Both are fixed and verified live.
-- **Next step:** roadmap step 9 (PyInstaller packaging + GitHub release); no
-  sign-off needed. Step 6 was checked against **live Claude** on 2026-12-15:
+- **Next step:** the Windows package and the GitHub release (step 9); publishing needs the
+  user's OK. Step 6 was checked against **live Claude** on 2026-12-15:
   JSON is reliable (see "Live-model check" below). The two bugs to fix
   before packaging are done (2026-12-26). PyInstaller builds only for the system
   it runs on: WSL gives a Linux package; Windows needs a Windows Python (none
@@ -236,7 +227,7 @@ decided lives in `docs/DECISIONS.md`.
 | 3 — Translate | TranslationOrchestrator (one JSON call per page + optional page review + 1 retry + flag; D6), bundled skills, ChromaDB RAG with confidence gates, providers (Sakura/Ollama/transformers/Claude/OpenAI) | **Done** (live calls need a configured provider/key) |
 | 4 — Review UI | ReviewPanel (editable OCR/translation, per-region SFX toggle, confidence/flag surfacing), canvas overlays, resumable review pause, glossary banner + Series Glossary window (D7) | **Done** |
 | 5 — Restoration + typeset | Resumable restore→typeset→export; pixel-mask erase; big-LaMa (anime-manga) restorer with OpenCV inpaint fallback; logic typeset (style analysis, H/V layout, render) | **Done** (2026-12-14) |
-| 6 — Polish | Compute backends (CPU/CUDA/ROCm + quiet probe), graceful model fallback, config persistence + legacy-config migration, export | **Mostly done** — PyInstaller packaging not set up |
+| 6 — Polish | Compute backends (CPU/CUDA/ROCm + quiet probe), graceful model fallback, config persistence + legacy-config migration, export | **Mostly done** — Linux package built; Windows not |
 | B — Fine-tuning | `training/detection/` data tools (export, auto masks, synthetic pages, test set + review tool), detector network + training/scoring/ONNX export | **In progress** (D10): data ready 2026-12-19; training code done 2026-12-20, first full run on RunPod |
 
 ## Roadmap
@@ -255,7 +246,7 @@ build-and-test → independent QA → docs.
 | 6 | Page-level translation (one call per page, JSON out; optional single QA pass) | **Done** (2026-12-14, D6) |
 | 7 | Glossary UI: Settings → Series Glossary panel + "N pending entries" banner | **Done** (2026-12-15, D7) |
 | 8 | Optional: Nano Banana cloud restorer / SFX redraw provider | Optional |
-| 9 | PyInstaller packaging + GitHub release | **Next** |
+| 9 | PyInstaller packaging + GitHub release | **Linux package done** (2026-12-26); Windows package and publishing open |
 
 ## Remaining work / open questions
 
@@ -428,7 +419,7 @@ build-and-test → independent QA → docs.
 - **Translation provider `auto`** now picks by target language: Sakura for ZH,
   Ollama (Qwen 2.5 default) for EN. Previously Sakura (JA→ZH only) was chosen
   for EN jobs too.
-- **PyInstaller packaging / GitHub release** (Phase 6) not yet set up.
+- **Windows package and GitHub release** (Phase 6) not done; the Linux package is.
 - **Embeddings**: `multilingual-e5-small` when `sentence-transformers` is
   installed; otherwise a deterministic offline hash embedding (weaker).
 
@@ -535,6 +526,16 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-26 — Linux release package (step 9)
+
+- New `release/` (build script, recipe, notices) and `--self-check`. The app uses
+  weights shipped with it. Chroma's usage reporting is off.
+- QA failed it three times, on licences and one test: GPL-only `libjbig`, then missing
+  notices for code inside Python, then for libdrm and Rust code. All compiled libraries
+  with a source package were then compared with their sources, which also found
+  SciPy, NumPy, scikit-learn and hnswlib parts.
+- Passed on the fourth round: 868 tests, 0 failed, 0 skipped.
 
 ### 2026-12-26 — Pre-packaging bugs and squares fixed
 

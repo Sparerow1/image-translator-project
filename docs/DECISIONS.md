@@ -31,7 +31,10 @@ with credit; CTD was trained on that version.
 
 - D3 rule 2 (weights never bundled) still holds for other people's models. A
   release package may include Inksight weights together with `LICENSE`. Weights
-  are still never committed to git.
+  are still never committed to git. Done for Linux (2026-12-26), not published:
+  `docs/features/release-package.md`.
+- The package must hold no GPL-only library, and a licence text for everything in it. The
+  build checks this, except for C/C++ code compiled into other libraries (by hand).
 - An app package that includes Inksight can't be sold as it is.
 - **Known risk, accepted by the user:** whether "academic purposes only" allows
   publishing a model trained on the full dataset is not stated. Asking the
