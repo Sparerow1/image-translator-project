@@ -144,6 +144,10 @@ art or screentone.
   `cv2.dnn` matches PyTorch. On the B300 pod, training uses a PyTorch 2.14 +
   CUDA 13 venv: the image's PyTorch 2.8 had no B300 kernels and ran ~8×
   slower in real training.
+- **Backbone comparison (user, 2026-12-26):** train RegNetX-3.2GF and a new
+  ResNet-34 the same way, from ImageNet weights. Inksight 4 is not a fair
+  baseline, since it started from det-v3. Try both at once on the B300 and
+  batches up to 128; the benchmark decides. Both always get the same settings.
 - **`train` extra pins `onnx<1.18`:** newer onnx needs protobuf 6+, which
   breaks the Google libraries the app's cloud providers use.
 - **det-v2: fine-tune for missed text, full set of fixes (2026-12-20).**

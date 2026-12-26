@@ -9,18 +9,19 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-26 (Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-26 (backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
-- **NEXT SESSION (user, 2026-12-26): train the text detector with a new
-  backbone.** First candidate: RegNetX-3.2GF (runs in `cv2.dnn`, smaller than
-  ResNet-34, backbone about 1.5x slower on CPU). Plan:
-  `docs/spikes/2026-12-23-newer-backbone.md`, "Suggested test".
-  - To do first: make the backbone selectable in
-    `training/detection/model/network.py` (ResNet-34 is fixed there), check the
-    terms of the pretrained weights, a short smoke run, an ONNX export check.
-  - For the user to decide: also train a ResNet-34 the same way (needed for a
-    fair comparison, since det-v4 started from det-v3; doubles the cost), a second
-    seed or not, and starting a GPU pod.
+- **NEXT (user, 2026-12-26): train RegNetX-3.2GF and a new ResNet-34 the same
+  way on a B300 pod.** The code is ready and QA-passed; nothing has been trained
+  for real. Steps: `training/README.md`, "Compare two backbones".
+  - The user agreed to the matching ResNet-34 run, and wants both models trained at
+    the same time and larger batches (up to 128) tried, to use more of the GPU
+    (earlier runs drew at most about 600 W of 1,100 W).
+  - Benchmark first, then pick batch size and learning rate, the same for both.
+  - For the user to decide: starting the pod (give a cost first), a second seed.
+  - Optional, from QA: a time limit in
+    `test_a_failing_model_is_reported_and_stops_the_others` (it would hang, not
+    fail, if that code broke); test which moments `measure` averages power over.
   - The missing Manga109 labels, which the idea was meant to come after, are
     still open.
 - **Done (2026-12-26): Linux package (step 9), QA-passed.** 621 MB, at
@@ -526,6 +527,17 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-26 — Selectable backbone, faster steps, speed benchmark (D10)
+
+- `--backbone`, `--compile`, `--fused` and the `benchmark` command. The box targets
+  are now pinned, and the CPU no longer waits for the loss on every step.
+- Training stops on a NaN gradient too, and refuses to resume another network.
+- QA round 1 failed the benchmark only: power included idle time, pages read
+  ahead counted as speed, weak tests. Round 2 passed: 901 passed, 0 failed,
+  0 skipped. Default ResNet-34 training is bit-identical to the old code.
+- Not tested: the B300, batches of 32-128, `--compile` side by side on a GPU, a
+  real GPU out-of-memory error.
 
 ### 2026-12-26 — Linux release package (step 9)
 
