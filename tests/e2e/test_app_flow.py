@@ -256,6 +256,49 @@ def test_clearing_a_translation_in_review_keeps_original_text(qtbot, window,
     assert exported.getpixel((int(erased.x) + 3, int(erased.y) + 3)) != (120, 120, 120)
 
 
+def test_choosing_det_v4_in_settings_is_used_by_the_next_job(qtbot, window, monkeypatch,
+                                                             make_image, tmp_path,
+                                                             fake_keyring):
+    from image_translator import config as config_module
+    from image_translator.models.enums import Stage
+    from image_translator.providers.detection import FakeDetector
+    from image_translator.ui import settings_dialog
+
+    made = []
+    window._service.registry.register(
+        Stage.DETECTION, "det_v4",
+        lambda c: made.append(FakeDetector(region_count=1)) or made[-1],
+        installed=lambda: True)
+    monkeypatch.setattr(config_module, "config_dir", lambda: tmp_path)
+    monkeypatch.setattr(settings_dialog.SettingsDialog, "exec",
+                        lambda self: self._detector.setCurrentText("det_v4") or 1)
+    window._open_settings()
+    assert window._config.models.detector == "det_v4"
+    assert config_module.AppConfig.load(tmp_path / "config.json").models.detector == "det_v4"
+
+    window.set_output_dir(tmp_path / "out")
+    window.open_image(make_image())
+    window.start_translation(target_lang="en")
+    qtbot.waitUntil(lambda: window.last_job_finished, timeout=15_000)
+    assert window.last_error is None
+    assert len(made) == 1 and len(window._state.pages[0].regions) == 1
+
+
+def test_settings_lists_det_v4_only_when_installed_and_keeps_ctd_default(
+        qtbot, fake_keyring, monkeypatch):
+    from image_translator.providers.detection import DetV4Detector
+    from image_translator.registry.builtin import build_default_registry
+    from image_translator.ui.settings_dialog import SettingsDialog
+
+    for installed in (True, False):
+        monkeypatch.setattr(DetV4Detector, "is_installed", lambda value=installed: value)
+        dialog = SettingsDialog(AppConfig(), build_default_registry(), CPUBackend())
+        qtbot.addWidget(dialog)
+        options = [dialog._detector.itemText(i) for i in range(dialog._detector.count())]
+        assert ("det_v4" in options) is installed
+        assert dialog._detector.currentText() == "ctd"
+
+
 def test_settings_offers_big_lama_as_default_restorer(qtbot, fake_keyring):
     from image_translator.registry.builtin import build_default_registry
     from image_translator.ui.settings_dialog import SettingsDialog

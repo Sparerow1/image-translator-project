@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from ..models.enums import Stage
-from ..providers.detection import CTDDetector, OpenCVDetector
+from ..providers.detection import CTDDetector, DetV4Detector, OpenCVDetector
 from ..providers.ocr import MangaOCRProvider
 from ..providers.restoration import LaMaMangaRestorer, OpenCVInpaintRestorer
 from .registry import ModelRegistry
@@ -20,6 +20,15 @@ from .registry import ModelRegistry
 # unavailable (so the app still produces output instead of erroring).
 FALLBACK_DETECTOR = "opencv"
 FALLBACK_RESTORER = "opencv_inpaint"
+
+
+def detector_fallbacks(model_id: str) -> tuple[str, ...]:
+    """Detectors to try, in order, when ``model_id`` can't run."""
+    if model_id == FALLBACK_DETECTOR:
+        return ()
+    if model_id == DetV4Detector.model_id:
+        return (CTDDetector.model_id, FALLBACK_DETECTOR)
+    return (FALLBACK_DETECTOR,)
 
 
 def build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True
@@ -38,6 +47,9 @@ def build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True
                       lambda c: CTDDetector(device=c.torch_device,
                                             allow_download=allow_downloads()),
                       label="CTD")
+    registry.register(Stage.DETECTION, "det_v4",
+                      lambda c: DetV4Detector(device=c.torch_device),
+                      label="det-v4 (our own)", installed=DetV4Detector.is_installed)
     registry.register(Stage.DETECTION, "opencv",
                       lambda c: OpenCVDetector(device=c.torch_device),
                       label="OpenCV (no weights)")

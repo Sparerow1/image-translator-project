@@ -64,6 +64,10 @@ class SettingsDialog(QDialog):
         # --- Models ---
         self._detector = self._combo(
             registry.available(Stage.DETECTION, compute), config.models.detector)
+        self._detector.setToolTip(
+            "ctd = default. det_v4 = our own detector: better at keeping "
+            "neighbouring bubbles apart; listed only when its weights file is "
+            "installed. opencv = built-in, no weights.")
         form.addRow("Detector", self._detector)
         self._ocr = self._combo(
             registry.available(Stage.OCR, compute), config.models.ocr)

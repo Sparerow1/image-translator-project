@@ -11,9 +11,10 @@ not a special-cased branch (``python-backend``).
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ..compute.backend import ComputeBackend
 from ..config import ModelSelection
@@ -29,7 +30,7 @@ from ..models.job import JobResult, TranslationJob
 from ..models.regions import OCRResult, Page, TextRegion, TranslatedRegion, TranslationResult
 from ..models.translation import GlossaryEntry, GlossaryHit
 from ..rag.workspace import SeriesWorkspace
-from ..registry.builtin import FALLBACK_DETECTOR, FALLBACK_RESTORER
+from ..registry.builtin import FALLBACK_DETECTOR, FALLBACK_RESTORER, detector_fallbacks
 from ..registry.registry import ModelRegistry
 from ..translation.orchestrator import OrchestratedTranslation, TranslationOrchestrator
 from ..translation.page import PageItem
@@ -107,11 +108,8 @@ class PipelineOrchestrator:
         for page in state.pages:
             image = self._load_image(page.image_path)
             yield self._progress("detect", page.index, total, "Detecting text")
-            page.regions, page.text_mask, detector, note = self._detect(
-                detector, image, page.index, state.models.detector)
-            if note:
-                yield StageResult("detect", self._percent("detect", page.index, total),
-                                  page.index, note)
+            page.regions, page.text_mask, detector = yield from self._detect(
+                detector, image, page.index, total, state.models.detector)
 
             yield self._progress("crop", page.index, total, "Cropping regions")
             page.crops = build_ocr_crops(image, page.regions, crop_config)
@@ -326,28 +324,42 @@ class PipelineOrchestrator:
             return with_mask(image)
         return detector.detect(image), None
 
-    def _detect(self, detector, image, page_index: int, selected_id: str):
-        """Detect, falling back to the weightless OpenCV detector if needed.
+    def _detect(self, detector, image, page_index: int, total: int, selected_id: str
+                ) -> Generator[StageResult, None, tuple[list[TextRegion], Any, Any]]:
+        """Detect, trying the selected model's fallbacks if it is unavailable.
 
-        Returns ``(regions, text_mask, detector_to_reuse, note)``. ``text_mask``
-        is the detector's pixel text mask, or None if it has none. On fallback
-        the OpenCV detector is returned so later pages reuse it, and ``note``
-        carries a user-visible message instead of raising an error dialog.
+        Yields a user-visible note (and the fallback's download message)
+        before each fallback runs, instead of raising an error dialog.
+
+        Returns:
+            ``(regions, text_mask, detector_to_reuse)``. ``text_mask`` is the
+            detector's pixel text mask, or None if it has none; later pages
+            reuse the detector that worked.
         """
         try:
-            regions, text_mask = self._run_detector(detector, image)
-            return regions, text_mask, detector, None
+            return (*self._run_detector(detector, image), detector)
         except (ProviderUnavailableError, ModelLoadError) as exc:
-            if selected_id == FALLBACK_DETECTOR:
-                raise PipelineError(
-                    f"Detection unavailable on page {page_index}: {exc}") from exc
-            fallback = self._fallback(Stage.DETECTION, FALLBACK_DETECTOR, exc,
-                                      "Detection")
-            note = (f"'{selected_id}' detector unavailable — using the built-in "
-                    "OpenCV detector (no weights).")
-            logger.warning(note)
-            regions, text_mask = self._run_detector(fallback, image)
-            return regions, text_mask, fallback, note
+            cause: Exception = exc
+        failed_id = selected_id
+        percent = self._percent("detect", page_index, total)
+        for fallback_id in detector_fallbacks(selected_id):
+            if (Stage.DETECTION, fallback_id) not in self.registry:
+                continue
+            fallback = self.registry.create(Stage.DETECTION, fallback_id, self.compute)
+            using = ("the built-in OpenCV detector (no weights)"
+                     if fallback_id == FALLBACK_DETECTOR else f"'{fallback_id}'")
+            note = f"'{failed_id}' detector unavailable — using {using}."
+            logger.warning("%s (%s)", note, cause)
+            yield StageResult("detect", percent, page_index, note)
+            notice = self._download_notice(fallback)
+            if notice:
+                yield StageResult("detect", percent, page_index, notice)
+            try:
+                return (*self._run_detector(fallback, image), fallback)
+            except (ProviderUnavailableError, ModelLoadError) as exc:
+                cause, failed_id = exc, fallback_id
+        raise PipelineError(
+            f"Detection unavailable on page {page_index}: {cause}") from cause
 
     def _inpaint(self, restorer, image, mask, selected_id: str):
         """Inpaint, falling back to OpenCV inpainting if the model is unavailable."""

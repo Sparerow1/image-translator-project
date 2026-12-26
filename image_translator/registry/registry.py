@@ -31,6 +31,8 @@ class ModelEntry:
     factory: ModelFactory
     gpu_only: bool = False
     label: str = ""
+    installed: Callable[[], bool] | None = None
+    """Checked each time models are listed; None = always offered."""
 
 
 class ModelRegistry:
@@ -40,14 +42,19 @@ class ModelRegistry:
         self._entries: dict[tuple[Stage, str], ModelEntry] = {}
 
     def register(self, stage: Stage, model_id: str, factory: ModelFactory, *,
-                 gpu_only: bool = False, label: str = "") -> None:
-        """Register a model factory. Overwriting an existing key is an error."""
+                 gpu_only: bool = False, label: str = "",
+                 installed: Callable[[], bool] | None = None) -> None:
+        """Register a model factory. Overwriting an existing key is an error.
+
+        ``installed`` hides a model from :meth:`available` while it returns
+        False (weights that can't be downloaded); :meth:`create` still works.
+        """
         key = (stage, model_id)
         if key in self._entries:
             raise RegistryError(f"Duplicate registration for {stage.value}/{model_id}")
         self._entries[key] = ModelEntry(
             stage=stage, model_id=model_id, factory=factory, gpu_only=gpu_only,
-            label=label or model_id,
+            label=label or model_id, installed=installed,
         )
         logger.debug("Registered %s/%s", stage.value, model_id)
 
@@ -63,7 +70,8 @@ class ModelRegistry:
     def available(self, stage: Stage, compute: ComputeBackend) -> list[str]:
         """Model ids for ``stage`` usable on ``compute``.
 
-        GPU-only models are hidden when the backend is CPU — this is what the
+        GPU-only models are hidden when the backend is CPU, and models whose
+        weights must be installed by hand until they are — this is what the
         Settings dropdowns call, never a static list.
         """
         is_gpu = compute.name != "cpu"
@@ -72,6 +80,8 @@ class ModelRegistry:
             if entry_stage is not stage:
                 continue
             if entry.gpu_only and not is_gpu:
+                continue
+            if entry.installed is not None and not entry.installed():
                 continue
             ids.append(model_id)
         return sorted(ids)

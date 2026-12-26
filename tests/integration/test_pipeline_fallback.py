@@ -205,3 +205,54 @@ def test_failed_lama_download_announces_then_falls_back(fake_translation, make_i
     assert events[download_at].stage == "restore"
     assert download_at < fallback_at
     assert list(tmp_path.glob("*_translated*"))
+
+
+def _det_v4_registry(tmp_path, ctd_factory) -> ModelRegistry:
+    from image_translator.providers.detection import DetV4Detector
+
+    reg = _ctd_registry(ctd_factory)
+    reg.register(Stage.DETECTION, "det_v4",   # weights not in this empty cache
+                 lambda c: DetV4Detector(cache_root=tmp_path / "cache"))
+    return reg
+
+
+def _detect_messages(registry, fake_translation, image_paths, tmp_path) -> list[str]:
+    orch = PipelineOrchestrator(registry=registry, compute=CPUBackend(),
+                                translation=fake_translation, workspace=None)
+    job = TranslationJob(job_id="v4", target_lang=TargetLang.EN, image_paths=image_paths,
+                         series_slug="demo", output_dir=tmp_path)
+    models = ModelSelection(detector="det_v4", ocr="fake", restorer="fake")
+    return [e.message for e in orch.run(job, models)]
+
+
+def test_missing_det_v4_falls_back_to_ctd_and_keeps_using_it(fake_translation, make_image,
+                                                             tmp_path):
+    class _CTD(FakeDetector):
+        pages = 0
+
+        def download_notice(self):
+            return "Downloading the CTD text detector"
+
+        def detect(self, image):
+            self.pages += 1
+            return super().detect(image)
+
+    made = []
+    reg = _det_v4_registry(tmp_path, lambda c: made.append(_CTD()) or made[-1])
+    page = make_image()
+    messages = _detect_messages(reg, fake_translation, [page, page], tmp_path)
+    notes = [i for i, m in enumerate(messages) if "unavailable" in m]
+    assert [messages[i] for i in notes] == ["'det_v4' detector unavailable — using 'ctd'."]
+    assert messages[notes[0] + 1] == "Downloading the CTD text detector"
+    assert not any("OpenCV detector" in m for m in messages)
+    assert [d.pages for d in made] == [2]   # one CTD, reused for the second page
+
+
+def test_missing_det_v4_and_ctd_fall_back_to_opencv(fake_translation, make_image, tmp_path):
+    reg = _det_v4_registry(tmp_path, lambda c: _UnavailableDetector())
+    messages = _detect_messages(reg, fake_translation, [make_image()], tmp_path)
+    notes = [m for m in messages if "unavailable" in m]
+    assert notes[0].startswith("'det_v4' detector unavailable")
+    assert notes[1].startswith("'ctd' detector unavailable") and "OpenCV detector" in notes[1]
+    assert len(notes) == 2
+    assert list(tmp_path.glob("*_translated*"))

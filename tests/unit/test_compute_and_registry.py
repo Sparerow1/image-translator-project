@@ -7,7 +7,8 @@ import pytest
 from image_translator.compute import CPUBackend, available_backends, backend, detect_backend
 from image_translator.errors import RegistryError
 from image_translator.models.enums import Stage
-from image_translator.registry.builtin import build_default_registry
+from image_translator.providers.detection import DetV4Detector
+from image_translator.registry.builtin import build_default_registry, detector_fallbacks
 from image_translator.registry.registry import ModelRegistry
 
 
@@ -80,7 +81,34 @@ def test_gpu_only_create_on_cpu_raises():
         reg.create(Stage.RESTORATION, "gpu_model", CPUBackend())
 
 
-def test_default_registry_has_japanese_manga_models_only():
+def test_model_not_installed_is_hidden_but_can_be_created():
+    reg = ModelRegistry()
+    installed = {"value": False}
+    reg.register(Stage.DETECTION, "local", lambda c: "made",
+                 installed=lambda: installed["value"])
+    assert reg.available(Stage.DETECTION, CPUBackend()) == []
+    assert reg.create(Stage.DETECTION, "local", CPUBackend()) == "made"
+    installed["value"] = True   # checked on every call, no restart needed
+    assert reg.available(Stage.DETECTION, CPUBackend()) == ["local"]
+
+
+@pytest.mark.parametrize(("installed", "expected"), [
+    (True, ["ctd", "det_v4", "opencv"]), (False, ["ctd", "opencv"])])
+def test_det_v4_is_offered_only_when_its_weights_are_there(monkeypatch, installed, expected):
+    monkeypatch.setattr(DetV4Detector, "is_installed", lambda: installed)
+    reg = build_default_registry()
+    assert reg.available(Stage.DETECTION, CPUBackend()) == expected
+    assert isinstance(reg.create(Stage.DETECTION, "det_v4", CPUBackend()), DetV4Detector)
+
+
+@pytest.mark.parametrize(("model_id", "expected"), [
+    ("det_v4", ("ctd", "opencv")), ("ctd", ("opencv",)), ("opencv", ())])
+def test_detector_fallback_order(model_id, expected):
+    assert detector_fallbacks(model_id) == expected
+
+
+def test_default_registry_has_japanese_manga_models_only(monkeypatch):
+    monkeypatch.setattr(DetV4Detector, "is_installed", lambda: False)
     reg = build_default_registry()
     cpu = CPUBackend()
     assert reg.available(Stage.DETECTION, cpu) == ["ctd", "opencv"]
