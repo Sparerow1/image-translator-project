@@ -151,6 +151,42 @@ letters (det-v3)").
   that never checked a region was fixed). The run itself is next, on a new
   pod.
 
+## Test-set results: round 6 vs CTD (2026-12-25)
+
+All 200 approved test pages (11 books never trained on), both detectors through
+`cv2.dnn` on CPU at their default settings. Brackets: 95 % range of the
+difference when whole books are resampled.
+
+| | det-v4 round 6 | CTD | Difference |
+|---|---|---|---|
+| Box F1 (IoU 0.5) | **0.944** | 0.838 | +0.106 [0.044, 0.180] |
+| Box recall / precision | **0.985 / 0.907** | 0.817 / 0.860 | |
+| Boxes that join two or more labels | **2** | 128 (265 of 1,635 labels) | |
+| OCR character error per labelled block | **4.2 %** | 21.4 % | -17.3 [-27.3, -8.8] |
+| Page characters found, ignoring order | **97.6 %** | 95.9 % | +1.7 [0.3, 3.3] |
+| Text left after erasing | 2.26 % | 2.50 % | -0.24 [-1.27, 0.74]: a tie |
+| Erased outside labels, px/page | 2,782 | **1,231** | +1,552 [-3, 3,581] |
+| CPU time per page (median, 20 pages) | **1.2 s** | 1.7 s | |
+
+- **Scoring rules, fixed before the run:** the 5 broad-paint pages count for
+  boxes and OCR only; painted text with no Manga109 box is `IGNORE`, and an
+  unmatched box holding mostly such text is excused. No detector hints are used.
+- **OCR:** MangaOCR on each detector's boxes, letters and digits only. On the
+  labelled boxes themselves it makes 3.6 % errors. CTD's high number is mostly
+  neighbouring bubbles joined into one box: the text is read, but as one block.
+  On the blocks both detectors read, the error is 3.6 % vs 4.8 %.
+- **Round 6's weak spot: boxes with no letters marked.** The app erases such a
+  box whole (`MIN_MASK_PIXELS` in `build_restoration_mask`). Round 6 has 30 of
+  them on 26 pages, and only 6 match a label; the rest are a patterned dress,
+  sound effects or an unlabelled cover title. Not erasing them would give 903
+  px/page and 2.51 % text left (CTD 1,210 and 2.57 %). This was tried after
+  seeing the results, so check it on the validation pages before using it.
+- **Text left rests on a few pages:** one page (`BurariTessenTorimonocho__048_L`,
+  big brush lettering) holds 46 % of round 6's leftovers, and one other page 31 %
+  of CTD's. With the 5 broad-paint pages included it is 4.03 % vs 3.53 %.
+- Scripts, per-page numbers and overlays (local only):
+  `../image-translator-runs/det-v4/test-vs-ctd-2026-12-25/`.
+
 ## Tests
 
 - `tests/unit/test_training_detector_model.py`: shapes, target assignment

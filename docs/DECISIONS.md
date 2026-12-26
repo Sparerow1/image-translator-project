@@ -225,12 +225,12 @@ art or screentone.
 
 - How trained weights reach users (opt-in download / private only).
   The user chose to decide this later. Full Manga109 is academic-only.
-- Before scoring against CTD, decide what to do with the flaws still in
-  approved test pages: broad paint over whole text areas (about 12 pages),
-  painted text that has no Manga109 box (15 pages), and leftover tone
-  (about 6 boxes). Options: shrink the paint to the ink, mark unboxed text
-  `IGNORE`, or score boxes only on those pages. Box scores aren't affected;
-  mask scores are.
+- Whether round 6 replaces CTD as the app's default detector. On the test set it
+  is better at boxes and OCR and ties on text left
+  (`docs/features/detector-training.md`, "Test-set results").
+- **Settled (2026-12-25):** flawed test pages. The user agreed to score the 5
+  broad-paint pages on boxes and OCR only, and to ignore painted text that has
+  no Manga109 box. The masks were not changed.
 
 ### Consequences
 

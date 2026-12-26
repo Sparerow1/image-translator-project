@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-25 (round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-25 (round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Checkpoints and galleries moved (2026-12-25)** to
   `../image-translator-runs/` (next to this repo): `det-v1/` to `det-v4/`,
@@ -48,8 +48,15 @@ decided lives in `docs/DECISIONS.md`.
   - **Done (2026-12-25): training evaluation fixed.** Rounds are judged by text
     left after erasing (`erase_score`) on all val pages plus 600 synthetic hard
     pages; every round is kept. See `docs/features/detector-training.md`, "How a
-    round is picked". **NEXT:** the missing labels and the test-set flaws, then
-    det-v4 (round 6) vs CTD on the 200 test pages.
+    round is picked". 
+  - **Done (2026-12-25): round 6 vs CTD on the 200 test pages.** Round 6 is
+    clearly better at boxes (F1 0.944 vs 0.838) and at what OCR reads (4.2 % vs
+    21.4 % character error), and faster; text left is a tie; it erases more
+    outside labels, mostly from boxes with no letters marked, which the app
+    erases whole. Table: `docs/features/detector-training.md`, "Test-set
+    results". **NEXT (needs the user's OK):** check "don't erase a box with no
+    marked letters" on val, then add round 6 to the app as a detector with CTD
+    as the fallback. How users get the weights is still open.
   - **IDEA (user, 2026-12-23): try a newer backbone** than ResNet-34, after the
     evaluation fix and the missing labels. Researched:
     `docs/spikes/2026-12-23-newer-backbone.md`. ConvNeXt-Tiny does not load
@@ -495,6 +502,13 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-25 — det-v4 round 6 vs CTD on the test set (D10)
+
+- The user asked for the comparison and accepted the scoring rules for the
+  flawed pages. Results and rules: `docs/features/detector-training.md`,
+  "Test-set results". No code in the repo changed.
+- Round 6 exported to ONNX; `cv2.dnn` matches PyTorch (max difference 0.002).
 
 ### 2026-12-25 — Training evaluation fixed (D10)
 
