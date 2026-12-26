@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..models.enums import Orientation
-from ..models.regions import RegionCrop, TextRegion
+from ..models.regions import MIN_MASK_PIXELS, RegionCrop, TextRegion
 
 if TYPE_CHECKING:
     import numpy as np
@@ -59,12 +59,6 @@ def build_ocr_crops(image: Image, regions: list[TextRegion],
                        orientation=region.orientation, is_furigana=False)
         )
     return crops
-
-
-# A rectangle needs at least this many pixel-mask pixels to count as "has
-# text ink"; fewer (noise, or a box the user drew over empty art) falls back to
-# erasing the whole box.
-MIN_MASK_PIXELS = 8
 
 
 def build_restoration_mask(image: Image, regions: list[TextRegion],

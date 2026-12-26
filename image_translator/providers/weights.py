@@ -53,7 +53,8 @@ class WeightSpec:
         name: Human-readable model name for messages ("CTD").
         filename: File name inside the cache sub-directory.
         subdir: Cache sub-directory (``detection``, ``restoration``, ...).
-        url: Upstream download URL.
+        url: Upstream download URL, or "" for a file that has no public
+            download yet and must be put in the cache by hand.
         sha256: Expected lowercase hex SHA-256 of the file.
         size_bytes: Expected size in bytes (fast pre-check and progress total).
     """
@@ -80,6 +81,17 @@ CTD_ONNX = WeightSpec(
          "beta-0.2.1/comictextdetector.pt.onnx"),
     sha256="1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f",
     size_bytes=94_669_756,
+)
+
+# Our own detector (docs/DECISIONS.md D10): det-v4, round 6. Not published, so
+# there is no URL; the app offers it only when the file is in the cache.
+DET_V4_ONNX = WeightSpec(
+    name="det-v4 text detector",
+    filename="det-v4-round06.onnx",
+    subdir="detection",
+    url="",
+    sha256="27319f79681ed073a95005c53fcf0e2c79797be7f8f67002298e3cb32aae379e",
+    size_bytes=89_840_884,
 )
 
 # IOPaint's TorchScript export of the anime/manga fine-tuned big-LaMa
@@ -148,8 +160,9 @@ def ensure_weights(spec: WeightSpec, *, allow_download: bool = True,
         Path to the verified weight file.
 
     Raises:
-        ModelLoadError: Downloads are disabled and the file is missing, the
-            download failed, or the checksum did not match. Callers treat this
+        ModelLoadError: Downloads are disabled (or ``spec`` has no URL) and
+            the file is missing, the download failed, or the checksum did not
+            match. A bad file without a URL is left in place. Callers treat this
             like any missing model, so the pipeline falls back to OpenCV.
     """
     path = weight_path(spec, cache_root)
@@ -159,6 +172,10 @@ def ensure_weights(spec: WeightSpec, *, allow_download: bool = True,
                 if (path.stat().st_size == spec.size_bytes
                         and sha256_of(path) == spec.sha256):
                     return path
+                if not spec.url:   # put there by the user: never delete it
+                    raise ModelLoadError(
+                        f"{path} is not the expected {spec.name} file (wrong size "
+                        "or checksum).")
                 logger.warning("Cached %s at %s failed verification; removing it",
                                spec.name, path)
                 path.unlink(missing_ok=True)
@@ -166,6 +183,9 @@ def ensure_weights(spec: WeightSpec, *, allow_download: bool = True,
             raise ModelLoadError(f"Could not check cached {spec.name} at {path}: "
                                  f"{exc}") from exc
 
+        if not spec.url:
+            raise ModelLoadError(
+                f"{spec.name} has no download yet. Put its weights file at {path}.")
         if not allow_download:
             raise ModelLoadError(
                 f"{spec.name} weights are not downloaded and model downloads are "

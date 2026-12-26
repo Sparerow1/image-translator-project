@@ -1,4 +1,4 @@
-"""Text-detection providers: upstream CTD, a weightless OpenCV detector, a fake.
+"""Text-detection providers: CTD, our det-v4, a weightless OpenCV detector, a fake.
 
 CTD downloads and loads its weights on the first ``detect`` call and raises
 :class:`ModelLoadError` if they are unavailable, so the app stays importable
@@ -17,8 +17,8 @@ import numpy as np
 from ..errors import ModelLoadError
 from ..models.enums import Orientation, RegionKind
 from ..models.geometry import BBox
-from ..models.regions import TextRegion
-from .weights import CTD_ONNX, Opener, ensure_weights, is_cached
+from ..models.regions import MIN_MASK_PIXELS, TextRegion
+from .weights import CTD_ONNX, DET_V4_ONNX, Opener, ensure_weights, is_cached
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -155,6 +155,19 @@ def _overlap_fraction(inner: BBox, outer: BBox) -> float:
     return (w * h) / inner.area
 
 
+def _read_net(path: Path, name: str):  # noqa: ANN202 - returns cv2.dnn.Net
+    """Load an ONNX file into ``cv2.dnn`` on CPU, or raise :class:`ModelLoadError`."""
+    import cv2
+
+    try:
+        net = cv2.dnn.readNetFromONNX(str(path))
+    except cv2.error as exc:
+        raise ModelLoadError(f"Could not load {name} weights from {path}: {exc}") from exc
+    net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+    net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+    return net
+
+
 class CTDDetector:
     """Comic Text Detector (default detector), run through OpenCV's ``cv2.dnn``.
 
@@ -202,15 +215,7 @@ class CTDDetector:
     def _load(self):  # noqa: ANN202 - returns cv2.dnn.Net
         path = ensure_weights(self.weights, allow_download=self.allow_download,
                               cache_root=self.cache_root, opener=self._opener)
-        import cv2
-
-        try:
-            net = cv2.dnn.readNetFromONNX(str(path))
-        except cv2.error as exc:
-            raise ModelLoadError(f"Could not load CTD weights from {path}: {exc}") from exc
-        net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
-        net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
-        return net
+        return _read_net(path, "CTD")
 
     def _forward(self, rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
         """Run the network on an RGB page; return ``(blk, seg, scale)``."""
@@ -252,6 +257,95 @@ class CTDDetector:
                    for i, box in enumerate(ordered)]
         mask = seg_to_page_mask(seg, scale=scale, image_size=(width, height),
                                 threshold=self.mask_threshold)
+        return regions, mask
+
+
+def has_mask_ink(box: BBox, mask: np.ndarray) -> bool:
+    """Whether ``mask`` marks enough text in ``box`` for the app to erase only that.
+
+    Same pixels and threshold as
+    :func:`~image_translator.pipeline.cropper.build_restoration_mask`, which
+    erases the whole box when this is False.
+    """
+    left, top, right, bottom = box.to_int_tuple()
+    area = mask[max(0, top):max(0, bottom + 1), max(0, left):max(0, right + 1)]
+    return bool(np.count_nonzero(area) >= MIN_MASK_PIXELS)
+
+
+class DetV4Detector:
+    """Our own text detector (det-v4, round 6), run through ``cv2.dnn`` on CPU.
+
+    Compared with CTD it rarely joins neighbouring bubbles into one box
+    (``docs/features/detector-training.md``, "Test-set results"). A box in which
+    the network marks no letters is dropped: those are mostly patterned art, and
+    the app would erase the whole box.
+
+    The weights are not published yet, so :meth:`detect` raises
+    :class:`ModelLoadError` unless the file is already in the model cache; the
+    pipeline then falls back to CTD.
+    """
+
+    model_id = "det_v4"
+    weights = DET_V4_ONNX
+
+    def __init__(self, *, device: str = "cpu", confidence_threshold: float = 0.3,
+                 mask_threshold: float = 0.5, cache_root: Path | None = None) -> None:
+        self.device = device  # unused (cv2.dnn runs on CPU), kept for factory uniformity
+        self.confidence_threshold = confidence_threshold
+        self.mask_threshold = mask_threshold
+        self.cache_root = cache_root
+        self._net = None
+        self._lock = threading.Lock()  # cv2.dnn.Net is not safe to share across threads
+
+    @classmethod
+    def is_installed(cls, cache_root: Path | None = None) -> bool:
+        """Whether the weights file is in the model cache (size check only)."""
+        return is_cached(cls.weights, cache_root)
+
+    def _load(self):  # noqa: ANN202 - returns cv2.dnn.Net
+        return _read_net(ensure_weights(self.weights, cache_root=self.cache_root), "det-v4")
+
+    def detect(self, image: Image) -> list[TextRegion]:
+        """Detect text blocks on ``image`` and return them in reading order."""
+        regions, _ = self.detect_with_mask(image)
+        return regions
+
+    def detect_with_mask(self, image: Image) -> tuple[list[TextRegion], np.ndarray]:
+        """Detect text blocks and return them with the page's pixel text mask.
+
+        Returns:
+            ``(regions, text_mask)`` as in :meth:`CTDDetector.detect_with_mask`.
+
+        Raises:
+            ModelLoadError: The weights file is missing, is the wrong file, or
+                can't be loaded.
+        """
+        from .text_net import STRIDES, decode_boxes, prepare_page, to_page
+
+        page = prepare_page(np.asarray(image.convert("L")))
+        names = ["mask"] + [f"{kind}_{stride}" for stride in STRIDES
+                            for kind in ("score", "distance", "centerness")]
+        with self._lock:
+            if self._net is None:
+                self._net = self._load()
+            self._net.setInput(page.image[None, None], "gray")
+            out = dict(zip(names, self._net.forward(names), strict=True))
+        boxes, scores = decode_boxes(
+            [out[f"score_{s}"][0, 0] for s in STRIDES],
+            [out[f"distance_{s}"][0] for s in STRIDES],
+            [out[f"centerness_{s}"][0, 0] for s in STRIDES],
+            score_threshold=self.confidence_threshold)
+        found = to_page(page, boxes, scores, out["mask"][0, 0])
+        mask = np.where(found.mask > self.mask_threshold, 255, 0).astype(np.uint8)
+        score_of = {}
+        for (x0, y0, x1, y1), score in zip(found.boxes.tolist(), found.scores.tolist(),
+                                           strict=True):
+            box = BBox(x0, y0, x1 - x0, y1 - y0)
+            if has_mask_ink(box, mask):
+                score_of[box] = score
+        regions = [TextRegion(id=i, bbox=box, orientation=orientation_from_box(box),
+                              kind=RegionKind.DIALOGUE, confidence=score_of[box])
+                   for i, box in enumerate(sort_reading_order(list(score_of), mask.shape[0]))]
         return regions, mask
 
 

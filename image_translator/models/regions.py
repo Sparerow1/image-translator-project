@@ -13,6 +13,13 @@ from dataclasses import dataclass, field, replace
 from .enums import Orientation, RegionKind
 from .geometry import BBox
 
+MIN_MASK_PIXELS = 8
+"""Fewest pixel-mask pixels for a box to count as "has text ink".
+
+With fewer (noise, or a box the user drew over empty art) the whole box is
+erased; our own detector drops such boxes instead.
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class TextRegion:
