@@ -62,7 +62,7 @@ decided lives in `docs/DECISIONS.md`.
     Settings → Detector), with that rule built in; CTD stays the default and is
     its fallback. The weights file is in this computer's model cache only.
     **Licence decided (D12):** non-commercial / research use only, in `LICENSE`.
-    **Open:** packaging the weights with the app (step 9); whether it becomes the default; big
+    **Open:** packaging the weights with the app (step 9); big
     brush lettering (needs better training); missing Manga109 labels.
   - **IDEA (user, 2026-12-23): try a newer backbone** than ResNet-34, after the
     evaluation fix and the missing labels. Researched:

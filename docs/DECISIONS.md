@@ -258,9 +258,7 @@ art or screentone.
   **Inksight 4** (id `det_v4`); the OpenCV detector is shown as **Basic**. CTD
   stays the default and is Inksight's first fallback. It drops boxes with no
   marked letters. Listed only when its weights file is on the computer.
-- Whether round 6 replaces CTD as the app's default detector. On the test set it
-  is better at boxes and OCR and ties on text left
-  (`docs/features/detector-training.md`, "Test-set results").
+- **Settled (2026-12-26, user):** CTD stays the app's default detector.
 - **Settled (2026-12-25):** flawed test pages. The user agreed to score the 5
   broad-paint pages on boxes and OCR only, and to ignore painted text that has
   no Manga109 box. The masks were not changed.
