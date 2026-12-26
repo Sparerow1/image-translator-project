@@ -25,10 +25,9 @@ import torch.nn.functional as F
 from torch import nn
 from torchvision.models import ResNet34_Weights, resnet34
 
-STRIDES = (8, 16, 32)
-"""Strides of the pyramid levels used by the box head."""
-SIZE_MULTIPLE = 32
-"""Input height and width must be multiples of this."""
+from image_translator.providers.text_net import SIZE_MULTIPLE as SIZE_MULTIPLE
+from image_translator.providers.text_net import STRIDES
+
 GRAY_MEAN = 0.449
 GRAY_STD = 0.226
 """ImageNet mean/std averaged over RGB, for the grey input in 0..1."""
