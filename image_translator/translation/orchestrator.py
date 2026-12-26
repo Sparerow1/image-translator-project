@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 MAX_TRANSLATE_RETRIES = 1
 # Confidence given to a bubble translated by the plain-text fallback.
 FALLBACK_CONFIDENCE = 0.5
-# Without a review pass, a bubble the model itself rates below this is flagged.
+# A bubble the model itself rates below this is flagged, even if a review passed it.
 LOW_CONFIDENCE = 0.5
 # Confidence cap when the reviewer's reply is not JSON (verdict unknown).
 UNPARSEABLE_REVIEW_CONFIDENCE = 0.4
@@ -168,7 +168,7 @@ class TranslationOrchestrator:
         for item in live:
             result.regions[item.region_id] = self._finish(
                 item, drafts[item.region_id], failing.get(item.region_id),
-                review_confidence.get(item.region_id), review, glossary_hits)
+                review_confidence.get(item.region_id), glossary_hits)
         result.glossary = parse_glossary_entries(raw_glossary, first_seen=first_seen)
         return result
 
@@ -298,7 +298,7 @@ class TranslationOrchestrator:
     # --- result -----------------------------------------------------------
     @staticmethod
     def _finish(item: PageItem, draft: DraftLine, issues: list[QAIssue] | None,
-                review_confidence: float | None, reviewed: bool,
+                review_confidence: float | None,
                 glossary_hits: Sequence[GlossaryHit]) -> OrchestratedTranslation:
         """Combine a bubble's draft and review verdict into its result."""
         confidence = draft.confidence
@@ -309,7 +309,7 @@ class TranslationOrchestrator:
             reasons = ("empty_translation",)
         elif issues:
             reasons = tuple(f"{issue.type.value}: {issue.detail}" for issue in issues)
-        elif not reviewed and draft.confidence < LOW_CONFIDENCE:
+        elif draft.confidence < LOW_CONFIDENCE:
             reasons = (f"low_confidence: {draft.note or 'model was unsure'}",)
         terms = tuple(h.entry.target_text for h in glossary_hits
                       if h.entry.target_text and h.entry.target_text in draft.text)

@@ -213,6 +213,25 @@ def test_low_self_confidence_is_flagged_when_review_is_off():
     assert out.regions[0].needs_review is False
 
 
+def test_low_self_confidence_is_flagged_even_if_the_review_passes_it():
+    # Regression: a placeholder for unreadable text was typeset without a flag.
+    def responder(system, user, json_mode):
+        if user.startswith(PAGE_REVIEW_TASK):
+            return _verdict(confidence=0.9)
+        return json.dumps({"regions": [
+            {"id": 0, "translation": "Hi", "confidence": 0.5},
+            {"id": 1, "translation": "[unreadable]", "confidence": 0.05,
+             "note": "garbled OCR"},
+            {"id": 2, "translation": "Tanaka", "confidence": 0.9}]})
+
+    provider = FakeTranslationProvider(responder=responder)
+    out = _translate(TranslationOrchestrator(provider), review=True)
+    assert _kinds(provider) == ["translate", "review"]   # a flag, not a retry
+    assert out.regions[1].needs_review is True
+    assert out.regions[1].review_reasons == ("low_confidence: garbled OCR",)
+    assert not out.regions[0].needs_review and not out.regions[2].needs_review
+
+
 # --- broken JSON: smaller batches, then plain-text fallback --------------------
 def test_missing_ids_are_retried_as_a_smaller_batch():
     def responder(system, user, json_mode):
