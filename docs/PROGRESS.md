@@ -26,6 +26,9 @@ decided lives in `docs/DECISIONS.md`.
     fail, if that code broke); test which moments `measure` averages power over.
   - The missing Manga109 labels, which the idea was meant to come after, are
     still open.
+- **To discuss later (user, 2026-12-27): our own OCR model.** Findings, draft plan and
+  open questions: `docs/spikes/2026-12-27-ocr-model-plan.md` (D13). Nothing is built and
+  no work should start before the user picks it up again.
 - **Done (2026-12-26): Linux package (step 9), QA-passed.** 621 MB, at
   `../image-translator-runs/package/`, Inksight 4 included. How to build it, and what X11
   users must install: `docs/features/release-package.md`.

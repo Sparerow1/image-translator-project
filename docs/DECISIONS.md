@@ -10,6 +10,20 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
+## D13 — Custom OCR model: under discussion
+
+**Status:** Open (2026-12-27). Continues D9.
+
+- **Decided (user):** sound effects stay on the page; an OCR model needn't read them.
+- **Considered (user):** training our own OCR from scratch, as with the detector,
+  since fine-tuning existing models gave poor results in summer.
+- **Not decided:** whether to train at all, and from what. Suggested first step: a
+  hard-text test set, and a comparison of MangaOCR with three newer free models.
+- Findings and draft plan: `docs/spikes/2026-12-27-ocr-model-plan.md`. MangaOCR stays
+  the only engine until then.
+
+---
+
 ## D12 — Inksight weights: open, non-commercial / research use only
 
 **Status:** Decided (2026-12-26, user).
