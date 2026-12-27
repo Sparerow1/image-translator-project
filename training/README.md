@@ -58,13 +58,69 @@ bash training/runpod/setup.sh       # venv with a current PyTorch, fonts, 20k sy
 ~/venv/bin/python -m training.detection train --run runs/<name> --batch-size 32 --workers 32
 ```
 
+### Tested B300 setup (2026-12-27): use this, don't benchmark again
+
+Measured on a RunPod B300 (288 GB, 1,100 W, about 13.6 usable CPU cores) at crop
+896. Measure again only if the GPU, the network or the crop changes, or for a
+much newer PyTorch.
+
+| Choice | Use | Why |
+|---|---|---|
+| PyTorch | stable 2.16 + CUDA 13.2 (`setup.sh` default) | CUDA 13.4 is equally fast; the 2.17 nightly is about 7 % faster (ResNet-34, `fast`), not worth the risk. Not the pod image's 2.8: 27 pages/s in an earlier test against 328 |
+| Speed settings | `--compile --fused` | +73 % for both networks, and less memory |
+| Batch size | 64 | 128 is at most about 2 % faster and halves the updates per round; 32 is 5-7 % slower |
+| Several models | one after the other | side by side does only about 91 % of the work in the same time |
+| Page loading | `--workers 12` | 8 already gave 445 pages/s against 458 without loading; training with 12 runs at about 455 |
+
+Pages per second (GPU memory):
+
+| | ResNet-34 | RegNetX-3.2GF | Both side by side |
+|---|---|---|---|
+| Batch 32, usual settings | 251 (37 GB) | 157 (52 GB) | not measured |
+| Batch 32, `fast` | 428-434 (26-27 GB) | 268-273 (41 GB) | 189 + 126 (67 GB) |
+| **Batch 64, `fast`** | **458 (54 GB)** | **281 (82 GB)** | 202 + 132 (133 GB) |
+| Batch 128, `fast` | 461 (108 GB) | 288 (164 GB) | 210 + 130 (266 GB) |
+
+One model with `fast` draws 930-970 W, so there is little power left to share.
+Each number is one 8-second measurement (25 s with real page loading).
+Not tested: MPS, RegNetX or two models with real page loading in the benchmark.
+
+Training command (from ImageNet weights, det-v4 pages; prepare the data with the
+`setup.sh` line of the det-v4 section, with `VAL_HINTS`):
+
+```bash
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+D=~/datasets/manga109-detector
+~/venv/bin/python -m training.detection train --data $D --run $D/runs/<name> --backbone resnet34 \
+    --batch-size 64 --lr 1.4e-3 --warmup-steps 500 --epochs 20 --crop 896 --workers 12 \
+    --compile --fused --hints $D/hints-det-v3.jsonl --hard-repeat 3 --skip-unlabelled-ends \
+    --mask-pos-weight 2 --tversky-beta 0.7 --val-hints $D/hints-det-v3-val.jsonl --val-workers 12
+```
+
+- The learning rate is not tuned: det-v1's 1e-3 at batch 32, times the square
+  root of 2 for the doubled batch.
+- ResNet-34: about 2 min per round of 42,535 pages, 32 s of it scoring.
+- Run it in `tmux` and copy each finished run to `/workspace`: the container
+  disk is wiped when the pod restarts.
+
+Problems met while setting up:
+
+- **Font download fails with HTTP 503** (GitHub was busy): run `setup.sh` again, or
+  copy `~/.cache/image-translator-training/fonts` from your machine.
+- **`uv pip install` with PyPI as an extra index takes PyTorch from PyPI**, so every
+  environment got the same build. Give only the PyTorch index for `torch`
+  and `torchvision`, and check `torch.__version__`. `setup.sh` already does the first.
+- **Making the 26,600 synthetic pages took about 5 min** with `WORKERS=16`.
+- `terminate called without an active exception` when a benchmark that loads pages
+  ends comes from its page readers shutting down; the result was still reported.
+
 ### Compare two backbones
 
 `--backbone` picks the network: `resnet34` (default) or `regnet_x_3_2gf`. For a
 fair comparison both start from ImageNet weights with the same data, batch
 size, learning rate and rounds, so leave out `--init-from`. Prepare the pod as
-for det-v4 below (its `setup.sh` line, with `VAL_HINTS`), then find the fastest
-setup before training:
+for det-v4 below (its `setup.sh` line, with `VAL_HINTS`). On a B300 use the setup
+above; on other hardware, find the fastest one first:
 
 ```bash
 PY=~/venv/bin/python; R=~/speed.jsonl

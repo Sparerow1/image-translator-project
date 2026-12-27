@@ -148,6 +148,10 @@ art or screentone.
   ResNet-34 the same way, from ImageNet weights. Inksight 4 is not a fair
   baseline, since it started from det-v3. Try both at once on the B300 and
   batches up to 128; the benchmark decides. Both always get the same settings.
+  - **Result (2026-12-27):** batch 64, one model after the other: side by side
+    does only about 91 % of the work in the same time. Don't benchmark this
+    setup again (user): `training/README.md`, "Tested B300 setup".
+  - **Second seed only if the results are close** (user, 2026-12-27).
 - **`train` extra pins `onnx<1.18`:** newer onnx needs protobuf 6+, which
   breaks the Google libraries the app's cloud providers use.
 - **det-v2: fine-tune for missed text, full set of fixes (2026-12-20).**
