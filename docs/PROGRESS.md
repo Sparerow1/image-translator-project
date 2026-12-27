@@ -15,7 +15,8 @@ decided lives in `docs/DECISIONS.md`.
   Inksight 4 stays the model; both are archived (user).** Results:
   `docs/features/detector-training.md`, "New ResNet-34 and RegNetX".
   - The new ResNet-34 beats RegNetX on the hard-case set; against Inksight 4 it is not
-    settled. The user thinks it can be improved later; what to do is open.
+    settled. No work is planned now; if the models are to be improved,
+    the user would train RegNetX further (`docs/DECISIONS.md` D10).
   - Archive: `../image-translator-runs/backbones-2026-12-27/` and
     `/workspace/image-translator-backup/2026-12-27-backbones/` on the pod's volume.
   - No second seed was run: the two were not close.

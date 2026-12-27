@@ -154,8 +154,14 @@ art or screentone.
   - **Second seed only if the results are close** (user, 2026-12-27).
   - **Inksight 4 stays the model (user, 2026-12-27).** From the gallery, the user finds the
     new ResNet-34 good but inferior to Inksight 4, and improvable later. Both new
-    models are archived once the four-way gallery is built; what to do with
-    them is decided later.
+    models are archived; what to do with them is decided later.
+  - **RegNetX is the candidate for more training (user, 2026-12-27),** if and when the
+    models are to be improved: in the gallery it finds some hard text that the other two
+    miss. On the hard-case set it is clearly best (over 5 points) of our three on 3
+    of 61 pages, to look at first:
+    `PrismHeart__000_L`, `HarukaRefrain__081_L`, `HinagikuKenzan__000_R` (new
+    ResNet-34: 12 pages, Inksight 4: 7). Its text left on synthetic hard pages was
+    lowest in the last round, so it may not have finished learning.
 - **`train` extra pins `onnx<1.18`:** newer onnx needs protobuf 6+, which
   breaks the Google libraries the app's cloud providers use.
 - **det-v2: fine-tune for missed text, full set of fixes (2026-12-20).**
