@@ -83,7 +83,7 @@ stays the model (user); both are archived.**
 | New ResNet-34, round 16 | **15.7 %** | **3,011** | **0.757** | 0.96 % | **965** | **1.2 %** | **98.91** |
 | Inksight 4 | 18.7 % | 3,698 | 0.731 | **0.93 %** | 1,269 | 2.5 % | 98.47 |
 | RegNetX, round 18 | 20.7 % | 6,382 | 0.720 | 0.94 % | 1,005 | 2.8 % | 98.37 |
-| CTD | 32.2 % | 3,137 | 0.596 | 1.27 % (300 pages) | 1,573 (300 pages) | 39.7 % | - |
+| CTD | 32.2 % | 3,137 | 0.596 | 0.97 % | 1,665 | 39.7 % | 93.80 (without the art limit) |
 
 - **New ResNet-34 against RegNetX:** 5.0 points less text left on the hard-case set
   (95 % interval 0.3 to 9.5, resampling the pages) and half the erased art. RegNetX
@@ -94,6 +94,8 @@ stays the model (user); both are archived.**
 - RegNetX's erased art comes mostly from a few pages (99,892 px on one, where the
   other two trained models also erase over 80,000).
 - The intervals cover the choice of pages, not training luck (one seed each).
+- On ordinary pages all four leave about the same text; CTD erases the most art, just
+  over the 1,600 px limit, which was set from 300 pages (1,573 there).
 - The synthetic pages resemble the training pages, which favours our models over CTD.
 - Local only, in `../image-translator-runs/backbones-2026-12-27/`: every round,
   metrics, `gallery-r16/`, `gallery-all/` (all four models), `bootstrap.txt`.

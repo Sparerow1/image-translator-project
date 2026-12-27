@@ -20,7 +20,6 @@ decided lives in `docs/DECISIONS.md`.
   - Archive: `../image-translator-runs/backbones-2026-12-27/` and
     `/workspace/image-translator-backup/2026-12-27-backbones/` on the pod's volume.
   - No second seed was run: the two were not close.
-  - Open: CTD on all 2,384 val pages with hints (running locally, `ctd-val/`).
   - Optional, from QA: a time limit in
     `test_a_failing_model_is_reported_and_stops_the_others` (it would hang, not
     fail, if that code broke); test which moments `measure` averages power over.
