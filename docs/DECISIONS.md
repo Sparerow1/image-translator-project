@@ -152,6 +152,10 @@ art or screentone.
     does only about 91 % of the work in the same time. Don't benchmark this
     setup again (user): `training/README.md`, "Tested B300 setup".
   - **Second seed only if the results are close** (user, 2026-12-27).
+  - **Inksight 4 stays the model (user, 2026-12-27).** From the gallery, the user finds the
+    new ResNet-34 good but inferior to Inksight 4, and improvable later. Both new
+    models are archived once the four-way gallery is built; what to do with
+    them is decided later.
 - **`train` extra pins `onnx<1.18`:** newer onnx needs protobuf 6+, which
   breaks the Google libraries the app's cloud providers use.
 - **det-v2: fine-tune for missed text, full set of fixes (2026-12-20).**
