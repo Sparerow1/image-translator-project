@@ -57,8 +57,8 @@ Reference: `docs/reference/training/detection.md`.
 
 - The network's backbone can be chosen with `--backbone`: ResNet-34 (all models
   so far) or RegNetX-3.2GF, for the comparison planned in
-  `docs/spikes/2026-12-23-newer-backbone.md`. Both are in training since
-  2026-12-27 (`docs/PROGRESS.md`).
+  `docs/spikes/2026-12-23-newer-backbone.md`. Results: "New
+  ResNet-34 and RegNetX" below.
 - `--compile` and `--fused` make steps faster without changing what is learned
   beyond rounding. Without them, ResNet-34 trains bit for bit as before.
 - `benchmark` measures pages per second alone and side by side. How to use it:
@@ -71,6 +71,32 @@ Reference: `docs/reference/training/detection.md`.
 On the local RTX 3060 (batch 2, crop 640): ResNet-34 22.7 pages/s plain, 25 fast;
 RegNetX 15 plain, 17.5 fast. On a B300 (batch 32, crop 896) `fast` is 73 % faster for both:
 434 and 273 pages/s. Settings to reuse: `training/README.md`, "Tested B300 setup".
+
+### New ResNet-34 and RegNetX (2026-12-27)
+
+Both trained the same way: ImageNet weights, det-v4 pages, 20 rounds, batch 64,
+one seed. Each is judged by the round its validation score picked. **Inksight 4
+stays the model (user); both are archived.**
+
+| | Hard-case set (61): text left | art px/page | box recall | Val (2,384, hints): text left | art px/page | Synthetic hard val (600): text left | `erase_score` |
+|---|---|---|---|---|---|---|---|
+| New ResNet-34, round 16 | **15.7 %** | **3,011** | **0.757** | 0.96 % | **965** | **1.2 %** | **98.91** |
+| Inksight 4 | 18.7 % | 3,698 | 0.731 | **0.93 %** | 1,269 | 2.5 % | 98.47 |
+| RegNetX, round 18 | 20.7 % | 6,382 | 0.720 | 0.94 % | 1,005 | 2.8 % | 98.37 |
+| CTD | 32.2 % | 3,137 | 0.596 | 1.27 % (300 pages) | 1,573 (300 pages) | 39.7 % | - |
+
+- **New ResNet-34 against RegNetX:** 5.0 points less text left on the hard-case set
+  (95 % interval 0.3 to 9.5, resampling the pages) and half the erased art. RegNetX
+  also trains slower: 68 min against 43.
+- **New ResNet-34 against Inksight 4 is not settled:** 3.0 points less text left,
+  interval from 8.0 less to 2.0 more; better on 23 pages, worse on 21. The user
+  judged the gallery and prefers Inksight 4.
+- RegNetX's erased art comes mostly from a few pages (99,892 px on one, where the
+  other two trained models also erase over 80,000).
+- The intervals cover the choice of pages, not training luck (one seed each).
+- The synthetic pages resemble the training pages, which favours our models over CTD.
+- Local only, in `../image-translator-runs/backbones-2026-12-27/`: every round,
+  metrics, `gallery-r16/`, `gallery-all/` (all four models), `bootstrap.txt`.
 
 ## Fine-tuning for missed text (det-v2)
 

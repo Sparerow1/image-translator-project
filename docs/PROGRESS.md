@@ -9,18 +9,17 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-27 (both backbones in training, B300 setup measured; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-27 (new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
-- **RUNNING (started 2026-12-27 04:17 UTC): ResNet-34, then RegNetX-3.2GF**, 20
-  rounds each on a B300 pod, same settings. Command, measurements and choices:
-  `training/README.md`, "Tested B300 setup".
-  - On the pod: `~/datasets/manga109-detector/runs/bb-<backbone>/`, state in
-    `~/logs/train.status`; each finished run is copied to
-    `/workspace/image-translator-backup/2026-12-27-backbones/`.
-  - Then: copy the rounds home, compare both on the hard-case set and val
-    (`erase-check`, `evaluate`), also with Inksight 4 and CTD.
-  - **Second seed only if the results are close** (user, 2026-12-27).
-  - Delete the Manga109 pages on the pod's own disk when done.
+- **Done (2026-12-27): new ResNet-34 and RegNetX-3.2GF trained and compared.
+  Inksight 4 stays the model; both are archived (user).** Results:
+  `docs/features/detector-training.md`, "New ResNet-34 and RegNetX".
+  - The new ResNet-34 beats RegNetX on the hard-case set; against Inksight 4 it is not
+    settled. The user thinks it can be improved later; what to do is open.
+  - Archive: `../image-translator-runs/backbones-2026-12-27/` and
+    `/workspace/image-translator-backup/2026-12-27-backbones/` on the pod's volume.
+  - No second seed was run: the two were not close.
+  - Open: CTD on all 2,384 val pages with hints (running locally, `ctd-val/`).
   - Optional, from QA: a time limit in
     `test_a_failing_model_is_reported_and_stops_the_others` (it would hang, not
     fail, if that code broke); test which moments `measure` averages power over.
@@ -530,7 +529,7 @@ Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
 
-### 2026-12-27 — B300 setup measured, backbone training started (D10)
+### 2026-12-27 — B300 setup measured, both backbones trained (D10)
 
 - Pod data restored from the `/workspace` backup (checksums OK); det-v3 hints and
   fonts uploaded; synthetic pages rebuilt.
@@ -538,8 +537,13 @@ them were moved to `../image-translator-archive/training/`, which has since been
   and the settings to reuse: `training/README.md`, "Tested B300 setup". Raw numbers,
   pod scripts and package versions:
   `../image-translator-runs/backbones-2026-12-27/`.
-- Training started with batch 64, one model after the other. Docs only, no code
-  change.
+- Both models trained with batch 64, one after the other (43 and 68 min), no
+  errors. Compared with Inksight 4 and CTD; two galleries made for the user, who
+  keeps Inksight 4 and archives both new models.
+- The hard-case and sample pages went to the pod for the gallery (user's request)
+  and were deleted from it afterwards, with the Manga109 pages on its own disk. The
+  Manga109 backup in `/workspace` is still there.
+- Docs only, no code change.
 
 ### 2026-12-26 — Selectable backbone, faster steps, speed benchmark (D10)
 

@@ -101,7 +101,10 @@ D=~/datasets/manga109-detector
   root of 2 for the doubled batch.
 - ResNet-34: about 2 min per round of 42,535 pages, 32 s of it scoring.
 - Run it in `tmux` and copy each finished run to `/workspace`: the container
-  disk is wiped when the pod restarts.
+  disk is wiped when the pod restarts. `cp` returns an error there because
+  permissions can't be set; check the copy with `diff -rq` instead.
+- The det-v3 hints and the fonts are in the volume's
+  `2026-12-27-backbones/setup-files/`, the pages in `2026-12-21/manga109-data/`.
 
 Problems met while setting up:
 
