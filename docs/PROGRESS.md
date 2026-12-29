@@ -29,11 +29,19 @@ decided lives in `docs/DECISIONS.md`.
   the only model to compare against.
   - **Done:** training labels cleaned, 126,473 blocks to train on
     (`docs/features/ocr-training-data.md`).
-  - **Next:** synthetic text blocks (vertical columns, furigana, handwriting fonts, rare
-    characters; needs a Japanese text source whose licence allows it), then a small trial.
-  - **Waiting for the user:** checking the hard-text set,
-    `../image-translator-runs/ocr-hard-text/hard-text.html` (local only). MangaOCR's score on
-    it is the second half of the target.
+  - **Next, in order:**
+    1. Find Japanese text whose licence allows training use; recommend a source to the
+       user before using it.
+    2. Make synthetic text blocks: vertical columns, furigana, handwriting fonts, white on
+       black, and above all rare characters (691 of the 2,876 are seen fewer than 5 times).
+    3. Small trial training on a pod; stop and rethink if it is nowhere near MangaOCR's
+       3.6 % on the 200 test pages.
+    4. Full training run, then the comparison with MangaOCR.
+  - **Waiting for the user (doesn't hold up 1-3):** check the hard-text answers in
+    `../image-translator-runs/ocr-hard-text/hard-text.html` (local only) and save them. Then
+    score MangaOCR on them: the second half of the target.
+  - **Tests:** run them on a pod, not on the user's computer (D13). The user starts the pod
+    and pastes its SSH line.
 - **Found on the pod (2026-12-29), not fixed: a fresh install breaks with the newest
   libraries.** torch 2.16 has no `torch.jit.load` (LaMa eraser), and chromadb 1.5.9 wants
   `embed_query` on our embedding function (glossary); six tests fail. With torch 2.12.0 and
@@ -551,7 +559,7 @@ them were moved to `../image-translator-archive/training/`, which has since been
 - Tests on an RTX 4090 pod (user's choice): 937 passed, 13 skipped (no weights or samples
   there). Independent QA found two bugs (stale scores on corrected labels, resuming after a
   cut inside a character); both fixed.
-- CLAUDE.md still says "no custom model training"; the user may want to update it.
+- CLAUDE.md now allows training our own detector and OCR, and lists the next steps (user).
 
 ### 2026-12-27 — B300 setup measured, both backbones trained (D10)
 

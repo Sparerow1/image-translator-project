@@ -32,6 +32,18 @@ makes a decision, update `docs/PROGRESS.md` ("Start here", roadmap status,
 a dated session-log entry) and add or update the entry in
 `docs/DECISIONS.md` — even when no code changed.
 
+### Next steps (2026-12-29; details in `docs/PROGRESS.md`, "Start here")
+
+Our own OCR model, trained from scratch, compared only with MangaOCR (D13):
+
+1. Find Japanese text whose licence allows training use, and recommend a source to the user.
+2. Make synthetic text blocks from it.
+3. Small trial training on a pod, before any full run.
+4. Waiting for the user: check the hard-text answers
+   (`../image-translator-runs/ocr-hard-text/hard-text.html`).
+
+Update or remove this list when a step is done.
+
 ## Workflow (always apply, in order)
 
 0. **Context first** — use `.claude/skills/project-docs` to find the
@@ -113,7 +125,8 @@ docs/
   that path explicitly to tools whose default output is elsewhere. Exception:
   the Manga109 dataset and the training data built from it stay in
   `~/datasets/manga109-detector/` (`docs/DECISIONS.md` D9: outside OneDrive).
-- No custom model training: use upstream pre-trained models only.
+- Training our own text detector (`docs/DECISIONS.md` D10) and OCR model (D13) is
+  allowed. Everything else uses upstream pre-trained models.
 - The source language is fixed to Japanese (`SOURCE_LANG`); don't re-add a
   content-type toggle, Korean support, or a source-language picker unless the
   user asks.
