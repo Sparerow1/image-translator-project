@@ -75,6 +75,17 @@ def test_swapped_and_partial_labels_go_to_review():
         ["reads_as_another_block"], [], ["label_shorter_than_text"], ["label_longer_than_text"]]
 
 
+@pytest.mark.parametrize(("label", "read", "verdict"), [
+    ("今度はまじめに作るのよ", "今度はまじぬに作るのよモデルが", "review"),  # one character misread
+    ("モデルが今度はまじめに作るのよ", "今度はまじぬに作るのよ", "review"),
+    ("今度はまじめに作るのよ", "ぜんぜんちがうせりふをよんでいるだけ", "keep"),
+    ("あ", "あいうえお", "keep"),  # too short to tell
+])
+def test_near_match_with_extra_text(label, read, verdict):
+    block, = clean_page(_page([label]), [read])
+    assert block.verdict == verdict
+
+
 def test_clean_page_rejects_wrong_number_of_reads():
     with pytest.raises(ValueError, match="B__000_R"):
         clean_page(_page(["はい"]), [])

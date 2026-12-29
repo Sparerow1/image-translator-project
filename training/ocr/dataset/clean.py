@@ -27,6 +27,7 @@ HARD_ERROR = 0.5
 MATCH_ERROR = 0.25
 MIN_MATCH_CHARS = 3
 MIN_MISSING_CHARS = 3
+MISSING_ERROR = 0.2
 
 
 class Verdict(str, Enum):
@@ -67,12 +68,20 @@ def _too_small(box: Sequence[int], text: str) -> bool:
 
 
 def _missing_text(label: str, read: str) -> str | None:
-    """Return a reason if one text is contained in the other and much shorter."""
-    if min(len(label), len(read)) < 2 or abs(len(label) - len(read)) < MIN_MISSING_CHARS:
+    """Return a reason if one text is the start or end of a much longer other one.
+
+    A few misread characters are allowed. Usually the box takes in part of a
+    neighbouring bubble, or the label goes on beyond the box.
+    """
+    short, long = sorted((label, read), key=len)
+    extra = len(long) - len(short)
+    if len(short) < 2 or extra < MIN_MISSING_CHARS:
         return None
-    if label in read:
-        return "label_shorter_than_text"
-    return "label_longer_than_text" if read in label else None
+    limit = MISSING_ERROR * len(short)
+    if short not in long and all(edit_distance(short, part) > limit
+                                 for part in (long[extra:], long[:-extra])):
+        return None
+    return "label_shorter_than_text" if short is label else "label_longer_than_text"
 
 
 def clean_page(record: PageRecord, reads: Sequence[str] | None = None) -> list[Block]:
