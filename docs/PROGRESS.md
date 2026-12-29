@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-27 (new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-29 (OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Done (2026-12-27): new ResNet-34 and RegNetX-3.2GF trained and compared.
   Inksight 4 stays the model; both are archived (user).** Results:
@@ -25,12 +25,19 @@ decided lives in `docs/DECISIONS.md`.
     fail, if that code broke); test which moments `measure` averages power over.
   - The missing Manga109 labels, which the idea was meant to come after, are
     still open.
-- **In progress (picked up by the user 2026-12-28): OCR, step 1 of the draft plan**
-  (`docs/spikes/2026-12-27-ocr-model-plan.md`, "Step 1 progress"; D13).
-  - Hard-text set drafted: 243 blocks, **waiting for the user's check** in
-    `../image-translator-runs/ocr-hard-text/hard-text.html` (local only).
-  - The three newer models are downloaded to `~/.cache/image-translator-ocr-eval/`.
-    **Not run or scored yet.** The app is unchanged.
+- **In progress: our own OCR model, from scratch (D13, decided 2026-12-29).** MangaOCR is
+  the only model to compare against.
+  - **Done:** training labels cleaned, 126,473 blocks to train on
+    (`docs/features/ocr-training-data.md`).
+  - **Next:** synthetic text blocks (vertical columns, furigana, handwriting fonts, rare
+    characters; needs a Japanese text source whose licence allows it), then a small trial.
+  - **Waiting for the user:** checking the hard-text set,
+    `../image-translator-runs/ocr-hard-text/hard-text.html` (local only). MangaOCR's score on
+    it is the second half of the target.
+- **Found on the pod (2026-12-29), not fixed: a fresh install breaks with the newest
+  libraries.** torch 2.16 has no `torch.jit.load` (LaMa eraser), and chromadb 1.5.9 wants
+  `embed_query` on our embedding function (glossary); six tests fail. With torch 2.12.0 and
+  chromadb 1.0.13 all pass. Fix the code or limit the versions in `pyproject.toml`.
 - **Done (2026-12-26): Linux package (step 9), QA-passed.** 621 MB, at
   `../image-translator-runs/package/`, Inksight 4 included. How to build it, and what X11
   users must install: `docs/features/release-package.md`.
@@ -534,6 +541,17 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-29 — OCR training labels cleaned (D13)
+
+- User decided: train our own OCR from scratch, compare only with MangaOCR.
+- `training/ocr/` (new): `read` and `clean`. MangaOCR read all 126,696 training blocks and
+  strongly disagreed with 1.5 %; most of those labels are right, so they stay, marked hard.
+- 257 suspicious blocks checked by the agent on the page images: 67 corrected, 52 dropped.
+- Tests on an RTX 4090 pod (user's choice): 937 passed, 13 skipped (no weights or samples
+  there). Independent QA found two bugs (stale scores on corrected labels, resuming after a
+  cut inside a character); both fixed.
+- CLAUDE.md still says "no custom model training"; the user may want to update it.
 
 ### 2026-12-27 — B300 setup measured, both backbones trained (D10)
 

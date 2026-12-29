@@ -10,17 +10,22 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ---
 
-## D13 — Custom OCR model: under discussion
+## D13 — Custom OCR model: trained from scratch, compared with MangaOCR
 
-**Status:** Open (2026-12-27; step 1 started 2026-12-28). Continues D9.
+**Status:** Decided (2026-12-29, user). In progress. Continues D9; replaces D2's "no
+custom training" for OCR.
 
-- **Decided (user):** sound effects stay on the page; an OCR model needn't read them.
-- **Considered (user):** training our own OCR from scratch, as with the detector,
-  since fine-tuning existing models gave poor results in summer.
-- **Not decided:** whether to train at all, and from what. Suggested first step: a
-  hard-text test set, and a comparison of MangaOCR with three newer free models.
-- Findings and draft plan: `docs/spikes/2026-12-27-ocr-model-plan.md`. MangaOCR stays
-  the only engine until then.
+- **Goal:** our own OCR model that matches MangaOCR: at most 3.6 % character errors on
+  the 200 test pages and no worse on hard text (not measured yet).
+- **From scratch**, as with the detector, since fine-tuning gave poor results in summer.
+- **MangaOCR is the only model we compare against.** The three newer models of the draft
+  plan are not run; Baberu stays a fallback idea if the trial falls well short.
+- Sound effects stay on the page; the model needn't read them.
+- **Labels MangaOCR misreads are kept** as hard examples, not deleted: they are mostly right.
+- **Heavy tests run on the pod**, not on the user's computer (7.6 GB RAM).
+- Order: clean labels (done), synthetic text, a small trial, then the full run.
+- Weights would fall under D12 (non-commercial). MangaOCR stays the app's only engine until then.
+- Background: `docs/spikes/2026-12-27-ocr-model-plan.md`.
 
 ---
 

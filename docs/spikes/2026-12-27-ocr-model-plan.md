@@ -1,7 +1,7 @@
 # OCR model: findings and draft plan (2026-12-27)
 
-**Status: step 1 in progress since 2026-12-28 (see "Step 1 progress"); whether to
-train is not decided.** MangaOCR stays the app's only OCR engine meanwhile.
+**Status: superseded by D13 (2026-12-29):** we train from scratch and compare only with
+MangaOCR; the three newer models are not run. Kept for its findings.
 
 ## What the user said
 
@@ -98,5 +98,4 @@ Error breakdown (local only, quotes manga text):
   left out. Not a reference until the user has checked it.
 - **Models, pinned and downloaded, not run:** Baberu `b986843`, charspot-v2 `3f3bbae`
   (code `e2b0f7f`), PP-OCRv6 manga `d658389`. All have ONNX files.
-- **Next:** score MangaOCR and the three models on the 200 pages, the 22 books and the
-  checked hard set, then measure CPU speed.
+- **Next:** see D13.
