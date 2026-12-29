@@ -30,6 +30,9 @@ def _page(texts, boxes=None, pid="B__000_R"):
     ("ＡＢ１２！？", "AB12!?"), ("なに‼", "なに!!"),
     ("こらっ\nこのやろ", "こらっこのやろ"), ("え\u3000なに", "えなに"),
     ("PLEASE  RETURN", "PLEASE RETURN"), ("あ゛あ", "あ゛あ"), ("うﾞ", "う゛"),
+    ("あ゜", "あ゜"), ("あ\u3099", "あ゛"), ("・\u3000・", "…"), ("わ――っ", "わーっ"),
+    ("なに！\n！", "なに!!"), ("え？ ２人とも", "え?2人とも"), ("Act 13", "Act 13"),
+    ("OH！ MY", "OH! MY"),
     ("ｶﾞ", "ガ"), ("か\u3099", "が"), ("〝光〟", '"光"'), ("♥", "♡"), ("  ", ""),
 ])
 def test_normalize_label(raw, expected):
@@ -95,11 +98,31 @@ def test_decisions_fix_text_and_reject_unknown_blocks():
     blocks = clean_page(_page(["うん", "はい"]), ["うんわかったよ", "はい"])
     assert apply_decisions(blocks, {"B__000_R#0": {"verdict": "keep", "text": "うん わかったよ"}})
     assert (blocks[0].verdict, blocks[0].text) == ("keep", "うんわかったよ")
+    assert (blocks[0].error, blocks[0].hard) == (0.0, False)  # not the old label's
     assert summarize(blocks)["verdicts"] == {"keep": 2}
     with pytest.raises(ValueError, match="nope"):
         apply_decisions(blocks, {"nope#0": {"verdict": "keep"}})
     with pytest.raises(ValueError):
         apply_decisions(blocks, {"B__000_R#0": {"verdict": "maybe"}})
+    with pytest.raises(ValueError, match="without text"):
+        apply_decisions(blocks, {"B__000_R#0": {"verdict": "keep", "text": " "}})
+
+
+def test_three_texts_on_one_box_are_reported_once_each():
+    blocks = clean_page(_page([" ", "はい", "いいえ", "うん"], [[0, 0, 50, 100]] * 4))
+    assert [b.verdict for b in blocks] == ["drop", "review", "review", "review"]
+    assert [b.reasons for b in blocks[1:]] == [["same_box_other_text"]] * 3
+
+
+def test_finished_pages_survives_a_cut_anywhere(tmp_path):
+    lines = [json.dumps({"page": p, "reads": ["はい"]}, ensure_ascii=False) + "\n" for p in "ab"]
+    first, both = lines[0].encode(), "".join(lines).encode()
+    path = tmp_path / "reads.jsonl"
+    for cut in range(len(both) + 1):
+        path.write_bytes(both[:cut])
+        pages = {"a", "b"} if cut == len(both) else {"a"} if cut >= len(first) else set()
+        assert reader.finished_pages(path) == pages
+        assert path.read_bytes() == (both if len(pages) == 2 else first if pages else b"")
 
 
 def test_read_sorted_keeps_input_order(monkeypatch):

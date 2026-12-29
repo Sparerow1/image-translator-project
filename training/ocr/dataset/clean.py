@@ -59,6 +59,16 @@ def _error(read: str, label: str) -> float:
     return edit_distance(read, label) / len(label)
 
 
+def _compare(block: Block) -> None:
+    """Set ``error`` and ``hard`` from the block's current text and reading."""
+    label = spoken(block.text)
+    if block.read is None or not label:
+        block.error, block.hard = None, False
+        return
+    block.error = round(_error(spoken(normalize_label(block.read)), label), 3)
+    block.hard = block.error > HARD_ERROR
+
+
 def _too_small(box: Sequence[int], text: str) -> bool:
     width, height = box[2] - box[0], box[3] - box[1]
     if min(width, height) < MIN_SIDE_PX:
@@ -107,21 +117,21 @@ def clean_page(record: PageRecord, reads: Sequence[str] | None = None) -> list[B
             drop.append("empty")
         elif _too_small(box, text):
             drop.append("too_small")
-        first = seen.setdefault(tuple(box), i)
+        first = seen.setdefault(tuple(box), i) if text else i
         if first != i:
             if texts[first] == text:
                 drop.append("duplicate")
             else:  # Two texts for one place: neither can be trusted.
                 review.append("same_box_other_text")
-                blocks[first].reasons.append("same_box_other_text")
+                if "same_box_other_text" not in blocks[first].reasons:
+                    blocks[first].reasons.append("same_box_other_text")
                 if blocks[first].verdict == Verdict.KEEP.value:
                     blocks[first].verdict = Verdict.REVIEW.value
         if reads is not None:
             block.read = reads[i]
+            _compare(block)
             read = spoken(normalize_label(reads[i]))
             if label:
-                block.error = round(_error(read, label), 3)
-                block.hard = block.error > HARD_ERROR
                 if block.hard and len(read) >= MIN_MATCH_CHARS and any(
                         len(other) >= MIN_MATCH_CHARS and _error(read, other) <= MATCH_ERROR
                         for j, other in enumerate(letters) if j != i and other != label):
@@ -152,17 +162,21 @@ def apply_decisions(blocks: Iterable[Block], decisions: Mapping[str, Mapping]) -
     ``"text"``. Returns how many were applied.
 
     Raises:
-        ValueError: if a decision names an unknown block or verdict.
+        ValueError: if a decision names an unknown block or verdict, or keeps
+            a block without text.
     """
     by_key = {f"{block.page}#{block.index}": block for block in blocks}
     for key, decision in decisions.items():
         if key not in by_key:
             raise ValueError(f"Decision for an unknown block: {key}")
         block = by_key[key]
-        block.verdict = Verdict(decision["verdict"]).value
+        block.verdict = Verdict(decision.get("verdict")).value
         block.reasons.append("checked")
         if "text" in decision:
             block.text = normalize_label(decision["text"])
+            _compare(block)
+        if block.verdict == Verdict.KEEP.value and not block.text:
+            raise ValueError(f"Decision keeps a block without text: {key}")
     return len(decisions)
 
 

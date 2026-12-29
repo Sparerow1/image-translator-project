@@ -32,11 +32,12 @@ def finished_pages(path: Path) -> set[str]:
     """Return the pages already read, cutting off a half-written last line."""
     if not path.is_file():
         return set()
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-    if lines and not lines[-1].endswith("\n"):
-        lines.pop()
-        path.write_text("".join(lines), encoding="utf-8")
-    return {json.loads(line)["page"] for line in lines}
+    data = path.read_bytes()  # Bytes: the cut can fall inside a character.
+    end = data.rfind(b"\n") + 1
+    if end < len(data):
+        with path.open("r+b") as file:
+            file.truncate(end)
+    return {json.loads(line)["page"] for line in data[:end].splitlines()}
 
 
 def page_crops(root: Path, record: PageRecord) -> np.ndarray:

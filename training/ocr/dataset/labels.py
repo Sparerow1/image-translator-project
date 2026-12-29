@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-_VOICING_MARK = "゛"  # NFKC would turn it into a space plus a combining mark.
+_VOICING_MARK = "゛"
 _FOLD = str.maketrans({
     **dict.fromkeys("･•", "・"),
     **dict.fromkeys("~～〰∼", "〜"),
@@ -25,7 +25,14 @@ _FOLD = str.maketrans({
 _HALF_MARK = re.compile(r"(?<![ｦ-ﾝ])ﾞ")
 _DOTS = re.compile(r"[・.…‥]{2,}|[…‥]")
 _DASHES = re.compile(r"―{2,}")
-_LATIN_GAP = re.compile(r"(?<=[!-~])\s+(?=[!-~])")
+# NFKC would turn a lone ゛ or ゜ into a space plus a combining mark.
+_LONE_MARKS = re.compile("([゛゜])")
+_COMBINING = str.maketrans({"\u3099": "゛", "\u309a": "゜"})
+# "OH MY", "OH! MY", "5 PM", "Act 13", but not "え? 2人".
+_LATIN_GAP = re.compile(
+    r"(?:(?<=[A-Za-z0-9])|(?<=[A-Za-z][,.!?]))\s+(?=[A-Za-z])|(?<=[A-Za-z])\s+(?=[0-9])")
+# A long vowel typed as a dash: nothing else can stand before a small っ.
+_LONG_VOWEL = re.compile(r"(?<=[ぁ-んァ-ヶ])―(?=[っッ])")
 
 
 def normalize_label(text: str) -> str:
@@ -34,15 +41,15 @@ def normalize_label(text: str) -> str:
     Line breaks and spaces are dropped, except between Latin words. Full-width
     letters and digits become ASCII; any run of dots becomes one ``…``.
     """
-    # Before NFKC, which would split "…" into dots and drop the lone voicing mark.
-    parts = _HALF_MARK.sub(_VOICING_MARK, text).split(_VOICING_MARK)
-    value = _VOICING_MARK.join(
-        unicodedata.normalize("NFKC", part.translate(_FOLD)) for part in parts)
-    value = value.translate(_FOLD)
+    parts = _LONE_MARKS.split(_HALF_MARK.sub(_VOICING_MARK, text))
+    value = "".join(part if _LONE_MARKS.fullmatch(part) else unicodedata.normalize("NFKC", part)
+                    for part in parts)
+    value = value.translate(_COMBINING).translate(_FOLD)
+    value = _LATIN_GAP.sub("\0", value.strip())
+    value = "".join(value.split()).replace("\0", " ")
     value = _DOTS.sub("…", value)
     value = _DASHES.sub("―", value)
-    value = _LATIN_GAP.sub("\0", value.strip())
-    return "".join(value.split()).replace("\0", " ")
+    return _LONG_VOWEL.sub("ー", value)
 
 
 def spoken(text: str) -> str:
