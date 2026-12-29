@@ -38,7 +38,8 @@ _LONG_VOWEL = re.compile(r"(?<=[ぁ-んァ-ヶ])―(?=[っッ])")
 def normalize_label(text: str) -> str:
     """Return ``text`` with one spelling per symbol and no layout whitespace.
 
-    Line breaks and spaces are dropped, except between Latin words. Full-width
+    Line breaks and spaces are dropped, except between plain Latin words (so
+    not in "ROCK & ROLL", "OH!! MY" or between digits). Full-width
     letters and digits become ASCII; any run of dots becomes one ``…``.
     """
     parts = _LONE_MARKS.split(_HALF_MARK.sub(_VOICING_MARK, text))

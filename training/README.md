@@ -21,6 +21,15 @@ Output goes to `~/datasets/manga109-detector`. See
 `docs/features/detector-training-data.md` for what each step does and
 `docs/reference/training/detection.md` for the code.
 
+## OCR data (`training/ocr/`)
+
+```bash
+python -m training.ocr read     # MangaOCR reads every block, to find odd labels (GPU)
+python -m training.ocr clean    # cleaned labels in ~/datasets/manga109-ocr
+```
+
+See `docs/features/ocr-training-data.md`.
+
 ## Training the detector
 
 ```bash

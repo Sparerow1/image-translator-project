@@ -50,6 +50,8 @@ MangaOCR is wired and verified on `samples/ja/` (real text recognized, using
 CUDA when available). PaddleOCR, EasyOCR and MIT-48px were removed with the
 Japanese-only rescope (2026-12-09).
 
+Our own OCR model is being prepared (D13): `docs/features/ocr-training-data.md`.
+
 Earlier custom OCR training (Track B) is no longer part of this project; its
 history was kept outside the repo in
 `../image-translator-archive/docs/features/ocr-with-track-b-history.md` (archive deleted 2026-12-09).
