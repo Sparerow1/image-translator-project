@@ -25,9 +25,12 @@ decided lives in `docs/DECISIONS.md`.
     fail, if that code broke); test which moments `measure` averages power over.
   - The missing Manga109 labels, which the idea was meant to come after, are
     still open.
-- **To discuss later (user, 2026-12-27): our own OCR model.** Findings, draft plan and
-  open questions: `docs/spikes/2026-12-27-ocr-model-plan.md` (D13). Nothing is built and
-  no work should start before the user picks it up again.
+- **In progress (picked up by the user 2026-12-28): OCR, step 1 of the draft plan**
+  (`docs/spikes/2026-12-27-ocr-model-plan.md`, "Step 1 progress"; D13).
+  - Hard-text set drafted: 243 blocks, **waiting for the user's check** in
+    `../image-translator-runs/ocr-hard-text/hard-text.html` (local only).
+  - The three newer models are downloaded to `~/.cache/image-translator-ocr-eval/`.
+    **Not run or scored yet.** The app is unchanged.
 - **Done (2026-12-26): Linux package (step 9), QA-passed.** 621 MB, at
   `../image-translator-runs/package/`, Inksight 4 included. How to build it, and what X11
   users must install: `docs/features/release-package.md`.

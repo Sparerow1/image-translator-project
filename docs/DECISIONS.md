@@ -12,7 +12,7 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ## D13 — Custom OCR model: under discussion
 
-**Status:** Open (2026-12-27). Continues D9.
+**Status:** Open (2026-12-27; step 1 started 2026-12-28). Continues D9.
 
 - **Decided (user):** sound effects stay on the page; an OCR model needn't read them.
 - **Considered (user):** training our own OCR from scratch, as with the detector,

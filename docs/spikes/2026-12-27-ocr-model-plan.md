@@ -1,7 +1,7 @@
 # OCR model: findings and draft plan (2026-12-27)
 
-**Status: discussion, nothing decided or built.** The user will come back to it
-later. MangaOCR stays the app's only OCR engine meanwhile.
+**Status: step 1 in progress since 2026-12-28 (see "Step 1 progress"); whether to
+train is not decided.** MangaOCR stays the app's only OCR engine meanwhile.
 
 ## What the user said
 
@@ -78,3 +78,25 @@ on the full Manga109 fall under D12 (non-commercial).
 
 Error breakdown (local only, quotes manga text):
 `../image-translator-runs/ocr-plan-2026-12-27/`.
+
+## Step 1 progress (2026-12-28)
+
+- **MangaOCR's 26 worst blocks, looked at:** mostly handwriting (often slanted or
+  blurred), plus a few drawn titles and long dash strokes. Nearly all are readable by
+  a person, so there is room to improve. A few of the short ones are only about how a
+  long dash is counted.
+- **Fair test found:** 22 of the 109 books are not in Manga109-s (by the book list
+  published with Baberu), so models trained only on Manga109-s should not have seen
+  them: 4,166 exported pages, 36,386 text blocks. Two are test books (ReveryEarth,
+  ShimatteIkouze_vol26). charspot's private training data can't be checked. For our
+  own model, only those two are held out.
+- **Overlap:** nine of the 11 test books are in Baberu's training list, so its score
+  on the 200 test pages would flatter it.
+- **Hard-text set, draft:** 243 blocks from the 61 hard pages: 116 transcribed by the
+  agent (57 handwriting, 38 titles, 14 white on black, 7 over art; 10 marked unsure) and
+  127 with Manga109's text, not all of them hard. Sound effects and cut-off boxes are
+  left out. Not a reference until the user has checked it.
+- **Models, pinned and downloaded, not run:** Baberu `b986843`, charspot-v2 `3f3bbae`
+  (code `e2b0f7f`), PP-OCRv6 manga `d658389`. All have ONNX files.
+- **Next:** score MangaOCR and the three models on the 200 pages, the 22 books and the
+  checked hard set, then measure CPU speed.
