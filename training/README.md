@@ -26,6 +26,8 @@ Output goes to `~/datasets/manga109-detector`. See
 ```bash
 python -m training.ocr read     # MangaOCR reads every block, to find odd labels (GPU)
 python -m training.ocr clean    # cleaned labels in ~/datasets/manga109-ocr
+python -m training.ocr corpus --aozora FILE --tatoeba FILE   # text for drawn blocks
+python -m training.ocr draw --count N --packs DIR            # draw them
 ```
 
 See `docs/features/ocr-training-data.md`.

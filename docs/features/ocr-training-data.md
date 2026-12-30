@@ -40,11 +40,52 @@ Code: `docs/reference/training/ocr.md`.
 - Not checked: labels that are wrong by only a few characters.
 - The test books are never read or cleaned here; `--split val` works for validation books.
 
+## Drawn (synthetic) blocks
+
+Manga109 alone has too few examples of rare characters, so text is also drawn as
+manga lettering, with the exact label known.
+
+```bash
+# Text sources (docs/DECISIONS.md D13), once, into ~/datasets/ocr-text/:
+#   huggingface.co/datasets/globis-university/aozorabunko-clean  aozorabunko-dedupe-clean.jsonl.gz
+#   downloads.tatoeba.org/exports/per_language/jpn/jpn_sentences.tsv.bz2  (updated weekly)
+python -m training.ocr corpus --aozora <file> --tatoeba <file>     # under a minute
+python -m training.ocr draw --count 100000 --packs ~/datasets/manga109-ocr/synthetic
+```
+
+`draw` also needs the detector export, its page hints and the sound-effect annotations
+(`--data`, `--hints`, `--sfx`). About 100,000 blocks and 600 MB in five minutes with 6
+processes.
+
+- **Text:** 30 % Manga109 labels, 25 % Tatoeba, 25 % Aozora, 20 % aimed at rare
+  characters (fewer than 50 times in the labels). 3,512 characters: those in the labels
+  plus Japan's 2,965 everyday kanji (JIS level 1). Texts are as long as real ones.
+- **Look:** 88 % columns; 33 open-licence fonts (print, handwriting with added wobble,
+  display); furigana; `!?` side by side; bubbles, screentone, white on black, real art.
+  Sizes, sharpness and paper were matched to 300 real crops.
+- **The label is what is drawn.** A font is used only for text it can draw correctly:
+  some have no upright `ー` for columns, or draw 俠 like 侠. Arrows are never turned.
+- **Art comes from training pages only**, away from labelled text, text our detector found
+  and sound effects; pages without any label are skipped.
+
+Known limits:
+
+- Furigana is random kana; the model only has to learn to skip it.
+- Fonts are tidier than real handwriting; the real blocks have to teach the messiest.
+- About 2 % of the art pieces (0.3 % of blocks) still hold a page number, logo or short
+  word that isn't in the label. Accepted: real crops have them too.
+- SlacksideOne draws `↓` as an up arrow (a fault in the font), very rare.
+- Six symbols no font has (☓ ✡ ✩ 💢 and two Korean letters) are left out.
+
 ## Testing
+
+`tests/unit/test_training_ocr_synthetic.py`: sources, text shortening, line breaks, each
+drawing rule above, packs and both commands.
+
 
 `tests/unit/test_training_ocr_clean.py`: symbol spelling, each verdict, decisions, resuming
 after a cut at any byte, and both commands on a tiny export with a fake reader.
 
 ## Status
 
-Label cleaning is done for the training books. Next: synthetic text, then the model.
+Label cleaning and drawn blocks are done. Next: the model and a small trial.
