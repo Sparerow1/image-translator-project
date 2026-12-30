@@ -6,11 +6,14 @@ Usage (from the repo root)::
     python -m training.ocr clean [--data DIR] [--split train] [--out DIR] [--decisions FILE]
     python -m training.ocr corpus --aozora FILE --tatoeba FILE [--out DIR]
     python -m training.ocr draw --count N --packs DIR [--data DIR] [--out DIR]
+    python -m training.ocr crops [--split train] [--data DIR] [--out DIR]
+    python -m training.ocr train --run DIR [--steps N] [--device cuda]
 
 ``read`` lets MangaOCR read every block (only to find odd labels), ``clean``
 writes ``<split>.jsonl`` and ``<split>-summary.json``. ``corpus`` collects the text for
-drawn blocks into ``corpus.json`` and ``draw`` draws them. ``--data`` is the
-detector export; ``--out`` defaults to ``~/datasets/manga109-ocr``: keep both
+drawn blocks into ``corpus.json`` and ``draw`` draws them. ``crops`` cuts the kept real
+blocks out of their pages into ``crops-<split>/``, and ``train`` trains the network on both.
+``--data`` is the detector export; ``--out`` defaults to ``~/datasets/manga109-ocr``: keep both
 outside the repo and outside OneDrive (D9).
 """
 
@@ -55,6 +58,24 @@ def _parser() -> argparse.ArgumentParser:
                       help="the pages' unlabelled text, from training.detection hints")
     draw.add_argument("--sfx", type=Path, default=DEFAULT_DATA / "coo-train",
                       help="folder with the sound-effect annotations (COO)")
+    crops = commands.add_parser("crops", help="cut the real blocks out of their pages")
+    crops.add_argument("--split", default="train", choices=["train", "val"])
+    crops.add_argument("--data", type=Path, default=DEFAULT_DATA)
+    trainer = commands.add_parser("train", help="train the OCR network")
+    trainer.add_argument("--run", type=Path, required=True, help="run folder (resumes)")
+    trainer.add_argument("--drawn", type=Path, nargs="*",
+                         help="drawn pack folders (default: <out>/synthetic)")
+    trainer.add_argument("--steps", type=int, default=40_000)
+    trainer.add_argument("--batch-size", type=int, default=128)
+    trainer.add_argument("--lr", type=float, default=4e-4)
+    trainer.add_argument("--real-share", type=float, default=0.5)
+    trainer.add_argument("--round-steps", type=int, default=2000)
+    trainer.add_argument("--val-blocks", type=int, default=4000)
+    trainer.add_argument("--device", default="cuda",
+                         help="cuda (the NVIDIA GPU; fails if there is none), cuda:1 or cpu")
+    for command in (crops, trainer):
+        command.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    trainer.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     for command in (corpus, draw):
         command.add_argument("--out", type=Path, default=DEFAULT_OUT,
                              help="folder with train.jsonl and corpus.json")
@@ -103,10 +124,49 @@ def _draw(args: argparse.Namespace) -> int:
     return 0
 
 
+def _crops(args: argparse.Namespace) -> int:
+    from .dataset.crops import write_crops
+
+    root = args.data / "manga109" / args.split
+    with (args.out / f"{args.split}.jsonl").open(encoding="utf-8") as file:
+        blocks = [json.loads(line) for line in file]
+    counts = write_crops(root, read_labels(root / "labels.jsonl"), blocks,
+                         args.out / f"crops-{args.split}")
+    print(f"{counts.total()} blocks from {len(counts)} books")
+    return 0
+
+
+def _train(args: argparse.Namespace) -> int:
+    # Block sizes change every batch; without this, freed GPU memory is too scattered to reuse
+    # and a 6 GB card spills into system memory, ten times slower. Must precede torch's import.
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    from .synthetic.corpus import Corpus
+    from .train.loop import TrainConfig, train
+
+    drawn = args.drawn if args.drawn is not None else [args.out / "synthetic"]
+    config = TrainConfig(
+        run_dir=str(args.run), real=[str(args.out / "crops-train")],
+        drawn=[str(folder) for folder in drawn], val=str(args.out / "crops-val"),
+        vocab="".join(sorted(Corpus.load(args.out / "corpus.json").charset)),
+        steps=args.steps, batch_size=args.batch_size, lr=args.lr, real_share=args.real_share,
+        round_steps=args.round_steps, val_blocks=args.val_blocks, workers=args.workers,
+        device=args.device)
+    print(json.dumps(train(config), indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command. Returns the process exit code."""
     args = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if args.command in ("crops", "train"):
+        needed = ([args.out / f"{args.split}.jsonl"] if args.command == "crops"
+                  else [args.out / "corpus.json"])
+        for path in needed:
+            if not path.is_file():
+                print(f"No file at {path}", file=sys.stderr)
+                return 1
+        return _crops(args) if args.command == "crops" else _train(args)
     if args.command in ("corpus", "draw"):
         needed = ([args.out / "train.jsonl", args.aozora, args.tatoeba]
                   if args.command == "corpus" else
