@@ -26,13 +26,17 @@ from .corpus import is_kanji
 SCALE = 3
 """Letters are drawn this much larger, then shrunk, like a scan."""
 _HIRAGANA = "".join(chr(c) for c in range(0x3042, 0x3094) if chr(c) not in "ぃぅぇぉっゃゅょゎゐゑ")
-_TOKENS = re.compile(r"[!?]{2,3}|[0-9]{2}(?![0-9])|.", re.DOTALL)
+_TOKENS = re.compile(r"[!?]{2,3}|(?<![0-9])[0-9]{2}(?![0-9])|.", re.DOTALL)
 _NO_LINE_START = frozenset("、。…!?ー〜♡♪」』)っゃゅょぁぃぅぇぉッャュョァィゥェォ・―々\"")
 _NO_LINE_END = frozenset("「『(〔《")
 _VARIANTS: dict[str, tuple[str, ...]] = {
     "…": ("…", "……", "………", "・・・"), "―": ("―", "――", "――"), "♡": ("♡", "♥"),
     "○": ("○", "◯"), "〜": ("〜", "～"), "・": ("・",),
 }
+_UPRIGHT_MARKS = "ー―〜～…‥-－"
+"""Marks that run along the line, so they must stand upright in a column."""
+_LOOKALIKES = {"俠": "侠", "剝": "剥", "禱": "祷", "塡": "填", "◎": "◯"}
+"""Some fonts draw the first character exactly like the second."""
 _DISPLAY_FORMS = {"!": "！", "?": "？"}
 
 
@@ -82,6 +86,33 @@ def drawable_chars(font: Path) -> frozenset[str]:
         ends = opened["loca"].locations
         ids = {code: opened.getGlyphID(name) for code, name in cmap.items()}
         return frozenset(chr(code) for code, glyph in ids.items() if ends[glyph] < ends[glyph + 1])
+
+
+def _ink(font: ImageFont.FreeTypeFont, char: str, direction: str = "ltr") -> np.ndarray:
+    """The drawn pixels of one character, cropped to its ink."""
+    size = round(font.size)
+    canvas = Image.new("L", (3 * size, 3 * size), 0)
+    ImageDraw.Draw(canvas).text((size, size), char, font=font, fill=255, direction=direction)
+    return np.asarray(canvas.crop(canvas.getbbox() or (0, 0, 1, 1)))
+
+
+@lru_cache(maxsize=256)
+def usable_chars(font: Path, vertical: bool) -> frozenset[str]:
+    """:func:`drawable_chars` without those ``font`` would draw as something else.
+
+    Some fonts have no upright ``ー`` or ``―``: in a column it would look like the kanji
+    ``一``. Others draw an old kanji form like the modern one.
+    """
+    chars = drawable_chars(font)
+    loaded = _load(font, 48, 500)
+    wrong = {old for old, new in _LOOKALIKES.items() if {old, new} <= chars
+             and np.array_equal(_ink(loaded, old), _ink(loaded, new))}
+    if vertical:
+        for mark in chars.intersection(_UPRIGHT_MARKS):
+            height, width = _ink(loaded, mark, "ttb").shape
+            if width > height:
+                wrong.add(mark)
+    return chars - wrong
 
 
 def _wide(char: str) -> str:
@@ -292,9 +323,9 @@ def render_text(text: str, line_count: int, look: Look, rng: random.Random
     Raises:
         CannotDrawError: if a font lacks a character.
     """
-    chars = drawable_chars(look.font)
+    chars = usable_chars(look.font, look.vertical)
     if look.kana_font:
-        kana_chars = drawable_chars(look.kana_font)
+        kana_chars = usable_chars(look.kana_font, look.vertical)
         chars = frozenset(c for c in chars | kana_chars
                           if c in (chars if is_kanji(c) else kana_chars))
     lines = [to_cells(line, chars, look.vertical, rng)

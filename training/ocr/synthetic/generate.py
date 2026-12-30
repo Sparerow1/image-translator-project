@@ -8,6 +8,7 @@ depends only on the seed, its number and the inputs, so an interrupted run can g
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
@@ -15,7 +16,7 @@ import math
 import random
 import tarfile
 from collections import Counter, OrderedDict
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,11 +26,12 @@ import numpy as np
 from PIL import Image
 
 from training.detection.dataset.export import PageRecord, read_gray
+from training.detection.train.hints import PageHint
 
 from ..dataset.reader import CROP_PADDING
 from .corpus import Corpus, is_kanji, to_manga
 from .fonts import ocr_font_style
-from .render import CannotDrawError, Look, can_draw, drawable_chars, render_text
+from .render import CannotDrawError, Look, can_draw, render_text, usable_chars
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +70,17 @@ class DrawnBlock:
 
 
 class ArtPatches:
-    """Random pieces of real pages without any labelled text."""
+    """Random pieces of real pages without text.
 
-    def __init__(self, root: Path, records: Sequence[PageRecord], keep: int = 48) -> None:
+    ``hints`` marks the text Manga109 leaves unlabelled (signs, sound effects, notes) as
+    our detector found it. Text in the picture that isn't in the label would teach the
+    model to skip text, so pages without a hint are not used.
+    """
+
+    def __init__(self, root: Path, records: Sequence[PageRecord],
+                 hints: Mapping[str, PageHint], keep: int = 48) -> None:
+        records = [record for record in records if record.id in hints]
+        self._text = {r.id: [*r.boxes, *hints[r.id].ignore] for r in records}
         self._root, self._records, self._keep = root, list(records), keep
         self._pages: OrderedDict[str, np.ndarray] = OrderedDict()
 
@@ -89,7 +99,7 @@ class ArtPatches:
                 continue
             x, y = rng.randrange(record.width - width), rng.randrange(record.height - height)
             if any(x < x1 and x0 < x + width and y < y1 and y0 < y + height
-                   for x0, y0, x1, y1 in record.boxes):
+                   for x0, y0, x1, y1 in self._text[record.id]):
                 continue
             patch = self._page(record)[y:y + height, x:x + width]
             if patch.std() > 12:  # Not just empty paper.
@@ -129,7 +139,7 @@ class BlockMaker:
         self._by_style: dict[str, list[Path]] = {}
         for font in fonts:
             self._by_style.setdefault(ocr_font_style(font), []).append(font)
-        self._fonts = list(fonts)
+        self.fonts = list(fonts)
         self._rare = sorted(corpus.rare)
         self._sources = [(name, weight) for name, weight in self.config.source_weights
                          if (self._rare if name == "rare" else corpus.lines.get(name))]
@@ -153,11 +163,13 @@ class BlockMaker:
         at = rng.randint(0, len(text)) if char.isalpha() else len(text)
         return text[:at] + char + text[at:], source
 
-    def _covers(self, font: Path, chars: set[str]) -> bool:
-        known = drawable_chars(font)
+    @staticmethod
+    def _covers(font: Path, chars: set[str], vertical: bool) -> bool:
+        known = usable_chars(font, vertical)
         return all(can_draw(char, known) for char in chars)
 
-    def pick_fonts(self, text: str, rng: random.Random) -> tuple[str, Path, Path | None]:
+    def pick_fonts(self, text: str, vertical: bool, rng: random.Random
+                   ) -> tuple[str, Path, Path | None]:
         """``(style, font, kana font)`` that can draw all of ``text``.
 
         Raises:
@@ -168,15 +180,18 @@ class BlockMaker:
         for _ in range(8):
             style = _weighted(self.config.style_weights, rng)
             if style == "mixed":
-                gothic = [f for f in self._by_style.get("gothic", []) if self._covers(f, kanji)]
-                kana = [f for f in self._by_style.get("mincho", []) if self._covers(f, others)]
+                gothic = [f for f in self._by_style.get("gothic", [])
+                          if self._covers(f, kanji, vertical)]
+                kana = [f for f in self._by_style.get("mincho", [])
+                        if self._covers(f, others, vertical)]
                 if gothic and kana:
                     return style, rng.choice(gothic), rng.choice(kana)
                 continue
-            fonts = [f for f in self._by_style.get(style, []) if self._covers(f, set(text))]
+            fonts = [f for f in self._by_style.get(style, [])
+                     if self._covers(f, set(text), vertical)]
             if fonts:
                 return style, rng.choice(fonts), None
-        fonts = [f for f in self._fonts if self._covers(f, set(text))]
+        fonts = [f for f in self.fonts if self._covers(f, set(text), vertical)]
         if not fonts:
             raise CannotDrawError(f"No font can draw {text!r}")
         font = rng.choice(fonts)
@@ -198,16 +213,17 @@ class BlockMaker:
             CannotDrawError: if no font has all of its characters.
         """
         config = self.config
-        style, font, kana_font = self.pick_fonts(text, rng)
+        vertical = rng.random() >= config.horizontal_prob
+        style, font, kana_font = self.pick_fonts(text, vertical, rng)
         by_hand = style == "handwriting"
         background = rng.choices(BACKGROUNDS, config.background_weights)[0]
-        vertical = rng.random() >= config.horizontal_prob
         has_kanji = any(map(is_kanji, text))
         furigana = has_kanji and rng.random() < config.furigana_prob
         font_px = min(70.0, max(11.0, config.typical_px * math.exp(rng.gauss(0, 0.22))))
         if len(text) <= 12 and rng.random() < 0.12:
             font_px = rng.uniform(28, 64)
-        outlined = background == "art" or (background == "tone" and rng.random() < 0.4)
+        outlined = background == "art" or (
+            background == "tone" and (by_hand or rng.random() < 0.4))
         tilted = rng.random() < (0.3 if by_hand else 0.1)
         look = Look(
             font, font_px, vertical, kana_font, weight=rng.randint(400, 900),
@@ -324,6 +340,29 @@ def read_pack(out: Path, number: int) -> Iterator[tuple[np.ndarray, dict]]:
             yield np.asarray(Image.open(tar.extractfile(member))), entry
 
 
+def _is_complete(out: Path, number: int, blocks: int) -> bool:
+    listing = out / f"{number:04d}.jsonl"
+    if not listing.is_file():
+        return False
+    with listing.open("rb") as file:
+        return sum(1 for _ in file) == blocks
+
+
+def _check_same_run(maker: BlockMaker, out: Path, seed: int) -> None:
+    """Refuse to mix packs drawn from other text, fonts, settings or another seed."""
+    corpus = maker.corpus
+    content = json.dumps([corpus.lines, corpus.rare, corpus.lengths, sorted(corpus.charset),
+                          [font.name for font in maker.fonts], repr(maker.config),
+                          maker.art is not None, seed])
+    run = hashlib.sha256(content.encode()).hexdigest()
+    path = out / "run.txt"
+    if path.is_file():
+        if path.read_text() != run:
+            raise ValueError(f"{out} holds packs from other settings; use a new folder")
+    else:
+        path.write_text(run)
+
+
 _worker: tuple[BlockMaker, Path, int] | None = None
 
 
@@ -340,15 +379,19 @@ def _work(job: tuple[int, int]) -> Counter[str]:
 
 def write_packs(maker: BlockMaker, out: Path, count: int, *, seed: int = 0, workers: int = 1
                 ) -> Counter[str]:
-    """Write ``count`` blocks into packs under ``out``, skipping packs already there.
+    """Write ``count`` blocks into packs under ``out``, skipping complete packs.
+
+    Raises:
+        ValueError: if ``out`` holds packs drawn with other inputs.
 
     Returns:
         Counts of what this call drew.
     """
     out.mkdir(parents=True, exist_ok=True)
+    _check_same_run(maker, out, seed)
     jobs = [(n, min(PACK_BLOCKS, count - n * PACK_BLOCKS))
-            for n in range(math.ceil(count / PACK_BLOCKS))
-            if not (out / f"{n:04d}.jsonl").is_file()]
+            for n in range(math.ceil(count / PACK_BLOCKS))]
+    jobs = [job for job in jobs if not _is_complete(out, *job)]
     total: Counter[str] = Counter()
     if workers <= 1:
         for job in jobs:

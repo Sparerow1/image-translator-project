@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from training.detection.dataset.export import PageRecord
+from training.detection.train.hints import PageHint
 from training.ocr.__main__ import main
 from training.ocr.dataset.labels import normalize_label
 from training.ocr.synthetic import corpus as corpus_module
@@ -40,6 +41,7 @@ from training.ocr.synthetic.render import (
     drawable_chars,
     render_text,
     to_cells,
+    usable_chars,
 )
 
 CHARS = "あいうえおかきくけこさしすせそはがのっ日本語車猫！？!?…―〜、。「」0123456789０１２"
@@ -153,6 +155,44 @@ def test_cells_refuse_a_character_the_font_lacks(rng):
         to_cells("あ龍", frozenset(CHARS), True, rng)
 
 
+def test_a_mark_that_would_lie_across_a_column_is_not_used(tmp_path, make_font, rng):
+    # The test font's glyphs are bars 700 high; the later the character, the wider.
+    path = make_font(tmp_path / "KleeOne-Regular.ttf", CHARS + "ー")
+    assert "ー" not in usable_chars(path, vertical=True)
+    assert "ー" in usable_chars(path, vertical=False)
+    with pytest.raises(CannotDrawError):
+        render_text("あー", 1, Look(path, 20, vertical=True), rng)
+    render_text("あー", 1, Look(path, 20, vertical=False), rng)
+
+
+def test_an_old_kanji_drawn_like_the_new_one_is_not_used(tmp_path, make_font):
+    from fontTools.ttLib import TTFont
+
+    path = make_font(tmp_path / "A.ttf", "あ剥剝")
+    assert "剝" in usable_chars(path, vertical=False)
+    with TTFont(str(path)) as opened:
+        opened["glyf"][opened.getBestCmap()[ord("剝")]] = opened["glyf"][
+            opened.getBestCmap()[ord("剥")]]
+        opened.save(str(tmp_path / "B.ttf"))
+    assert "剝" not in usable_chars(tmp_path / "B.ttf", vertical=False)
+
+
+def test_a_three_digit_number_is_not_split_into_a_pair(rng):
+    chars = frozenset(CHARS)
+    assert not any(c.pair for _ in range(40) for c in to_cells("あ100", chars, True, rng))
+
+
+def test_ink_never_touches_the_edge_of_a_block(corpus, font, rng, monkeypatch):
+    monkeypatch.setattr(generate, "_draw_border", lambda *_: None)
+    maker = BlockMaker(corpus, [font], config=BlockConfig(background_weights=(0, 0, 1, 0)))
+    monkeypatch.setattr(maker, "_scan", lambda image, _: image)
+    for _ in range(150):
+        image = maker.make(rng).image
+        edge = np.concatenate([image[:3].ravel(), image[-3:].ravel(),
+                               image[:, :3].ravel(), image[:, -3:].ravel()])
+        assert np.ptp(edge) == 0 and np.ptp(image) > 100
+
+
 def test_drawable_chars_leaves_out_empty_glyphs(tmp_path, make_font):
     from fontTools.ttLib import TTFont
     from fontTools.ttLib.tables._g_l_y_f import Glyph
@@ -245,18 +285,20 @@ def test_a_font_is_only_used_for_text_it_can_draw(tmp_path, make_font, corpus, r
     kana = make_font(tmp_path / "Yomogi-Regular.ttf", "あい")
     full = make_font(tmp_path / "KleeOne-Regular.ttf", "あい猫")
     maker = BlockMaker(corpus, [kana, full])
-    assert {maker.pick_fonts("あ猫", rng)[1] for _ in range(40)} == {full}
-    assert {maker.pick_fonts("あい", rng)[1] for _ in range(40)} == {kana, full}
+    assert {maker.pick_fonts("あ猫", True, rng)[1] for _ in range(40)} == {full}
+    assert {maker.pick_fonts("あい", True, rng)[1] for _ in range(40)} == {kana, full}
     with pytest.raises(CannotDrawError):
-        maker.pick_fonts("龍", rng)
+        maker.pick_fonts("龍", True, rng)
 
 
-def test_art_never_holds_labelled_text(tmp_path, rng):
+def test_art_never_holds_text_labelled_or_not(tmp_path, rng):
     page = np.random.default_rng(0).integers(0, 100, (300, 400), np.uint8)
-    page[100:200, 100:300] = 255
+    page[100:200, 100:300] = page[220:260, 20:200] = 255
     cv2.imwrite(str(tmp_path / "p.png"), page)
     record = PageRecord("p", "p.png", "", "t", 400, 300, [[100, 100, 300, 200]], ["あ"])
-    art = ArtPatches(tmp_path, [record])
+    unhinted = PageRecord("q", "missing.png", "", "t", 400, 300)
+    hints = {"p": PageHint("p", [[20, 220, 200, 260]])}   # A sign Manga109 did not label.
+    art = ArtPatches(tmp_path, [record, unhinted], hints)
     patches = [p for _ in range(100) if (p := art.pick(40, 50, rng)) is not None]
     assert len(patches) > 50
     assert all(p.shape == (40, 50) and p.max() < 255 for p in patches)
@@ -273,7 +315,8 @@ def test_packs_resume_and_do_not_depend_on_the_worker_count(tmp_path, corpus, fo
     one, two = tmp_path / "one", tmp_path / "two"
     assert write_packs(maker, one, 10, seed=3)["vertical"] > 0
     whole = _files(one)
-    assert sorted(whole) == [f"000{n}.{ext}" for n in range(3) for ext in ("jsonl", "tar")]
+    assert sorted(whole) == [f"000{n}.{ext}" for n in range(3) for ext in ("jsonl", "tar")
+                             ] + ["run.txt"]
     write_packs(maker, two, 10, seed=3, workers=2)
     assert _files(two) == whole
     # Stopped between a pack's two files: only that pack is made again.
@@ -282,8 +325,12 @@ def test_packs_resume_and_do_not_depend_on_the_worker_count(tmp_path, corpus, fo
     assert write_packs(maker, one, 10, seed=3).total() == 4 * 4 + sum(
         json.loads(line)["furigana"] for line in whole["0001.jsonl"].splitlines())
     assert _files(one) == whole
+    # A larger count completes the short last pack; other settings are refused.
+    write_packs(maker, one, 12, seed=3)
     entries = [entry for n in range(3) for _, entry in read_pack(one, n)]
-    assert len(entries) == 10
+    assert len(entries) == 12
+    with pytest.raises(ValueError, match="other settings"):
+        write_packs(maker, one, 12, seed=4)
 
 
 def test_corpus_and_draw_from_the_command_line(tmp_path, font, monkeypatch, capsys):
@@ -303,8 +350,10 @@ def test_corpus_and_draw_from_the_command_line(tmp_path, font, monkeypatch, caps
         file.write(json.dumps(_work("日本語の車。")) + "\n")
     with bz2.open(tatoeba, "wt", encoding="utf-8") as file:
         file.write("1\tjpn\t猫がいく。\n")
-    draw = ["draw", "--out", str(out), "--data", str(data), "--packs", str(tmp_path / "packs"),
-            "--count", "20", "--workers", "1"]
+    hints = tmp_path / "hints.jsonl"
+    hints.write_text(json.dumps({"id": "p"}) + "\n")
+    draw = ["draw", "--hints", str(hints), "--out", str(out), "--data", str(data),
+            "--packs", str(tmp_path / "packs"), "--count", "20", "--workers", "1"]
     assert main(draw) == 1
     assert "corpus.json" in capsys.readouterr().err
     assert main(["corpus", "--out", str(out), "--aozora", str(aozora),

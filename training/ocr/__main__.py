@@ -50,6 +50,8 @@ def _parser() -> argparse.ArgumentParser:
     draw.add_argument("--count", type=int, required=True)
     draw.add_argument("--packs", type=Path, required=True, help="output folder")
     draw.add_argument("--data", type=Path, default=DEFAULT_DATA)
+    draw.add_argument("--hints", type=Path, default=DEFAULT_DATA / "hints-det-v3.jsonl",
+                      help="the pages' unlabelled text, from training.detection hints")
     for command in (corpus, draw):
         command.add_argument("--out", type=Path, default=DEFAULT_OUT,
                              help="folder with train.jsonl and corpus.json")
@@ -78,13 +80,15 @@ def _corpus(args: argparse.Namespace) -> int:
 
 
 def _draw(args: argparse.Namespace) -> int:
+    from training.detection.train.hints import read_hints
+
     from .synthetic.corpus import Corpus
     from .synthetic.fonts import download_ocr_fonts
     from .synthetic.generate import ArtPatches, BlockMaker, write_packs
 
     # Only training pages: their art must not come from validation or test books.
     root = args.data / "manga109" / "train"
-    art = ArtPatches(root, read_labels(root / "labels.jsonl"))
+    art = ArtPatches(root, read_labels(root / "labels.jsonl"), read_hints(args.hints))
     maker = BlockMaker(Corpus.load(args.out / "corpus.json"), download_ocr_fonts(), art)
     counts = write_packs(maker, args.packs, args.count, seed=args.seed, workers=args.workers)
     print(json.dumps(dict(counts.most_common()), indent=2, ensure_ascii=False))
@@ -98,7 +102,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("corpus", "draw"):
         needed = ([args.out / "train.jsonl", args.aozora, args.tatoeba]
                   if args.command == "corpus" else
-                  [args.out / "corpus.json", args.data / "manga109" / "train" / "labels.jsonl"])
+                  [args.out / "corpus.json", args.data / "manga109" / "train" / "labels.jsonl",
+                   args.hints])
         for path in needed:
             if not path.is_file():
                 print(f"No file at {path}", file=sys.stderr)
