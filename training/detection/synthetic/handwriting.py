@@ -51,7 +51,7 @@ class PenConfig:
     arrow_length: tuple[float, float] = (1.0, 3.0)
 
 
-def _smooth_noise(shape: tuple[int, int], period: float, noise: np.random.Generator
+def smooth_noise(shape: tuple[int, int], period: float, noise: np.random.Generator
                   ) -> np.ndarray:
     """Smooth random values in about -1..1 that change over ``period`` pixels."""
     grid = (max(2, math.ceil(shape[0] / period) + 1), max(2, math.ceil(shape[1] / period) + 1))
@@ -122,7 +122,7 @@ def _uneven_stroke(ink: np.ndarray, period: float, amount: float, noise: np.rand
     # Signed distance to the stroke edge, moved in and out by smooth noise.
     edge = cv2.distanceTransform(solid, cv2.DIST_L2, 3) \
         - cv2.distanceTransform(1 - solid, cv2.DIST_L2, 3)
-    moved = edge + amount * _smooth_noise(ink.shape, period, noise)
+    moved = edge + amount * smooth_noise(ink.shape, period, noise)
     # Never thinner than the middle of the original stroke.
     return np.maximum(np.clip(moved + 0.5, 0, 1), ink * (edge >= amount)).astype(np.float32)
 
@@ -203,8 +203,8 @@ def render_note(lines: list[str], font_path: Path, font_px: int, *, vertical: bo
     canvas = _crop(canvas, pad=round(px * 0.3) + SCALE)
     shift = px * config.warp
     ys, xs = np.mgrid[0:canvas.shape[0], 0:canvas.shape[1]].astype(np.float32)
-    ink = cv2.remap(canvas, xs + shift * _smooth_noise(canvas.shape, px * 0.45, noise),
-                    ys + shift * _smooth_noise(canvas.shape, px * 0.45, noise),
+    ink = cv2.remap(canvas, xs + shift * smooth_noise(canvas.shape, px * 0.45, noise),
+                    ys + shift * smooth_noise(canvas.shape, px * 0.45, noise),
                     cv2.INTER_LINEAR).astype(np.float32) / 255
     ink = _uneven_stroke(ink, px * 0.6, config.weight_px * SCALE, noise)
     if rotation:
