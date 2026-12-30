@@ -35,6 +35,8 @@ _VARIANTS: dict[str, tuple[str, ...]] = {
 }
 _UPRIGHT_MARKS = "ー―〜～…‥-－"
 """Marks that run along the line, so they must stand upright in a column."""
+_ARROWS = frozenset("←↑→↓↖↗↘↙⇒⇐⇑⇓")
+"""Never turned with the column, as many fonts do: the label says where they point."""
 _LOOKALIKES = {"俠": "侠", "剝": "剥", "禱": "祷", "塡": "填", "◎": "◯"}
 """Some fonts draw the first character exactly like the second."""
 _DISPLAY_FORMS = {"!": "！", "?": "？"}
@@ -271,6 +273,9 @@ def _place(lines: list[list[Cell]], look: Look, rng: random.Random) -> list[_Gly
                 fitted = _load(fonts[is_mixed], _px(font.size * min(1.0, 1.1 * em / width)),
                                look.weight)
                 glyphs.append(_Glyph(-b, a + em / 2, cell.text, fitted, "mm", "ltr"))
+                advance = em
+            elif look.vertical and cell.text in _ARROWS:
+                glyphs.append(_Glyph(-b, a + em / 2, cell.text, font, "mm", "ltr"))
                 advance = em
             elif look.vertical:
                 glyphs.append(_Glyph(-b, a, cell.text, font, anchor, direction))

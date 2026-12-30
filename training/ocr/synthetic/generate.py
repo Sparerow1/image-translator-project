@@ -26,7 +26,6 @@ import numpy as np
 from PIL import Image
 
 from training.detection.dataset.export import PageRecord, read_gray
-from training.detection.train.hints import PageHint
 
 from ..dataset.reader import CROP_PADDING
 from .corpus import Corpus, is_kanji, to_manga
@@ -36,6 +35,8 @@ from .render import CannotDrawError, Look, can_draw, render_text, usable_chars
 logger = logging.getLogger(__name__)
 
 PACK_BLOCKS = 5000
+DRAWING_VERSION = 1
+"""Raise this when the drawing code changes, so old and new packs are never mixed."""
 BACKGROUNDS = ("bubble", "tone", "black", "art")
 
 
@@ -72,17 +73,24 @@ class DrawnBlock:
 class ArtPatches:
     """Random pieces of real pages without text.
 
-    ``hints`` marks the text Manga109 leaves unlabelled (signs, sound effects, notes) as
-    our detector found it. Text in the picture that isn't in the label would teach the
-    model to skip text, so pages without a hint are not used.
+    Text in the picture that isn't in the label would teach the model to skip text.
+    ``unlabelled`` holds, per page id, the boxes of text Manga109 leaves out (signs and
+    notes our detector found, sound effects). Pages missing from it aren't used, nor are
+    pages without any labelled text: covers, contents and adverts, full of other print.
     """
 
     def __init__(self, root: Path, records: Sequence[PageRecord],
-                 hints: Mapping[str, PageHint], keep: int = 48) -> None:
-        records = [record for record in records if record.id in hints]
-        self._text = {r.id: [*r.boxes, *hints[r.id].ignore] for r in records}
+                 unlabelled: Mapping[str, Sequence[Sequence[int]]], keep: int = 48) -> None:
+        records = [r for r in records if r.boxes and r.id in unlabelled]
+        self._text = {r.id: [[int(v) for v in box] for box in (*r.boxes, *unlabelled[r.id])]
+                      for r in records}
         self._root, self._records, self._keep = root, list(records), keep
         self._pages: OrderedDict[str, np.ndarray] = OrderedDict()
+
+    @property
+    def text_boxes(self) -> dict[str, list[list[int]]]:
+        """The pages in use, with the boxes to stay out of."""
+        return self._text
 
     def _page(self, record: PageRecord) -> np.ndarray:
         if record.id not in self._pages:
@@ -349,16 +357,19 @@ def _is_complete(out: Path, number: int, blocks: int) -> bool:
 
 
 def _check_same_run(maker: BlockMaker, out: Path, seed: int) -> None:
-    """Refuse to mix packs drawn from other text, fonts, settings or another seed."""
+    """Refuse to mix packs drawn from other text, fonts, art, settings, rules or seed."""
     corpus = maker.corpus
-    content = json.dumps([corpus.lines, corpus.rare, corpus.lengths, sorted(corpus.charset),
+    content = json.dumps([DRAWING_VERSION, corpus.lines, corpus.rare, corpus.lengths,
+                          sorted(corpus.charset),
                           [font.name for font in maker.fonts], repr(maker.config),
-                          maker.art is not None, seed])
+                          maker.art.text_boxes if maker.art else None, seed])
     run = hashlib.sha256(content.encode()).hexdigest()
     path = out / "run.txt"
     if path.is_file():
         if path.read_text() != run:
             raise ValueError(f"{out} holds packs from other settings; use a new folder")
+    elif any(out.glob("*.jsonl")):
+        raise ValueError(f"{out} holds packs of unknown settings; use a new folder")
     else:
         path.write_text(run)
 

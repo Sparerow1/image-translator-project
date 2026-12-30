@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import sys
+from dataclasses import astuple
 from pathlib import Path
 
 from training.detection.dataset.export import read_labels
@@ -52,6 +53,8 @@ def _parser() -> argparse.ArgumentParser:
     draw.add_argument("--data", type=Path, default=DEFAULT_DATA)
     draw.add_argument("--hints", type=Path, default=DEFAULT_DATA / "hints-det-v3.jsonl",
                       help="the pages' unlabelled text, from training.detection hints")
+    draw.add_argument("--sfx", type=Path, default=DEFAULT_DATA / "coo-train",
+                      help="folder with the sound-effect annotations (COO)")
     for command in (corpus, draw):
         command.add_argument("--out", type=Path, default=DEFAULT_OUT,
                              help="folder with train.jsonl and corpus.json")
@@ -80,6 +83,7 @@ def _corpus(args: argparse.Namespace) -> int:
 
 
 def _draw(args: argparse.Namespace) -> int:
+    from training.detection.dataset.sfx import read_sfx_boxes
     from training.detection.train.hints import read_hints
 
     from .synthetic.corpus import Corpus
@@ -88,7 +92,11 @@ def _draw(args: argparse.Namespace) -> int:
 
     # Only training pages: their art must not come from validation or test books.
     root = args.data / "manga109" / "train"
-    art = ArtPatches(root, read_labels(root / "labels.jsonl"), read_hints(args.hints))
+    records = read_labels(root / "labels.jsonl")
+    sfx = read_sfx_boxes(args.sfx, {record.book for record in records})
+    unlabelled = {page: [*hint.ignore, *map(astuple, sfx.get(page, []))]
+                  for page, hint in read_hints(args.hints).items()}
+    art = ArtPatches(root, records, unlabelled)
     maker = BlockMaker(Corpus.load(args.out / "corpus.json"), download_ocr_fonts(), art)
     counts = write_packs(maker, args.packs, args.count, seed=args.seed, workers=args.workers)
     print(json.dumps(dict(counts.most_common()), indent=2, ensure_ascii=False))

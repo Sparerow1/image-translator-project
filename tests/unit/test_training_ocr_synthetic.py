@@ -12,12 +12,12 @@ import numpy as np
 import pytest
 
 from training.detection.dataset.export import PageRecord
-from training.detection.train.hints import PageHint
+from training.detection.dataset.manga109 import Box
 from training.ocr.__main__ import main
 from training.ocr.dataset.labels import normalize_label
 from training.ocr.synthetic import corpus as corpus_module
 from training.ocr.synthetic import fonts as fonts_module
-from training.ocr.synthetic import generate
+from training.ocr.synthetic import generate, render
 from training.ocr.synthetic.corpus import (
     Corpus,
     build_corpus,
@@ -177,6 +177,15 @@ def test_an_old_kanji_drawn_like_the_new_one_is_not_used(tmp_path, make_font):
     assert "剝" not in usable_chars(tmp_path / "B.ttf", vertical=False)
 
 
+@pytest.mark.parametrize("vertical", [True, False])
+def test_an_arrow_is_not_turned_with_the_column(font, vertical, rng):
+    glyphs = render._place([[render.Cell("↑"), render.Cell("あ")]],
+                           Look(font, 20, vertical=vertical), rng)
+    drawn = {glyph.text: glyph.direction for glyph in glyphs}
+    assert drawn["↑"] == "ltr"
+    assert drawn["あ"] == ("ttb" if vertical else "ltr")
+
+
 def test_a_three_digit_number_is_not_split_into_a_pair(rng):
     chars = frozenset(CHARS)
     assert not any(c.pair for _ in range(40) for c in to_cells("あ100", chars, True, rng))
@@ -296,9 +305,10 @@ def test_art_never_holds_text_labelled_or_not(tmp_path, rng):
     page[100:200, 100:300] = page[220:260, 20:200] = 255
     cv2.imwrite(str(tmp_path / "p.png"), page)
     record = PageRecord("p", "p.png", "", "t", 400, 300, [[100, 100, 300, 200]], ["あ"])
-    unhinted = PageRecord("q", "missing.png", "", "t", 400, 300)
-    hints = {"p": PageHint("p", [[20, 220, 200, 260]])}   # A sign Manga109 did not label.
-    art = ArtPatches(tmp_path, [record, unhinted], hints)
+    unhinted = PageRecord("q", "missing.png", "", "t", 400, 300, [[0, 0, 9, 9]], ["あ"])
+    contents = PageRecord("c", "missing.png", "", "t", 400, 300)    # No label at all.
+    unlabelled = {"p": [[20, 220, 200, 260]], "c": []}
+    art = ArtPatches(tmp_path, [record, unhinted, contents], unlabelled)
     patches = [p for _ in range(100) if (p := art.pick(40, 50, rng)) is not None]
     assert len(patches) > 50
     assert all(p.shape == (40, 50) and p.max() < 255 for p in patches)
@@ -331,9 +341,23 @@ def test_packs_resume_and_do_not_depend_on_the_worker_count(tmp_path, corpus, fo
     assert len(entries) == 12
     with pytest.raises(ValueError, match="other settings"):
         write_packs(maker, one, 12, seed=4)
+    record = PageRecord("p", "p.png", "", "t", 90, 90, [[0, 0, 9, 9]], ["あ"])
+    with pytest.raises(ValueError, match="other settings"):
+        write_packs(BlockMaker(corpus, [font], ArtPatches(tmp_path, [record], {"p": []})),
+                    one, 12, seed=3)
+    (one / "run.txt").unlink()
+    with pytest.raises(ValueError, match="unknown settings"):
+        write_packs(maker, one, 12, seed=3)
 
 
 def test_corpus_and_draw_from_the_command_line(tmp_path, font, monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr("training.detection.dataset.sfx.read_sfx_boxes",
+                        lambda release, books: seen.append((release, books)) or {
+                            "p": [Box(5, 6, 7, 8)]})
+    real = generate.ArtPatches
+    monkeypatch.setattr(generate, "ArtPatches",
+                        lambda *args: seen.append(args[2]) or real(*args))
     monkeypatch.setattr(fonts_module, "download_ocr_fonts", lambda: [font])
     out, data = tmp_path / "out", tmp_path / "data"
     root = data / "manga109" / "train"
@@ -341,7 +365,7 @@ def test_corpus_and_draw_from_the_command_line(tmp_path, font, monkeypatch, caps
     out.mkdir()
     cv2.imwrite(str(root / "p.png"),
                 np.random.default_rng(0).integers(0, 255, (600, 600), np.uint8))
-    record = PageRecord("p", "p.png", "", "t", 600, 600)
+    record = PageRecord("p", "p.png", "", "t", 600, 600, [[0, 0, 20, 20]], ["あ"])
     (root / "labels.jsonl").write_text(record.to_json() + "\n", encoding="utf-8")
     (out / "train.jsonl").write_text(
         json.dumps({"text": "あいうのがく。", "verdict": "keep"}) + "\n", encoding="utf-8")
@@ -351,8 +375,9 @@ def test_corpus_and_draw_from_the_command_line(tmp_path, font, monkeypatch, caps
     with bz2.open(tatoeba, "wt", encoding="utf-8") as file:
         file.write("1\tjpn\t猫がいく。\n")
     hints = tmp_path / "hints.jsonl"
-    hints.write_text(json.dumps({"id": "p"}) + "\n")
-    draw = ["draw", "--hints", str(hints), "--out", str(out), "--data", str(data),
+    hints.write_text(json.dumps({"id": "p", "ignore": [[1, 2, 3, 4]]}) + "\n")
+    draw = ["draw", "--hints", str(hints), "--sfx", str(tmp_path / "coo"),
+            "--out", str(out), "--data", str(data),
             "--packs", str(tmp_path / "packs"), "--count", "20", "--workers", "1"]
     assert main(draw) == 1
     assert "corpus.json" in capsys.readouterr().err
@@ -360,6 +385,7 @@ def test_corpus_and_draw_from_the_command_line(tmp_path, font, monkeypatch, caps
                  "--tatoeba", str(tatoeba), "--workers", "1"]) == 0
     assert "tatoeba: 1 sentences" in capsys.readouterr().out
     assert main(draw) == 0
+    assert seen == [(tmp_path / "coo", {""}), {"p": [[1, 2, 3, 4], (5, 6, 7, 8)]}]
     blocks = list(read_pack(tmp_path / "packs", 0))
     assert len(blocks) == 20
     assert all(image.ndim == 2 and entry["text"] for image, entry in blocks)
