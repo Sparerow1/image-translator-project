@@ -16,7 +16,10 @@ labels. Nothing here ships with the app. Feature overview:
 | `synthetic/fonts.py` | the 33 fonts, in their own cache folder |
 | `synthetic/render.py` | one text → its letters |
 | `synthetic/generate.py` | finished blocks, written in packs |
-| `__main__.py` | `python -m training.ocr read`, `clean`, `corpus` and `draw` |
+| `dataset/packs.py`, `dataset/crops.py` | the block pack format; real blocks cut out |
+| `model/` | vocabulary, network, reading |
+| `train/` | batches, training loop, scores |
+| `__main__.py` | `read`, `clean`, `corpus`, `draw`, `crops` and `train` |
 
 ## `dataset/labels.py`
 
@@ -101,3 +104,60 @@ labels. Nothing here ships with the app. Feature overview:
   hash of the inputs: raises `ValueError` if the folder's packs came from others. Raise
   `DRAWING_VERSION` when the drawing code changes.
 - **`read_pack(out, number)`**: yields `(picture, entry)`. Raises `ValueError` if they don't match.
+
+## `dataset/packs.py`
+
+- **`PackWriter(out, number)`**: context manager; `add(image, entry)`. The `.jsonl` appears only
+  when the pack is complete.
+- **`PackSet(folders)`**: every block of some pack folders, read straight from the tar without
+  unpacking. `texts`, `boxes` (the box inside a real block's margin, or `None`), `sizes`,
+  `image(index)`. Raises `ValueError` if a tar and its listing disagree.
+- **`pack_numbers(folder)`**, **`read_entries(folder, n)`**, **`read_pack(folder, n)`**.
+
+## `dataset/crops.py`
+
+- **`write_crops(root, records, blocks, out) -> Counter`**: the `keep` blocks of a split, with a
+  16 px margin, as packs. Raises `FileExistsError` if `out` isn't empty.
+
+## `model/vocab.py`
+
+- **`Vocab(chars)`**: `encode`, `decode` (stops at the end token), `covers`. Tokens 0-3 are
+  padding, start, end and unknown.
+
+## `model/network.py`
+
+- **`OcrConfig`**: vocabulary size, width, heads, layers, `max_length`, dropout.
+- **`OcrNetwork(config, pretrained=False)`**: `encode(images, sizes)` → features and padding
+  mask; `forward(images, sizes, tokens)` → scores of each next character (training);
+  `start_writing` and `write_next` write step by step, with the same results.
+
+## `model/reading.py`
+
+- **`prepared_size(width, height)`**, **`prepare(gray)`**: twice the page size, within an area and
+  side limit, shape kept.
+- **`similar_batches(sizes, batch)`**: groups of similar height, then width.
+- **`stack(images)`**: one batch padded with mid-grey to multiples of 16.
+- **`read_blocks(model, vocab, images, *, batch=64) -> list[Reading]`**: greedy reading with a
+  confidence, in input order.
+
+## `train/score.py`
+
+- **`letters(text)`**, **`score_readings(readings, labels)`**: `cer`, `exact`, `mostly_wrong`,
+  `blocks`, `characters`. Raises `ValueError` when no block has letters.
+
+## `train/data.py`
+
+- **`AugmentConfig`**, **`cut(image, box, rng=None, jitter=0)`** (the app's 4 px padding; edges
+  move outwards more than in), **`augment(gray, rng, config)`**, **`collate(items)`**.
+- **`BlockDataset(packs, vocab, config)`**: items are `(block, seed)`.
+- **`BlockBatches(packs, real, drawn, *, batch, real_share, seed, start, steps)`**: each batch
+  depends on the seed and its step only. Raises `ValueError` without blocks.
+
+## `train/loop.py`
+
+- **`TrainConfig`**: pack folders, vocabulary, steps, batch, rates, `device` and more.
+- **`train(config) -> dict`**: trains or resumes; validates every `round_steps`. Raises
+  `RuntimeError` (no NVIDIA GPU), `ValueError` (missing packs, or `last.pt` from other
+  settings), `FloatingPointError` (loss no longer a number).
+- **`open_device(name)`**, **`load_model(path, device)`**, **`validate(...)`**, **`usable(...)`**,
+  **`hide_letters(tokens, share)`**, **`validation_blocks(packs, limit)`**.
