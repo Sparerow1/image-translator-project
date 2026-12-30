@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-29 (OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-30 (OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Done (2026-12-27): new ResNet-34 and RegNetX-3.2GF trained and compared.
   Inksight 4 stays the model; both are archived (user).** Results:
@@ -31,11 +31,15 @@ decided lives in `docs/DECISIONS.md`.
     (`docs/features/ocr-training-data.md`). Text sources chosen (Aozora Bunko, Tatoeba) and
     a tool that draws text blocks from them; first 100,000 blocks in
     `~/datasets/manga109-ocr/synthetic/`.
+  - **Done (2026-12-30):** the network and its training (`docs/features/ocr-model-training.md`).
+  - **In progress:** trial 1 on the user's RTX 3060 (the user wants local runs on that card),
+    `../image-translator-runs/ocr-trial-1/`: 19.8 % errors at step 5,000 of 24,000 against
+    MangaOCR's 2.72 % on the same validation blocks.
   - **Next, in order:**
-    1. Write the OCR model and its training code.
-    2. Small trial training on a pod; stop and rethink if it is nowhere near MangaOCR's
-       3.6 % on the 200 test pages.
-    3. Full training run with a few million drawn blocks, then the comparison with MangaOCR.
+    1. Read trial 1's result; stop and rethink if it ends nowhere near MangaOCR.
+    2. Before a full run: padding that changes readings, columns counted from the right,
+       white padding (QA); a few million drawn blocks.
+    3. Full training run, then the comparison with MangaOCR on the 200 test pages (3.6 %).
   - **Optional, from QA, before the full run:** keep art pieces away from the top and bottom
     of a page (page numbers); drop `↓` and `⇒` for the SlacksideOne font.
   - **Waiting for the user (doesn't hold up 1-2):** check the hard-text answers in
@@ -43,10 +47,11 @@ decided lives in `docs/DECISIONS.md`.
     score MangaOCR on them: the second half of the target.
   - **Tests:** run them on a pod, not on the user's computer (D13). The user starts the pod
     and pastes its SSH line.
-- **Found on the pod (2026-12-29), not fixed: a fresh install breaks with the newest
-  libraries.** torch 2.16 has no `torch.jit.load` (LaMa eraser), and chromadb 1.5.9 wants
-  `embed_query` on our embedding function (glossary); six tests fail. With torch 2.12.0 and
-  chromadb 1.0.13 all pass. Fix the code or limit the versions in `pyproject.toml`.
+- **Limited (2026-12-30): a fresh install broke with the newest libraries.** torch 2.16 has no
+  `torch.jit.load` (LaMa eraser), and chromadb 1.5 wants `embed_query` on our embedding
+  function (glossary). `pyproject.toml` and `requirements.txt` now keep torch below 2.16 and
+  chromadb below 1.1; torch 2.15 and chromadb 1.0.21 pass the eraser, glossary and RAG tests.
+  Fixing the code would let the limits go.
 - **Done (2026-12-26): Linux package (step 9), QA-passed.** 621 MB, at
   `../image-translator-runs/package/`, Inksight 4 included. How to build it, and what X11
   users must install: `docs/features/release-package.md`.
@@ -550,6 +555,17 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-30 — OCR network and trial 1; library versions limited (D13)
+
+- torch kept below 2.16 and chromadb below 1.1 (user's go-ahead).
+- `training/ocr/model/`, `training/ocr/train/`, `crops` and `train` commands. MangaOCR read
+  the validation books (2.62 % errors) and their labels were cleaned the same way.
+- On the RTX 3060: batch 32 crashed the WSL GPU driver once; batch 24 runs at about 170
+  blocks/s. Trial 1 started.
+- Independent QA, two rounds: the resume test checked nothing and resuming wasn't exact
+  (fixed); batches padded less. Open, for before the full run: padding leaking into readings,
+  column order. Tests: 19 training test files, 523 passed in round 1; the changed files pass.
 
 ### 2026-12-29 — Drawn text blocks for OCR training (D13)
 
