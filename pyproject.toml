@@ -14,12 +14,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Upper limits (2026-12-29): torch 2.16 has no torch.jit.load (LaMa eraser) and chromadb
+# 1.5 wants embed_query on our embedding function (glossary). Raise them after fixing those.
 app = [
     "PySide6>=6.6",
     "keyring>=24.0",
 ]
 rag = [
-    "chromadb>=0.5",
+    "chromadb>=0.5,<1.1",
     "sentence-transformers>=2.2",
 ]
 cloud = [
@@ -32,14 +34,14 @@ local-llm = [
 ]
 ocr-manga = [
     "manga-ocr>=0.1",
-    "torch>=2.0",
+    "torch>=2.0,<2.16",
 ]
 detect = [
-    "torch>=2.0",
+    "torch>=2.0,<2.16",
     "torchvision>=0.15",
 ]
 restore = [
-    "torch>=2.0",
+    "torch>=2.0,<2.16",
 ]
 train-data = [
     # Detector training data tools (training/detection, not shipped with the app)
@@ -49,7 +51,7 @@ train-data = [
 train = [
     # Detector training (training/detection, not shipped with the app; D10).
     # onnx < 1.18 keeps protobuf < 6, which the cloud providers' Google libs need.
-    "torch>=2.4",
+    "torch>=2.4,<2.16",
     "torchvision>=0.19",
     "onnx>=1.16,<1.18",
 ]
