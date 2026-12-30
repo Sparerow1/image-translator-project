@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-29 (OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-29 (OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Done (2026-12-27): new ResNet-34 and RegNetX-3.2GF trained and compared.
   Inksight 4 stays the model; both are archived (user).** Results:
@@ -28,16 +28,17 @@ decided lives in `docs/DECISIONS.md`.
 - **In progress: our own OCR model, from scratch (D13, decided 2026-12-29).** MangaOCR is
   the only model to compare against.
   - **Done:** training labels cleaned, 126,473 blocks to train on
-    (`docs/features/ocr-training-data.md`).
+    (`docs/features/ocr-training-data.md`). Text sources chosen (Aozora Bunko, Tatoeba) and
+    a tool that draws text blocks from them; first 100,000 blocks in
+    `~/datasets/manga109-ocr/synthetic/`.
   - **Next, in order:**
-    1. Find Japanese text whose licence allows training use; recommend a source to the
-       user before using it.
-    2. Make synthetic text blocks: vertical columns, furigana, handwriting fonts, white on
-       black, and above all rare characters (691 of the 2,876 are seen fewer than 5 times).
-    3. Small trial training on a pod; stop and rethink if it is nowhere near MangaOCR's
+    1. Write the OCR model and its training code.
+    2. Small trial training on a pod; stop and rethink if it is nowhere near MangaOCR's
        3.6 % on the 200 test pages.
-    4. Full training run, then the comparison with MangaOCR.
-  - **Waiting for the user (doesn't hold up 1-3):** check the hard-text answers in
+    3. Full training run with a few million drawn blocks, then the comparison with MangaOCR.
+  - **Optional, from QA, before the full run:** keep art pieces away from the top and bottom
+    of a page (page numbers); drop `↓` and `⇒` for the SlacksideOne font.
+  - **Waiting for the user (doesn't hold up 1-2):** check the hard-text answers in
     `../image-translator-runs/ocr-hard-text/hard-text.html` (local only) and save them. Then
     score MangaOCR on them: the second half of the target.
   - **Tests:** run them on a pod, not on the user's computer (D13). The user starts the pod
@@ -549,6 +550,17 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-29 — Drawn text blocks for OCR training (D13)
+
+- User approved Aozora Bunko and Tatoeba as text sources; Wikipedia and CC-100 not used.
+- `training/ocr/synthetic/` (new) with the `corpus` and `draw` commands. 100,000 blocks drawn;
+  all 3,512 characters occur.
+- Independent QA took three rounds. It found wrong labels the unit tests had missed: stray text
+  in the art behind the letters, `ー` and `―` lying sideways and arrows turned in columns. All
+  fixed and tested. About 2 % of art pieces still hold a little text (accepted).
+- Tests: all 18 `test_training_*.py` files, 505 passed. The app's own suite was not run:
+  nothing under `image_translator/` changed and no pod was up (D13).
 
 ### 2026-12-29 — OCR training labels cleaned (D13)
 

@@ -36,10 +36,9 @@ a dated session-log entry) and add or update the entry in
 
 Our own OCR model, trained from scratch, compared only with MangaOCR (D13):
 
-1. Find Japanese text whose licence allows training use, and recommend a source to the user.
-2. Make synthetic text blocks from it.
-3. Small trial training on a pod, before any full run.
-4. Waiting for the user: check the hard-text answers
+1. Write the OCR model and its training code.
+2. Small trial training on a pod, before any full run.
+3. Waiting for the user: check the hard-text answers
    (`../image-translator-runs/ocr-hard-text/hard-text.html`).
 
 Update or remove this list when a step is done.
