@@ -63,6 +63,17 @@ the app offers it only when `det-v4-round06.onnx` is in the model cache under `d
 **License: non-commercial / research use only (CC BY-NC 4.0)**, not MIT. See
 [LICENSE](LICENSE), Part 2.
 
+## Text used to train our own OCR model (in progress)
+
+Not in this repository or the app. Sentences from these sources are drawn as pictures to
+train an OCR model that is not released yet:
+
+- [Aozora Bunko](https://www.aozora.gr.jp/), works out of copyright, in the cleaned copy
+  [globis-university/aozorabunko-clean](https://huggingface.co/datasets/globis-university/aozorabunko-clean)
+  (CC BY 4.0). Changed: split into sentences, shortened, symbols unified.
+- [Tatoeba](https://tatoeba.org/), Japanese sentences
+  ([CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/)). Changed the same way.
+
 ## Note on Manga109 (non-commercial)
 
 CTD and MangaOCR were trained partly on **Manga109**. Manga109's terms

@@ -23,7 +23,17 @@ custom training" for OCR.
 - Sound effects stay on the page; the model needn't read them.
 - **Labels MangaOCR misreads are kept** as hard examples, not deleted: they are mostly right.
 - **Heavy tests run on the pod**, not on the user's computer (7.6 GB RAM).
-- Order: clean labels (done), synthetic text, a small trial, then the full run.
+- **Text sources for drawn blocks (user, 2026-12-29): Aozora Bunko and Tatoeba**, plus our
+  own Manga109 training labels redrawn in other fonts.
+  - Aozora Bunko: works out of copyright may be copied, shared and adapted, also
+    commercially; we use the cleaned copy `globis-university/aozorabunko-clean` (CC BY 4.0),
+    modern spelling only. Tatoeba: CC BY 2.0 FR. Neither names AI training; we rely on
+    their broad terms. Copyright expiry follows Japanese law.
+  - Not used: Japanese Wikipedia (its share-alike rule could clash with D12) and CC-100
+    (web text, no licence for the pages themselves). Reconsider if the trial shows a
+    need for more modern text.
+  - The credits in `THIRD_PARTY_MODELS.md` must ship with any weights trained on them.
+- Order: clean labels (done), synthetic text (done), a small trial, then the full run.
 - Weights would fall under D12 (non-commercial). MangaOCR stays the app's only engine until then.
 - Background: `docs/spikes/2026-12-27-ocr-model-plan.md`.
 
