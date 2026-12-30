@@ -51,14 +51,34 @@ the 3,512 characters of the text collection. Each reading comes with a confidenc
 
 Both are to look at before the full run.
 
-## Trial 1 (2026-12-30, in progress)
+## Trial 1 (2026-12-30)
 
-`../image-translator-runs/ocr-trial-1/`, 24,000 steps of 24 blocks on the RTX 3060.
-Character errors on the 2,000 validation blocks (MangaOCR: 2.72 %):
+`../image-translator-runs/ocr-trial-1/`: 24,000 steps of 24 blocks on the RTX 3060, about
+70 minutes; about 2.5 passes over the data. Errors on the 2,000 validation blocks it scored
+while training (MangaOCR: 2.72 %):
 
-| Step | 1,000 | 2,000 | 3,000 | 4,000 | 5,000 |
-|---|---|---|---|---|---|
-| Errors | 96.6 % | 54.5 % | 36.5 % | 24.1 % | 19.8 % |
+| Step | 1,000 | 3,000 | 5,000 | 12,000 | 18,000 | 24,000 |
+|---|---|---|---|---|---|---|
+| Errors | 96.6 % | 36.5 % | 19.8 % | 7.1 % | 4.0 % | 3.3 % |
+
+Still falling at the end: more training should help.
+
+**All 17,090 validation blocks** (`val-readings.json` in the run folder):
+
+| | Ours | MangaOCR |
+|---|---|---|
+| Character errors | 3.64 % | 2.62 % |
+| Blocks without any error | 77.6 % | 87.1 % |
+| Blocks more than half wrong | 1.5 % | 1.4 % |
+
+- Behind MangaOCR on every one of the 11 books (1.8-6.0 % against 0.7-4.3 %).
+- On the 237 blocks MangaOCR gets more than half wrong, ours gets 57 % of the characters
+  wrong: no better on that hard text.
+- The confidence works: the 5 % of blocks under 0.7 hold most errors (39 % wrong; the rest
+  2.2 %). The app could flag those.
+- MangaOCR was trained on Manga109-s, which may include some of these books, so its lead may be
+  smaller on manga neither has seen.
+- Reading speed: 17,090 blocks in 100 s on the RTX 3060.
 
 ## Testing
 

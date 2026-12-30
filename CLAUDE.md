@@ -36,8 +36,8 @@ a dated session-log entry) and add or update the entry in
 
 Our own OCR model, trained from scratch, compared only with MangaOCR (D13):
 
-1. Trial 1 runs on the user's RTX 3060 (use that card, not the integrated GPU): read the
-   result in `../image-translator-runs/ocr-trial-1/`.
+1. Trial 1 done on the user's RTX 3060 (use that card, not the integrated GPU): 3.64 %
+   against MangaOCR's 2.62 %. The user decides whether a full run follows.
 2. Before a full run: fixes listed in `docs/PROGRESS.md`, more drawn blocks.
 3. Waiting for the user: check the hard-text answers
    (`../image-translator-runs/ocr-hard-text/hard-text.html`).

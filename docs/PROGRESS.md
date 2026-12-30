@@ -32,11 +32,12 @@ decided lives in `docs/DECISIONS.md`.
     a tool that draws text blocks from them; first 100,000 blocks in
     `~/datasets/manga109-ocr/synthetic/`.
   - **Done (2026-12-30):** the network and its training (`docs/features/ocr-model-training.md`).
-  - **In progress:** trial 1 on the user's RTX 3060 (the user wants local runs on that card),
-    `../image-translator-runs/ocr-trial-1/`: 19.8 % errors at step 5,000 of 24,000 against
-    MangaOCR's 2.72 % on the same validation blocks.
-  - **Next, in order:**
-    1. Read trial 1's result; stop and rethink if it ends nowhere near MangaOCR.
+  - **Done (2026-12-30): trial 1** on the user's RTX 3060 (the user wants local runs on that
+    card): **3.64 % character errors against MangaOCR's 2.62 %** on all validation blocks, after
+    70 minutes and still improving. Not better on MangaOCR's hard blocks. Its confidence picks
+    out most of its errors. Details: `docs/features/ocr-model-training.md`.
+  - **Next, in order (user to decide):**
+    1. Whether the full run goes ahead.
     2. Before a full run: padding that changes readings, columns counted from the right,
        white padding (QA); a few million drawn blocks.
     3. Full training run, then the comparison with MangaOCR on the 200 test pages (3.6 %).
@@ -565,7 +566,7 @@ them were moved to `../image-translator-archive/training/`, which has since been
   blocks/s. Trial 1 started.
 - Independent QA, two rounds: the resume test checked nothing and resuming wasn't exact
   (fixed); batches padded less. Open, for before the full run: padding leaking into readings,
-  column order. Tests: 19 training test files, 523 passed in round 1; the changed files pass.
+  column order. Trial 1 finished: 3.64 % against MangaOCR's 2.62 %. Tests: 19 training test files, 523 passed in round 1; the changed files pass.
 
 ### 2026-12-29 — Drawn text blocks for OCR training (D13)
 
