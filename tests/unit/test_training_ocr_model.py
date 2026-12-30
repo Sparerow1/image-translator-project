@@ -14,7 +14,13 @@ from training.detection.dataset.export import PageRecord
 from training.ocr.dataset.crops import MARGIN, write_crops
 from training.ocr.dataset.packs import PackSet, PackWriter, read_pack
 from training.ocr.model.network import OcrConfig, OcrNetwork, grid_positions
-from training.ocr.model.reading import prepare, prepared_size, read_blocks, stack
+from training.ocr.model.reading import (
+    prepare,
+    prepared_size,
+    read_blocks,
+    similar_batches,
+    stack,
+)
 from training.ocr.model.vocab import END, PAD, START, UNKNOWN, Vocab
 from training.ocr.train import loop
 from training.ocr.train.data import (
@@ -97,9 +103,13 @@ def test_grid_positions_tell_rows_and_columns_apart():
     assert torch.equal(grid[1, 0, :8], grid[1, 3, :8])        # Same row.
 
 
-def test_the_first_filter_sums_the_colour_ones():
+def test_the_first_filter_sums_the_colour_ones(monkeypatch):
+    import torchvision
+
+    colour = torchvision.models.resnet34(weights=None)
+    monkeypatch.setattr(torchvision.models, "resnet34", lambda weights: colour)
     model = OcrNetwork(OcrConfig(vocab=10, **TINY))
-    assert model.backbone[0].weight.shape == (64, 1, 7, 7)
+    assert torch.allclose(model.backbone[0].weight, colour.conv1.weight.sum(1, keepdim=True))
 
 
 # --- preparing and reading --------------------------------------------------------------
@@ -119,6 +129,17 @@ def test_stack_pads_with_mid_grey_to_multiples_of_sixteen():
     assert sizes.tolist() == [[40, 20], [17, 33]]
     assert pictures[0, 0, :40, :20].eq(1).all() and pictures[0, 0, 40:].eq(0).all()
     assert pictures[1, 0, :17, :33].eq(-1).all()
+
+
+def test_similar_batches_hold_every_picture_once_with_little_padding():
+    sizes = np.random.default_rng(0).integers(32, 400, (640, 2))
+    batches = similar_batches(sizes, 32)
+    assert sorted(np.concatenate(batches)) == list(range(640))
+    assert [len(b) for b in batches] == [32] * 20
+    padded = sum(sizes[b].max(0).prod() * len(b) for b in batches)
+    by_height = np.argsort(sizes[:, 0]).reshape(-1, 32)
+    assert padded < 0.8 * sum(sizes[b].max(0).prod() * 32 for b in by_height)
+    assert [len(b) for b in similar_batches(sizes[:70], 32)] == [32, 32, 6]
 
 
 def test_read_blocks_keeps_the_input_order():
@@ -250,7 +271,8 @@ def test_dataset_items_depend_only_on_the_seed(tmp_path):
 
 def test_hide_letters_spares_the_special_tokens():
     tokens = torch.tensor([[START, 5, 6, 7, END, PAD]] * 200)
-    hidden = loop.hide_letters(tokens, 0.5, torch.Generator().manual_seed(0))
+    torch.manual_seed(0)
+    hidden = loop.hide_letters(tokens, 0.5)
     assert torch.equal(hidden[:, [0, 4, 5]], tokens[:, [0, 4, 5]])
     assert 0.4 < (hidden[:, 1:4] == UNKNOWN).float().mean() < 0.6
 
@@ -313,21 +335,21 @@ def test_training_learns_to_read_and_keeps_its_records(tmp_path):
 
 
 def test_a_stopped_run_goes_on_where_it_stopped(tmp_path, monkeypatch):
-    config = replace(_shapes(tmp_path), steps=60, round_steps=30)
+    config = _shapes(tmp_path)
+    # Every source of chance is on: they all have to go on where they stopped.
+    config = replace(config, steps=40, round_steps=20, hide_prob=0.3, augment=AugmentConfig(),
+                     network={**config.network, "dropout": 0.1})
     whole = replace(config, run_dir=str(tmp_path / "whole"))
     loop.train(whole)
     real_validate = loop.validate
-    calls = []
 
-    def stop_after_first_round(*args, **kwargs):
-        calls.append(1)
-        if len(calls) == 2:
-            raise KeyboardInterrupt
-        return real_validate(*args, **kwargs)
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt
 
-    monkeypatch.setattr(loop, "validate", stop_after_first_round)
+    monkeypatch.setattr(loop, "validate", stop)
     with pytest.raises(KeyboardInterrupt):
         loop.train(config)
+    assert torch.load(tmp_path / "run" / "last.pt", weights_only=True)["step"] == 20
     monkeypatch.setattr(loop, "validate", real_validate)
     loop.train(config)        # Resumes from last.pt, saved before the failed validation.
     resumed = torch.load(tmp_path / "run" / "last.pt", weights_only=True)["model"]

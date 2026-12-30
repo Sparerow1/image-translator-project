@@ -41,6 +41,20 @@ def prepare(gray: np.ndarray) -> np.ndarray:
     return cv2.resize(gray, size, interpolation=cv2.INTER_AREA if shrink else cv2.INTER_CUBIC)
 
 
+def similar_batches(sizes: np.ndarray, batch: int) -> list[np.ndarray]:
+    """Group pictures of similar ``(height, width)`` into batches, to pad little.
+
+    Sorted by height into a few strips, then by width inside each: sorting by one side only
+    puts wide and narrow pictures of the same height together.
+    """
+    order = np.argsort(sizes[:, 0], kind="stable")
+    count = math.ceil(len(order) / batch)
+    strip = batch * max(1, round(math.sqrt(count)))
+    order = np.concatenate([part[np.argsort(sizes[part, 1], kind="stable")]
+                            for part in (order[i:i + strip] for i in range(0, len(order), strip))])
+    return [order[i:i + batch] for i in range(0, len(order), batch)]
+
+
 def stack(images: Sequence[np.ndarray]) -> tuple[torch.Tensor, torch.Tensor]:
     """Prepared pictures as one padded batch, and their ``(height, width)``."""
     sizes = torch.tensor([image.shape for image in images])
@@ -60,10 +74,10 @@ def read_blocks(model: OcrNetwork, vocab: Vocab, images: Sequence[np.ndarray], *
     was_training = model.training
     model.eval()
     ready = [prepare(image) for image in images]
-    order = sorted(range(len(ready)), key=lambda i: ready[i].shape)
+    if not ready:
+        return []
     readings: list[Reading] = [Reading("", 0.0)] * len(ready)
-    for start in range(0, len(order), batch):
-        picked = order[start:start + batch]
+    for picked in similar_batches(np.array([image.shape for image in ready]), batch):
         pixels, sizes = stack([ready[i] for i in picked])
         with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
             picture, mask = model.encode(pixels.to(device), sizes.to(device))

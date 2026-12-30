@@ -95,9 +95,9 @@ def _groups(model: OcrNetwork, weight_decay: float) -> list[dict]:
     return [{"params": decay, "weight_decay": weight_decay}, {"params": keep, "weight_decay": 0.0}]
 
 
-def hide_letters(tokens: torch.Tensor, share: float, generator: torch.Generator) -> torch.Tensor:
+def hide_letters(tokens: torch.Tensor, share: float) -> torch.Tensor:
     """Replace a random ``share`` of the letters by the unknown token."""
-    hidden = torch.rand(tokens.shape, generator=generator, device=tokens.device) < share
+    hidden = torch.rand(tokens.shape, device=tokens.device) < share
     return tokens.masked_fill(hidden & (tokens > UNKNOWN), UNKNOWN)
 
 
@@ -190,7 +190,6 @@ def train(config: TrainConfig) -> dict[str, float]:
                         num_workers=config.workers, collate_fn=collate,
                         pin_memory=device.type == "cuda",
                         prefetch_factor=4 if config.workers else None)
-    generator = torch.Generator(device).manual_seed(config.seed * 1_000_003 + step)
 
     def save(name: str) -> None:
         partial = run / f"{name}.tmp"
@@ -203,6 +202,8 @@ def train(config: TrainConfig) -> dict[str, float]:
     model.train()
     started, finite = time.time(), torch.ones((), dtype=torch.bool, device=device)
     for pictures, sizes, before, after in loader:
+        # Dropout and hidden letters depend on the step only, so a resumed run repeats them.
+        torch.manual_seed(config.seed * 1_000_003 + step)
         rate = config.lr * lr_factor(step, config.steps, config.warmup_steps)
         for group in optimizer.param_groups:
             group["lr"] = rate
@@ -211,7 +212,7 @@ def train(config: TrainConfig) -> dict[str, float]:
             pictures = pictures.to(memory_format=torch.channels_last)
         sizes, before, after = (t.to(device, non_blocking=True) for t in (sizes, before, after))
         with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
-            scores = model(pictures, sizes, hide_letters(before, config.hide_prob, generator))
+            scores = model(pictures, sizes, hide_letters(before, config.hide_prob))
         loss = F.cross_entropy(scores.float().flatten(0, 1), after.flatten(), ignore_index=PAD,
                                label_smoothing=config.label_smoothing)
         optimizer.zero_grad(set_to_none=True)

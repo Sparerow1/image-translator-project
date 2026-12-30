@@ -13,7 +13,7 @@ from torch.utils.data import Dataset, Sampler
 
 from ..dataset.packs import PackSet
 from ..dataset.reader import CROP_PADDING
-from ..model.reading import prepare, prepared_size, stack
+from ..model.reading import prepare, prepared_size, similar_batches, stack
 from ..model.vocab import END, PAD, START, Vocab
 
 _POOL = 64  # Batches planned together: blocks of similar size share a batch.
@@ -119,7 +119,7 @@ class BlockBatches(Sampler[list[tuple[int, int]]]):
         self._real, self._drawn = real, drawn
         self._share = 0.0 if not len(real) else 1.0 if not len(drawn) else real_share
         self._batch, self._seed, self._start, self._steps = batch, seed, start, steps
-        self._heights = np.array([prepared_size(*map(int, size))[::-1] for size in packs.sizes],
+        self._sizes = np.array([prepared_size(*map(int, size))[::-1] for size in packs.sizes],
                                  np.int32)
 
     def __len__(self) -> int:
@@ -132,12 +132,8 @@ class BlockBatches(Sampler[list[tuple[int, int]]]):
         picked = np.concatenate([
             rng.choice(kind, size, replace=size > len(kind))
             for kind, size in ((self._real, real), (self._drawn, count - real)) if size])
-        # By area, then by height within a few batches of the same area: little padding.
-        height, width = self._heights[picked].T
-        picked = picked[np.argsort(height.astype(np.int64) * width)]
-        groups = [group[np.argsort(self._heights[group, 0])]
-                  for group in np.split(picked, _POOL // 8)]
-        return rng.permutation(np.concatenate(groups).reshape(_POOL, self._batch))
+        groups = similar_batches(self._sizes[picked], self._batch)
+        return rng.permutation(picked[np.stack(groups)])
 
     def __iter__(self) -> Iterator[list[tuple[int, int]]]:
         for step in range(self._start, self._steps):
