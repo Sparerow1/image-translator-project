@@ -4,9 +4,12 @@ Usage (from the repo root)::
 
     python -m training.ocr read  [--data DIR] [--split train] [--out DIR]
     python -m training.ocr clean [--data DIR] [--split train] [--out DIR] [--decisions FILE]
+    python -m training.ocr corpus --aozora FILE --tatoeba FILE [--out DIR]
+    python -m training.ocr draw --count N --packs DIR [--data DIR] [--out DIR]
 
 ``read`` lets MangaOCR read every block (only to find odd labels), ``clean``
-writes ``<split>.jsonl`` and ``<split>-summary.json``. ``--data`` is the
+writes ``<split>.jsonl`` and ``<split>-summary.json``. ``corpus`` collects the text for
+drawn blocks into ``corpus.json`` and ``draw`` draws them. ``--data`` is the
 detector export; ``--out`` defaults to ``~/datasets/manga109-ocr``: keep both
 outside the repo and outside OneDrive (D9).
 """
@@ -16,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -39,13 +43,67 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--out", type=Path, default=DEFAULT_OUT)
         if name == "clean":
             command.add_argument("--decisions", type=Path, help="checked answers (JSON)")
+    corpus = commands.add_parser("corpus", help="collect the text for drawn blocks")
+    corpus.add_argument("--aozora", type=Path, required=True, help="aozorabunko-clean .jsonl.gz")
+    corpus.add_argument("--tatoeba", type=Path, required=True, help="jpn_sentences.tsv.bz2")
+    draw = commands.add_parser("draw", help="draw text blocks")
+    draw.add_argument("--count", type=int, required=True)
+    draw.add_argument("--packs", type=Path, required=True, help="output folder")
+    draw.add_argument("--data", type=Path, default=DEFAULT_DATA)
+    for command in (corpus, draw):
+        command.add_argument("--out", type=Path, default=DEFAULT_OUT,
+                             help="folder with train.jsonl and corpus.json")
+        command.add_argument("--seed", type=int, default=0)
+        command.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     return parser
+
+
+def _corpus(args: argparse.Namespace) -> int:
+    from .synthetic.corpus import build_corpus, read_aozora, read_tatoeba
+    from .synthetic.corpus import read_labels as read_texts
+    from .synthetic.fonts import download_ocr_fonts
+    from .synthetic.render import drawable_chars
+
+    drawable = frozenset().union(*map(drawable_chars, download_ocr_fonts()))
+    corpus = build_corpus(
+        read_texts(args.out / "train.jsonl"),
+        {"aozora": read_aozora(args.aozora), "tatoeba": read_tatoeba(args.tatoeba)},
+        drawable, workers=args.workers, seed=args.seed)
+    corpus.save(args.out / "corpus.json")
+    for name, lines in corpus.lines.items():
+        print(f"{name}: {len(lines)} sentences")
+    print(f"{len(corpus.charset)} characters, {len(corpus.rare)} of them rare; no sentence for "
+          + "".join(char for char, found in corpus.rare.items() if not found))
+    return 0
+
+
+def _draw(args: argparse.Namespace) -> int:
+    from .synthetic.corpus import Corpus
+    from .synthetic.fonts import download_ocr_fonts
+    from .synthetic.generate import ArtPatches, BlockMaker, write_packs
+
+    # Only training pages: their art must not come from validation or test books.
+    root = args.data / "manga109" / "train"
+    art = ArtPatches(root, read_labels(root / "labels.jsonl"))
+    maker = BlockMaker(Corpus.load(args.out / "corpus.json"), download_ocr_fonts(), art)
+    counts = write_packs(maker, args.packs, args.count, seed=args.seed, workers=args.workers)
+    print(json.dumps(dict(counts.most_common()), indent=2, ensure_ascii=False))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run one command. Returns the process exit code."""
     args = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if args.command in ("corpus", "draw"):
+        needed = ([args.out / "train.jsonl", args.aozora, args.tatoeba]
+                  if args.command == "corpus" else
+                  [args.out / "corpus.json", args.data / "manga109" / "train" / "labels.jsonl"])
+        for path in needed:
+            if not path.is_file():
+                print(f"No file at {path}", file=sys.stderr)
+                return 1
+        return _corpus(args) if args.command == "corpus" else _draw(args)
     root = args.data / "manga109" / args.split
     labels = root / "labels.jsonl"
     if not labels.is_file():
