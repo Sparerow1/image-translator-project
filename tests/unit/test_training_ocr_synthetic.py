@@ -15,6 +15,7 @@ from training.detection.dataset.export import PageRecord
 from training.detection.dataset.manga109 import Box
 from training.ocr.__main__ import main
 from training.ocr.dataset.labels import normalize_label
+from training.ocr.dataset.packs import read_pack
 from training.ocr.synthetic import corpus as corpus_module
 from training.ocr.synthetic import fonts as fonts_module
 from training.ocr.synthetic import generate, render
@@ -31,7 +32,6 @@ from training.ocr.synthetic.generate import (
     ArtPatches,
     BlockConfig,
     BlockMaker,
-    read_pack,
     write_packs,
 )
 from training.ocr.synthetic.render import (

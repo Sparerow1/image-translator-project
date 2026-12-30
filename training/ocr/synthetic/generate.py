@@ -9,24 +9,22 @@ depends only on the seed, its number and the inputs, so an interrupted run can g
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import logging
 import math
 import random
-import tarfile
 from collections import Counter, OrderedDict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image
 
 from training.detection.dataset.export import PageRecord, read_gray
 
+from ..dataset.packs import PackWriter
 from ..dataset.reader import CROP_PADDING
 from .corpus import Corpus, is_kanji, to_manga
 from .fonts import ocr_font_style
@@ -308,44 +306,20 @@ class BlockMaker:
 
 
 def write_pack(maker: BlockMaker, out: Path, number: int, blocks: int, seed: int) -> Counter[str]:
-    """Write pack ``number`` with ``blocks`` blocks; return counts of what was drawn.
-
-    The ``.jsonl`` is renamed into place last: a pack that has one is complete.
-    """
+    """Write pack ``number`` with ``blocks`` blocks; return counts of what was drawn."""
     rng = random.Random(f"{seed}/{number}")
     counts: Counter[str] = Counter()
-    tar_part, list_part = out / f"{number:04d}.tar.part", out / f"{number:04d}.jsonl.part"
-    with tarfile.open(tar_part, "w") as tar, list_part.open("w", encoding="utf-8") as listing:
-        for i in range(blocks):
+    with PackWriter(out, number) as pack:
+        for _ in range(blocks):
             block = maker.make(rng)
-            name = f"{number:04d}-{i:05d}.png"
-            data = io.BytesIO()
-            Image.fromarray(block.image).save(data, format="PNG")
-            info = tarfile.TarInfo(name)
-            info.size = data.tell()
-            data.seek(0)
-            tar.addfile(info, data)
-            listing.write(json.dumps({
-                "image": name, "text": block.text, "source": block.source, "style": block.style,
+            pack.add(block.image, {
+                "text": block.text, "source": block.source, "style": block.style,
                 "background": block.background, "vertical": block.vertical,
-                "furigana": block.furigana}, ensure_ascii=False) + "\n")
+                "furigana": block.furigana})
             counts.update((block.source, block.style, block.background,
                            "vertical" if block.vertical else "horizontal"))
             counts["furigana"] += block.furigana
-    tar_part.replace(out / f"{number:04d}.tar")
-    list_part.replace(out / f"{number:04d}.jsonl")
     return counts
-
-
-def read_pack(out: Path, number: int) -> Iterator[tuple[np.ndarray, dict]]:
-    """Yield ``(picture, listing entry)`` for each block of a pack."""
-    with tarfile.open(out / f"{number:04d}.tar") as tar, \
-            (out / f"{number:04d}.jsonl").open(encoding="utf-8") as listing:
-        for member, line in zip(tar, listing, strict=True):
-            entry = json.loads(line)
-            if member.name != entry["image"]:
-                raise ValueError(f"Pack {number}: {member.name} is listed as {entry['image']}")
-            yield np.asarray(Image.open(tar.extractfile(member))), entry
 
 
 def _is_complete(out: Path, number: int, blocks: int) -> bool:
