@@ -56,13 +56,16 @@ def similar_batches(sizes: np.ndarray, batch: int) -> list[np.ndarray]:
 
 
 def stack(images: Sequence[np.ndarray]) -> tuple[torch.Tensor, torch.Tensor]:
-    """Prepared pictures as one padded batch, and their ``(height, width)``."""
+    """Prepared pictures as one padded batch, and their ``(height, width)``.
+
+    White is 0 and black -2, so the padding looks like more paper.
+    """
     sizes = torch.tensor([image.shape for image in images])
     height, width = (-(-int(side) // STRIDE) * STRIDE for side in sizes.amax(0))
-    batch = torch.zeros(len(images), 1, height, width)  # 0 is mid-grey.
+    batch = torch.zeros(len(images), 1, height, width)
     for i, image in enumerate(images):
         batch[i, 0, :image.shape[0], :image.shape[1]] = torch.from_numpy(
-            image.astype(np.float32) / 127.5 - 1)
+            image.astype(np.float32) / 127.5 - 2)
     return batch, sizes
 
 

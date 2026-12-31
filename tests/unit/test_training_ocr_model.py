@@ -96,8 +96,41 @@ def test_padding_is_hidden_from_the_text_writer():
     assert cells[1].sum() == 2 * 2 and cells[1, :2, :2].all()
 
 
+@pytest.mark.parametrize("training", [False, True])
+def test_padding_never_changes_the_features_of_a_block(training):
+    model = _tiny(20)
+    small = np.random.default_rng(0).integers(0, 255, (40, 52), np.uint8)
+    large = np.random.default_rng(1).integers(0, 255, (200, 170), np.uint8)
+    if training:  # Norms use the whole batch then, so only the zeros outside can be checked.
+        pictures, sizes = stack([small, large])
+        cells = -(-sizes // 16)
+        features = model.train()._features(pictures, cells)
+        assert features[0, :, 3:].eq(0).all() and features[0, :, :, 4:].eq(0).all()
+        features.sum().backward()       # Zeroing in place must not break the gradient.
+        assert model.backbone[0].weight.grad.abs().sum() > 0
+        return
+    with torch.no_grad():
+        alone, _ = model.encode(*stack([small]))
+        padded, mask = model.encode(*stack([small, large]))
+    assert torch.allclose(padded[0][mask[0, 0, 0]], alone[0], atol=1e-4)
+
+
+def test_unpadded_features_are_those_of_the_plain_resnet():
+    model = _tiny(20)
+    pictures = torch.randn(1, 1, 64, 48)
+    with torch.no_grad():
+        ours = model._features(pictures, torch.tensor([[4, 3]]))
+        assert torch.allclose(ours, model.backbone(pictures), atol=1e-5)
+
+
+def test_columns_count_from_the_right_edge_of_each_block():
+    narrow, wide = grid_positions(2, 5, 16, torch.tensor([3, 5])).reshape(2, 2, 5, 16)
+    assert torch.equal(narrow[:, :3], wide[:, 2:])
+    assert not torch.equal(narrow[:, 0], wide[:, 0])
+
+
 def test_grid_positions_tell_rows_and_columns_apart():
-    grid = grid_positions(3, 4, 16, torch.device("cpu")).reshape(3, 4, 16)
+    grid = grid_positions(3, 4, 16, torch.tensor([4])).reshape(3, 4, 16)
     assert torch.equal(grid[0, 1, :8], grid[2, 1, :8]) is False
     assert torch.equal(grid[0, 1, 8:], grid[2, 1, 8:])        # Same column.
     assert torch.equal(grid[1, 0, :8], grid[1, 3, :8])        # Same row.
@@ -123,12 +156,12 @@ def test_prepared_size_keeps_the_shape_within_limits(size, expected):
     assert prepared_size(*size) == expected
 
 
-def test_stack_pads_with_mid_grey_to_multiples_of_sixteen():
+def test_stack_pads_with_white_to_multiples_of_sixteen():
     pictures, sizes = stack([np.full((40, 20), 255, np.uint8), np.zeros((17, 33), np.uint8)])
     assert pictures.shape == (2, 1, 48, 48)
     assert sizes.tolist() == [[40, 20], [17, 33]]
-    assert pictures[0, 0, :40, :20].eq(1).all() and pictures[0, 0, 40:].eq(0).all()
-    assert pictures[1, 0, :17, :33].eq(-1).all()
+    assert pictures[0].eq(0).all()                    # White, like the padding.
+    assert pictures[1, 0, :17, :33].eq(-2).all() and pictures[1, 0, 17:].eq(0).all()
 
 
 def test_similar_batches_hold_every_picture_once_with_little_padding():
@@ -149,6 +182,8 @@ def test_read_blocks_keeps_the_input_order():
     together = read_blocks(model, vocab, images, batch=8)
     alone = [read_blocks(model, vocab, [image])[0] for image in images]
     assert [r.text for r in together] == [r.text for r in alone]
+    assert [r.confidence for r in together] == pytest.approx([r.confidence for r in alone],
+                                                             abs=1e-4)
     assert all(0 < r.confidence <= 1 and len(r.text) < 12 for r in together)
     assert not model.training
 
@@ -328,8 +363,10 @@ def test_training_learns_to_read_and_keeps_its_records(tmp_path):
     losses = [e["loss"] for e in lines if "loss" in e]
     assert losses[-1] < losses[0] / 5
     model, vocab = loop.load_model(run / "best.pt")
-    tall = np.full((40, 24), 255, np.uint8)
-    tall[0:40, 8:16] = 0
+    # A new picture of the bar, as wide as the one it learned from: two pictures are far too
+    # few to learn more than where the bar stands.
+    tall = np.full((40, 32), 255, np.uint8)
+    tall[2:38, 12:20] = 0
     assert read_blocks(model, vocab, [tall])[0].text == "あい"
     assert json.loads((run / "config.json").read_text())["vocab"] == "あいう"
 
@@ -358,6 +395,19 @@ def test_a_stopped_run_goes_on_where_it_stopped(tmp_path, monkeypatch):
                for k in straight)
     with pytest.raises(ValueError, match="another network"):
         loop.train(replace(config, steps=90))
+
+
+def test_a_checkpoint_with_other_input_is_refused(tmp_path):
+    config = replace(_shapes(tmp_path), steps=2, round_steps=2)
+    loop.train(config)
+    path = tmp_path / "run" / "last.pt"
+    state = torch.load(path, weights_only=True)
+    del state["input_version"]           # As in trial 1.
+    torch.save(state, path)
+    with pytest.raises(ValueError, match="input version 1"):
+        loop.load_model(path)
+    with pytest.raises(ValueError, match="input version 1"):
+        loop.train(config)
 
 
 def test_training_refuses_missing_packs_and_broken_numbers(tmp_path, monkeypatch):

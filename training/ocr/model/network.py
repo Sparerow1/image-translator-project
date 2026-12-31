@@ -6,7 +6,8 @@ does, makes the letters of long columns tiny. The parts:
 1. ResNet-34 without its last stage (ImageNet weights to start with): one feature per 16 x 16
    pixels, about 2-3 per letter side.
 2. Transformer encoder layers over those features, with their row and column added, so the
-   network can work out the reading order and tell furigana from text.
+   network can work out the reading order and tell furigana from text. Columns count from the
+   right, where vertical text starts.
 3. Transformer decoder layers that write one character at a time, looking at the features.
 
 About 25 million weights; MangaOCR has 111 million.
@@ -104,12 +105,25 @@ def _waves(positions: torch.Tensor, width: int) -> torch.Tensor:
     return torch.cat([angles.sin(), angles.cos()], 1)
 
 
-def grid_positions(rows: int, columns: int, width: int, device: torch.device) -> torch.Tensor:
-    """``(rows * columns, width)``: half of it tells the row, half the column."""
-    down = _waves(torch.arange(rows, device=device, dtype=torch.float32), width // 2)
-    across = _waves(torch.arange(columns, device=device, dtype=torch.float32), width // 2)
-    return torch.cat([down[:, None].expand(-1, columns, -1),
-                      across[None].expand(rows, -1, -1)], -1).flatten(0, 1)
+def grid_positions(rows: int, columns: int, width: int, used: torch.Tensor) -> torch.Tensor:
+    """``(n, rows * columns, width)``: half of it tells the row, half the column.
+
+    Args:
+        used: ``(n,)`` columns each picture fills. Its last one is number 0, so the first text
+            column has the same number however wide the block or its padding is.
+    """
+    down = _waves(torch.arange(rows, device=used.device, dtype=torch.float32), width // 2)
+    across = _waves(torch.arange(columns, device=used.device, dtype=torch.float32), width // 2)
+    number = (used[:, None] - 1 - torch.arange(columns, device=used.device)).clamp(min=0)
+    return torch.cat([down[None, :, None].expand(len(used), -1, columns, -1),
+                      across[number][:, None].expand(-1, rows, -1, -1)], -1).flatten(1, 2)
+
+
+def _inside(cells: torch.Tensor, rows: int, columns: int) -> torch.Tensor:
+    """``(n, rows, columns)``, true within the ``(n, 2)`` rows and columns of each picture."""
+    down = torch.arange(rows, device=cells.device) < cells[:, :1]
+    across = torch.arange(columns, device=cells.device) < cells[:, 1:]
+    return down[:, :, None] & across[:, None]
 
 
 class OcrNetwork(nn.Module):
@@ -144,26 +158,46 @@ class OcrNetwork(nn.Module):
         for embedding in (self.letters, self.places):
             nn.init.normal_(embedding.weight, std=0.02)
 
+    def _features(self, images: torch.Tensor, cells: torch.Tensor) -> torch.Tensor:
+        """The ResNet, with everything outside each picture kept at zero.
+
+        Convolutions also see zeros beyond the edge of a picture read alone, so its features
+        are the same with any padding. Zeroing comes before each ReLU, in place: that needs no
+        extra GPU memory in training.
+        """
+        first, norm, relu, pool, *stages = self.backbone
+
+        def blank(x: torch.Tensor) -> torch.Tensor:
+            scale = images.shape[-1] // x.shape[-1]
+            return x.mul_(_inside(cells * (STRIDE // scale), *x.shape[-2:])[:, None])
+
+        x = blank(pool(relu(blank(norm(first(images))))))  # Pooling reaches one cell outside.
+        for stage in stages:
+            for block in stage:
+                shortcut = x if block.downsample is None else block.downsample(x)
+                x = block.relu(blank(block.bn1(block.conv1(x))))
+                x = block.relu(blank(block.bn2(block.conv2(x)) + shortcut))
+        return x
+
     def encode(self, images: torch.Tensor, sizes: torch.Tensor
                ) -> tuple[torch.Tensor, torch.Tensor]:
         """Look at the pictures.
 
         Args:
-            images: ``(n, 1, height, width)``, multiples of 16, padded right and below.
+            images: ``(n, 1, height, width)``, multiples of 16, padded with 0 right
+                and below.
             sizes: ``(n, 2)`` real height and width of each.
 
         Returns:
             Features ``(n, cells, width)`` and a mask ``(n, 1, 1, cells)``, true inside the
             picture.
         """
-        features = self.backbone(images)
-        rows, columns = features.shape[-2:]
         cells = torch.div(sizes + STRIDE - 1, STRIDE, rounding_mode="floor")
-        down = torch.arange(rows, device=images.device)[None] < cells[:, :1]
-        across = torch.arange(columns, device=images.device)[None] < cells[:, 1:]
-        mask = (down[:, :, None] & across[:, None]).flatten(1)[:, None, None]
+        features = self._features(images, cells)
+        rows, columns = features.shape[-2:]
+        mask = _inside(cells, rows, columns).flatten(1)[:, None, None]
         x = self.into(features.flatten(2).transpose(1, 2))
-        x = self.drop(x + grid_positions(rows, columns, self.config.width, x.device).to(x.dtype))
+        x = self.drop(x + grid_positions(rows, columns, self.config.width, cells[:, 1]).to(x.dtype))
         for layer in self.encoder:
             x, _ = layer(x, mask)
         return self.encoder_norm(x), mask

@@ -34,6 +34,10 @@ from .score import score_readings
 
 logger = logging.getLogger(__name__)
 
+INPUT_VERSION = 2
+"""Raise this when pictures reach the network in another way (white is 0 and columns count from
+the right since 2): older checkpoints would load but misread."""
+
 
 @dataclass
 class TrainConfig:
@@ -107,9 +111,21 @@ def usable(packs: PackSet, vocab: Vocab, longest: int) -> np.ndarray:
                     dtype=bool)
 
 
-def load_model(path: Path, device: torch.device | str = "cpu") -> tuple[OcrNetwork, Vocab]:
-    """The network of a checkpoint, ready to read, and its characters."""
+def _load_state(path: Path, device: torch.device | str) -> dict:
     state = torch.load(path, map_location=device, weights_only=True)
+    found = state.get("input_version", 1)
+    if found != INPUT_VERSION:
+        raise ValueError(f"{path} has input version {found}, this code needs {INPUT_VERSION}")
+    return state
+
+
+def load_model(path: Path, device: torch.device | str = "cpu") -> tuple[OcrNetwork, Vocab]:
+    """The network of a checkpoint, ready to read, and its characters.
+
+    Raises:
+        ValueError: if the checkpoint expects its pictures prepared in another way.
+    """
+    state = _load_state(path, device)
     model = OcrNetwork(OcrConfig(**state["network"]))
     model.load_state_dict(state["model"])
     return model.to(device).eval(), Vocab(state["vocab"])
@@ -142,7 +158,8 @@ def train(config: TrainConfig) -> dict[str, float]:
     """Train, or go on with the run in ``run_dir``. Returns the last validation scores.
 
     Raises:
-        ValueError: if the run in ``run_dir`` has another network, vocabulary or length.
+        ValueError: if the run in ``run_dir`` has another network, vocabulary, length or
+            input version.
         FloatingPointError: if the loss or gradient is no longer a number.
     """
     device = open_device(config.device)
@@ -173,7 +190,7 @@ def train(config: TrainConfig) -> dict[str, float]:
                                   betas=(0.9, 0.98))
     step, best = 0, math.inf
     if last.is_file():
-        state = torch.load(last, map_location=device, weights_only=True)
+        state = _load_state(last, device)
         if (state["network"], state["vocab"], state["steps"]) != (
                 asdict(network), vocab.chars, config.steps):
             raise ValueError(f"{last} has another network, vocabulary or number of steps")
@@ -194,7 +211,8 @@ def train(config: TrainConfig) -> dict[str, float]:
     def save(name: str) -> None:
         partial = run / f"{name}.tmp"
         torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
-                    "network": asdict(network), "vocab": vocab.chars, "step": step,
+                    "input_version": INPUT_VERSION, "network": asdict(network),
+                    "vocab": vocab.chars, "step": step,
                     "steps": config.steps, "best": best}, partial)
         partial.replace(run / f"{name}.pt")
 

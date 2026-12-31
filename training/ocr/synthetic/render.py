@@ -39,6 +39,8 @@ _ARROWS = frozenset("←↑→↓↖↗↘↙⇒⇐⇑⇓")
 """Never turned with the column, as many fonts do: the label says where they point."""
 _LOOKALIKES = {"俠": "侠", "剝": "剥", "禱": "祷", "塡": "填", "◎": "◯"}
 """Some fonts draw the first character exactly like the second."""
+_FAULTY = {"SlacksideOne-Regular.ttf": frozenset("↓⇒")}
+"""Glyphs that show something else, such as a down arrow that points up."""
 _DISPLAY_FORMS = {"!": "！", "?": "？"}
 
 
@@ -103,7 +105,7 @@ def usable_chars(font: Path, vertical: bool) -> frozenset[str]:
     """:func:`drawable_chars` without those ``font`` would draw as something else.
 
     Some fonts have no upright ``ー`` or ``―``: in a column it would look like the kanji
-    ``一``. Others draw an old kanji form like the modern one.
+    ``一``. Others draw an old kanji form like the modern one, or an arrow wrongly.
     """
     chars = drawable_chars(font)
     loaded = _load(font, 48, 500)
@@ -114,7 +116,7 @@ def usable_chars(font: Path, vertical: bool) -> frozenset[str]:
             height, width = _ink(loaded, mark, "ttb").shape
             if width > height:
                 wrong.add(mark)
-    return chars - wrong
+    return chars - wrong - _FAULTY.get(font.name, frozenset())
 
 
 def _wide(char: str) -> str:

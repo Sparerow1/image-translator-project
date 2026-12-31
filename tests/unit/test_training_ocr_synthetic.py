@@ -177,6 +177,13 @@ def test_an_old_kanji_drawn_like_the_new_one_is_not_used(tmp_path, make_font):
     assert "剝" not in usable_chars(tmp_path / "B.ttf", vertical=False)
 
 
+def test_faulty_arrows_of_one_font_are_not_used(tmp_path, make_font):
+    faulty = make_font(tmp_path / "SlacksideOne-Regular.ttf", "あ↑↓⇒")
+    other = make_font(tmp_path / "Other.ttf", "あ↑↓⇒")
+    assert usable_chars(faulty, vertical=True) == set("あ↑")
+    assert usable_chars(other, vertical=True) == set("あ↑↓⇒")
+
+
 @pytest.mark.parametrize("vertical", [True, False])
 def test_an_arrow_is_not_turned_with_the_column(font, vertical, rng):
     glyphs = render._place([[render.Cell("↑"), render.Cell("あ")]],
@@ -313,6 +320,17 @@ def test_art_never_holds_text_labelled_or_not(tmp_path, rng):
     assert len(patches) > 50
     assert all(p.shape == (40, 50) and p.max() < 255 for p in patches)
     assert art.pick(400, 50, rng) is None       # Larger than the page.
+
+
+def test_art_stays_away_from_the_page_numbers(tmp_path, rng):
+    page = np.random.default_rng(0).integers(0, 100, (300, 400), np.uint8)
+    page[:18] = page[-18:] = 255
+    cv2.imwrite(str(tmp_path / "p.png"), page)
+    record = PageRecord("p", "p.png", "", "t", 400, 300, [[0, 100, 9, 109]], ["あ"])
+    art = ArtPatches(tmp_path, [record], {"p": []})
+    patches = [p for _ in range(300) if (p := art.pick(200, 50, rng)) is not None]
+    assert len(patches) > 200 and all(p.max() < 255 for p in patches)
+    assert art.pick(264, 50, rng) is None      # Fits the page, but not between its edges.
 
 
 def _files(folder):

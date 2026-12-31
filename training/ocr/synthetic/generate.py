@@ -33,8 +33,10 @@ from .render import CannotDrawError, Look, can_draw, render_text, usable_chars
 logger = logging.getLogger(__name__)
 
 PACK_BLOCKS = 5000
-DRAWING_VERSION = 1
+DRAWING_VERSION = 2
 """Raise this when the drawing code changes, so old and new packs are never mixed."""
+PAGE_EDGE = 0.06
+"""Share of a page's height, at its top and bottom, where page numbers and titles stand."""
 BACKGROUNDS = ("bubble", "tone", "black", "art")
 
 
@@ -75,6 +77,7 @@ class ArtPatches:
     ``unlabelled`` holds, per page id, the boxes of text Manga109 leaves out (signs and
     notes our detector found, sound effects). Pages missing from it aren't used, nor are
     pages without any labelled text: covers, contents and adverts, full of other print.
+    The top and bottom edges are left out for their page numbers.
     """
 
     def __init__(self, root: Path, records: Sequence[PageRecord],
@@ -101,9 +104,11 @@ class ArtPatches:
         """A ``height`` x ``width`` piece, or ``None`` if no free one was found."""
         for _ in range(12 if self._records else 0):
             record = rng.choice(self._records)
-            if record.width <= width or record.height <= height:
+            edge = math.ceil(record.height * PAGE_EDGE)
+            if record.width <= width or record.height - 2 * edge <= height:
                 continue
-            x, y = rng.randrange(record.width - width), rng.randrange(record.height - height)
+            x = rng.randrange(record.width - width)
+            y = rng.randrange(edge, record.height - edge - height)
             if any(x < x1 and x0 < x + width and y < y1 and y0 < y + height
                    for x0, y0, x1, y1 in self._text[record.id]):
                 continue
