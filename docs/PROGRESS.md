@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-30 (OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2026-12-31 (OCR fixes before the full run, B300 batch planning, hard-text scored; before that: OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Done (2026-12-27): new ResNet-34 and RegNetX-3.2GF trained and compared.
   Inksight 4 stays the model; both are archived (user).** Results:
@@ -36,16 +36,29 @@ decided lives in `docs/DECISIONS.md`.
     card): **3.64 % character errors against MangaOCR's 2.62 %** on all validation blocks, after
     70 minutes and still improving. Not better on MangaOCR's hard blocks. Its confidence picks
     out most of its errors. Details: `docs/features/ocr-model-training.md`.
-  - **Next, in order (user to decide):**
-    1. Whether the full run goes ahead.
-    2. Before a full run: padding that changes readings, columns counted from the right,
-       white padding (QA); a few million drawn blocks.
-    3. Full training run, then the comparison with MangaOCR on the 200 test pages (3.6 %).
-  - **Optional, from QA, before the full run:** keep art pieces away from the top and bottom
-    of a page (page numbers); drop `↓` and `⇒` for the SlacksideOne font.
-  - **Waiting for the user (doesn't hold up 1-2):** check the hard-text answers in
-    `../image-translator-runs/ocr-hard-text/hard-text.html` (local only) and save them. Then
-    score MangaOCR on them: the second half of the target.
+  - **Done (2026-12-31): the fixes before the full run**, QA-passed: padding no longer changes
+    a reading, columns count from the right, white padding; art keeps off page tops and
+    bottoms, SlacksideOne's faulty arrows are gone. Trial 1's checkpoints no longer load
+    (input version 1).
+  - **Done (2026-12-31): hard text scored** with the user's checked answers (239 blocks):
+    **MangaOCR 26.6 %, trial 1 25.7 %**. Trial 1 is better on handwriting and the labelled
+    blocks, worse on titles and white on dark. Table: `docs/features/ocr-model-training.md`.
+  - **Done (2026-12-31): training planned for a B300** (user): batches about equally heavy,
+    `--batch-size` is the average; power and memory in every log line; a `benchmark`
+    command. On an RTX 4090 the GPU was busy 98 % of the time but drew about 340 of 450 W
+    (memory-bound steps), and larger batches were no faster. `torch.compile` didn't
+    finish (every batch has another shape), so it isn't offered.
+  - **Next, in order:**
+    1. The user starts a B300 pod (the 4090 pods are for tests only, user 2026-12-31).
+    2. On it: draw a few million blocks **into a new folder** (drawing version 2: the
+       100,000 old ones still load in training, with the faults fixed above), run
+       `benchmark`, pick the batch.
+    3. Full training run, then the comparison with MangaOCR on the 200 test pages (3.6 %)
+       and on the hard text (26.6 %).
+  - **Power (user asked for 1,100 W):** code can't raise power; it only keeps the GPU busy.
+    The B300 may still draw well under its limit on this network. A batch larger than
+    needed for top speed also means fewer, larger updates: the learning rate would need
+    retuning.
   - **Tests:** run them on a pod, not on the user's computer (D13). The user starts the pod
     and pastes its SSH line.
 - **Limited (2026-12-30): a fresh install broke with the newest libraries.** torch 2.16 has no
@@ -556,6 +569,27 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2026-12-31 — OCR fixes, B300 batches, hard text scored (D13)
+
+- The user checked the hard-text answers (241 of 243 cards; one left out; card 8 corrected
+  but not ticked, used as corrected). Scored on the RTX 4090 pod (user's choice; the
+  hard-set pages were deleted from it afterwards): MangaOCR 26.6 %, trial 1 25.7 %.
+  Results: `../image-translator-runs/ocr-hard-text/scores.json` (local only).
+- Fixes before the full run (`training/ocr/model/`, `train/loop.py`, `synthetic/`): zeroes
+  outside each block inside the ResNet (changed features by up to 0.21 before, 0.0007
+  after), columns counted from the right, white padding, `INPUT_VERSION = 2`,
+  `PAGE_EDGE`, `_FAULTY` arrows, `DRAWING_VERSION = 2`.
+- B300 (user): `balanced_batches`, bytes to the GPU, scores for real letters only, fused
+  AdamW, `Trainer`, `benchmark` command, power and memory per log line.
+- Drawing workers are spawned, not forked: the full suite hung twice in a pack test.
+- Tests on the RTX 4090 pod: 848 unit passed, 1 failed; 137 integration/e2e passed, 15
+  skipped (no weights or samples); 24 detector-training passed. The failure,
+  `test_training_backbones_benchmark.py::test_the_speed_settings_learn_the_same_thing`,
+  fails on the previous commit too with the torch 2.15 a fresh install gets: not fixed.
+- QA passed; its test gap (norms that let zero through) was closed. Left open from QA:
+  `GpuMonitor` reads the first visible GPU even with `--device cuda:1`; no test for the
+  fork hang.
 
 ### 2026-12-30 — OCR network and trial 1; library versions limited (D13)
 

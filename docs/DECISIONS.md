@@ -33,7 +33,13 @@ custom training" for OCR.
     (web text, no licence for the pages themselves). Reconsider if the trial shows a
     need for more modern text.
   - The credits in `THIRD_PARTY_MODELS.md` must ship with any weights trained on them.
-- Order: clean labels (done), synthetic text (done), a small trial, then the full run.
+- Order: clean labels (done), synthetic text (done), a small trial (done), then the full run.
+- **Full run on a B300 pod (user, 2026-12-31)**, which the user starts when ready; 4090
+  pods run tests only. The user wants the B300 fully used (memory, power up to 1,100 W):
+  the batch is chosen with `python -m training.ocr benchmark`. Power can't be set, only
+  approached by keeping the GPU busy.
+- **Hard-text target measured (2026-12-31):** MangaOCR 26.6 % on the user's 239 checked
+  hard blocks; ours must not do worse.
 - Weights would fall under D12 (non-commercial). MangaOCR stays the app's only engine until then.
 - Background: `docs/spikes/2026-12-27-ocr-model-plan.md`.
 

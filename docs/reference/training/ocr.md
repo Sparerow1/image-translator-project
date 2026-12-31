@@ -18,7 +18,7 @@ labels. Nothing here ships with the app. Feature overview:
 | `synthetic/generate.py` | finished blocks, written in packs |
 | `dataset/packs.py`, `dataset/crops.py` | the block pack format; real blocks cut out |
 | `model/` | vocabulary, network, reading |
-| `train/` | batches, training loop, scores |
+| `train/` | batches, training loop, scores, benchmark |
 | `__main__.py` | `read`, `clean`, `corpus`, `draw`, `crops` and `train` |
 
 ## `dataset/labels.py`
@@ -82,7 +82,7 @@ labels. Nothing here ships with the app. Feature overview:
 
 - **`drawable_chars(font)`**: characters with a visible glyph.
 - **`usable_chars(font, vertical)`**: the same without glyphs that would show something else
-  (marks lying across a column, look-alike old kanji).
+  (marks lying across a column, look-alike old kanji, faulty arrows of one font).
 - **`Look`**: font, size, direction, spacing, furigana, outline, unevenness, rotation.
 - **`to_cells(line, chars, vertical, rng) -> list[Cell]`**: picks a printed form per symbol
   (`…` may be `……`). Raises `CannotDrawError` for a character the font lacks.
@@ -96,13 +96,14 @@ labels. Nothing here ships with the app. Feature overview:
 - **`BlockConfig`**: shares of sources, lettering styles, backgrounds and so on.
 - **`ArtPatches(root, records, unlabelled)`**: `pick(height, width, rng)` returns a piece of a
   real page without known text, or `None`. Skips pages without labels or missing from
-  `unlabelled` (page id → boxes of unlabelled text).
+  `unlabelled` (page id → boxes of unlabelled text), and the top and bottom `PAGE_EDGE`
+  (6 %) of each page.
 - **`BlockMaker(corpus, fonts, art=None, config=None)`**: `make(rng)` draws a random block,
   `draw(text, rng)` a given text. Both return a `DrawnBlock`.
 - **`write_packs(maker, out, count, *, seed, workers) -> Counter`**: writes `0000.tar` (PNG) and
   `0000.jsonl` per 5,000 blocks; skips complete packs, redraws short ones. `run.txt` holds a
   hash of the inputs: raises `ValueError` if the folder's packs came from others. Raise
-  `DRAWING_VERSION` when the drawing code changes.
+  `DRAWING_VERSION` (now 2) when the drawing code changes. Worker processes are spawned.
 - **`read_pack(out, number)`**: yields `(picture, entry)`. Raises `ValueError` if they don't match.
 
 ## `dataset/packs.py`
@@ -128,15 +129,23 @@ labels. Nothing here ships with the app. Feature overview:
 
 - **`OcrConfig`**: vocabulary size, width, heads, layers, `max_length`, dropout.
 - **`OcrNetwork(config, pretrained=False)`**: `encode(images, sizes)` → features and padding
-  mask; `forward(images, sizes, tokens)` → scores of each next character (training);
+  mask, the same whatever the padding (everything outside a block is zeroed inside the
+  ResNet); `forward(images, sizes, tokens, wanted=None)` → scores of each next character
+  (training), or only those of the `wanted` places counted through the batch;
   `start_writing` and `write_next` write step by step, with the same results.
+- **`grid_positions(rows, columns, width, used)`**: row and column codes per picture; columns
+  count from each picture's last used column.
 
 ## `model/reading.py`
 
 - **`prepared_size(width, height)`**, **`prepare(gray)`**: twice the page size, within an area and
   side limit, shape kept.
-- **`similar_batches(sizes, batch)`**: groups of similar height, then width.
-- **`stack(images)`**: one batch padded with mid-grey to multiples of 16.
+- **`similar_batches(sizes, batch)`**: groups of `batch` pictures of similar height, then width.
+- **`balanced_batches(sizes, count) -> list`**: exactly `count` batches of similar pictures,
+  each about as heavy (padded area plus `BLOCK_COST` per block). Raises `ValueError` if
+  `count` is 0 or more than the pictures.
+- **`stack(images)`**: one uint8 batch padded with white to multiples of 16, and the sizes.
+- **`as_input(pictures, device)`**: those bytes as the network's input (white 0, black -2).
 - **`read_blocks(model, vocab, images, *, batch=64) -> list[Reading]`**: greedy reading with a
   confidence, in input order.
 
@@ -148,16 +157,30 @@ labels. Nothing here ships with the app. Feature overview:
 ## `train/data.py`
 
 - **`AugmentConfig`**, **`cut(image, box, rng=None, jitter=0)`** (the app's 4 px padding; edges
-  move outwards more than in), **`augment(gray, rng, config)`**, **`collate(items)`**.
+  move outwards more than in), **`augment(gray, rng, config)`**.
+- **`collate(items)`**: `(pictures, sizes, tokens so far, wanted, next tokens)`; `wanted` are
+  the places of real letters and the end.
 - **`BlockDataset(packs, vocab, config)`**: items are `(block, seed)`.
 - **`BlockBatches(packs, real, drawn, *, batch, real_share, seed, start, steps)`**: each batch
-  depends on the seed and its step only. Raises `ValueError` without blocks.
+  depends on the seed and its step only; `batch` is the average; 256 batches are planned
+  together, and no block comes again before all of its kind came once. Raises `ValueError`
+  without blocks.
 
 ## `train/loop.py`
 
 - **`TrainConfig`**: pack folders, vocabulary, steps, batch, rates, `device` and more.
-- **`train(config) -> dict`**: trains or resumes; validates every `round_steps`. Raises
-  `RuntimeError` (no NVIDIA GPU), `ValueError` (missing packs, or `last.pt` from other
-  settings), `FloatingPointError` (loss no longer a number).
+- **`train(config) -> dict`**: trains or resumes; validates every `round_steps`; logs power
+  and memory. Raises `RuntimeError` (no NVIDIA GPU), `ValueError` (missing packs, or
+  `last.pt` from other settings or input version), `FloatingPointError` (loss no longer a
+  number).
+- **`Trainer(config, network, device, pretrained)`**: `step(batch, step, rate)` → loss and
+  gradient size, still on the GPU.
+- **`training_blocks(config, vocab, longest)`**, **`make_loader(config, blocks, vocab, start)`**.
+- **`INPUT_VERSION`** (2): stored in checkpoints; `load_model` and resuming refuse others.
 - **`open_device(name)`**, **`load_model(path, device)`**, **`validate(...)`**, **`usable(...)`**,
   **`hide_letters(tokens, share)`**, **`validation_blocks(packs, limit)`**.
+
+## `train/benchmark.py`
+
+- **`measure(config, batch_sizes, seconds=20, from_loader=False)`**: yields per batch size
+  `blocks_per_s`, `steps_per_s`, `power_w`, `gpu_memory_gb`, or `error` if it doesn't fit.

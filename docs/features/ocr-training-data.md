@@ -74,7 +74,9 @@ Known limits:
 - Fonts are tidier than real handwriting; the real blocks have to teach the messiest.
 - About 2 % of the art pieces (0.3 % of blocks) still hold a page number, logo or short
   word that isn't in the label. Accepted: real crops have them too.
-- SlacksideOne draws `↓` as an up arrow (a fault in the font), very rare.
+- SlacksideOne's `↓` and `⇒` are faulty and not used with it (since drawing version 2).
+- Art pieces keep off the top and bottom 6 % of a page, where page numbers stand (version 2).
+- Drawing workers are started fresh (spawned), never forked: a fork can hang.
 - Six symbols no font has (☓ ✡ ✩ 💢 and two Korean letters) are left out.
 
 ## Testing
