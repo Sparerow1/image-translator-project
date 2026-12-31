@@ -112,6 +112,14 @@ def test_padding_is_hidden_from_the_text_writer():
 @pytest.mark.parametrize("training", [False, True])
 def test_padding_never_changes_the_features_of_a_block(training):
     model = _tiny(20)
+    # A new network's norms let zero through as zero; trained ones don't. Without this, the
+    # zeroing after pooling would never be needed here.
+    generator = torch.Generator().manual_seed(0)
+    for norm in model.backbone.modules():
+        if isinstance(norm, torch.nn.BatchNorm2d):
+            norm.running_mean.normal_(0, 0.5, generator=generator)
+            norm.running_var.uniform_(0.5, 2, generator=generator)
+            torch.nn.init.normal_(norm.bias, 0, 0.5, generator=generator)
     small = np.random.default_rng(0).integers(0, 255, (40, 52), np.uint8)
     large = np.random.default_rng(1).integers(0, 255, (200, 170), np.uint8)
     if training:  # Norms use the whole batch then, so only the zeros outside can be checked.
