@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import math
+import multiprocessing
 import random
 from collections import Counter, OrderedDict
 from collections.abc import Mapping, Sequence
@@ -387,8 +388,10 @@ def write_packs(maker: BlockMaker, out: Path, count: int, *, seed: int = 0, work
         for job in jobs:
             total += write_pack(maker, out, *job, seed)
         return total
-    with ProcessPoolExecutor(workers, initializer=_start_worker,
-                             initargs=(maker, out, seed)) as pool:
+    # Fresh processes: a fork copies the caller's threads' locks (torch, a compiler) mid-use
+    # and can hang forever.
+    with ProcessPoolExecutor(workers, multiprocessing.get_context("spawn"),
+                             initializer=_start_worker, initargs=(maker, out, seed)) as pool:
         for done, counts in enumerate(pool.map(_work, jobs), 1):
             total += counts
             logger.info("%d of %d packs written", done, len(jobs))
