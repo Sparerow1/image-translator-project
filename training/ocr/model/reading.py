@@ -41,32 +41,87 @@ def prepare(gray: np.ndarray) -> np.ndarray:
     return cv2.resize(gray, size, interpolation=cv2.INTER_AREA if shrink else cv2.INTER_CUBIC)
 
 
-def similar_batches(sizes: np.ndarray, batch: int) -> list[np.ndarray]:
-    """Group pictures of similar ``(height, width)`` into batches, to pad little.
+def _by_shape(sizes: np.ndarray, count: int) -> np.ndarray:
+    """An order for ``count`` batches in which neighbours have a similar height and width.
 
     Sorted by height into a few strips, then by width inside each: sorting by one side only
-    puts wide and narrow pictures of the same height together.
+    puts wide and narrow pictures of the same height together. Every second strip runs from
+    wide to narrow, so that shapes don't jump where two strips meet.
     """
     order = np.argsort(sizes[:, 0], kind="stable")
-    count = math.ceil(len(order) / batch)
-    strip = batch * max(1, round(math.sqrt(count)))
-    order = np.concatenate([part[np.argsort(sizes[part, 1], kind="stable")]
-                            for part in (order[i:i + strip] for i in range(0, len(order), strip))])
+    strips = np.array_split(order, max(1, round(math.sqrt(count))))
+    return np.concatenate([part[np.argsort(sizes[part, 1], kind="stable")][::-1 if n % 2 else 1]
+                           for n, part in enumerate(strips)])
+
+
+BLOCK_COST = 8192
+"""What writing a block's text costs on top of looking at it, in pixels (roughly)."""
+
+
+def balanced_batches(sizes: np.ndarray, count: int) -> list[np.ndarray]:
+    """Exactly ``count`` batches of similar pictures, all about as heavy with their padding.
+
+    Small blocks come in large batches and large ones in small batches, so every batch fills
+    the GPU's memory about equally.
+    """
+    if not 0 < count <= len(sizes):
+        raise ValueError(f"Cannot make {count} batches of {len(sizes)} pictures")
+    order = _by_shape(sizes, count)
+    sides = -(-sizes[order].astype(np.int64) // STRIDE) * STRIDE
+
+    def cut(budget: int) -> list[int] | None:
+        """Where each batch starts, or ``None`` if ``budget`` needs too many batches."""
+        starts, at = [], 0
+        while at < len(sides):
+            if len(starts) == count:
+                return None
+            starts.append(at)
+            size = 1024
+            while True:  # Look further ahead until the budget is used up.
+                largest = np.maximum.accumulate(sides[at:at + size])
+                cost = (largest.prod(1) + BLOCK_COST) * np.arange(1, len(largest) + 1)
+                fits = int(np.searchsorted(cost, budget, "right"))
+                if fits < size or at + size >= len(sides):
+                    break
+                size *= 4
+            at += fits
+        return starts
+
+    low = int(sides.prod(1).max()) + BLOCK_COST - 1
+    high = (int(sides.max(0).prod()) + BLOCK_COST) * len(sides)
+    while high - low > high // 200:
+        middle = (low + high) // 2
+        low, high = (low, middle) if cut(middle) else (middle, high)
+    batches = np.split(order, cut(high)[1:])
+    while len(batches) < count:
+        at = max(range(len(batches)), key=lambda i: len(batches[i]))
+        batches[at:at + 1] = np.array_split(batches[at], 2)
+    return batches
+
+
+def similar_batches(sizes: np.ndarray, batch: int) -> list[np.ndarray]:
+    """Batches of ``batch`` pictures of similar ``(height, width)``, to pad little."""
+    order = _by_shape(sizes, math.ceil(len(sizes) / batch))
     return [order[i:i + batch] for i in range(0, len(order), batch)]
 
 
 def stack(images: Sequence[np.ndarray]) -> tuple[torch.Tensor, torch.Tensor]:
-    """Prepared pictures as one padded batch, and their ``(height, width)``.
-
-    White is 0 and black -2, so the padding looks like more paper.
-    """
+    """Prepared pictures as one batch of bytes padded with white, and their ``(height, width)``."""
     sizes = torch.tensor([image.shape for image in images])
     height, width = (-(-int(side) // STRIDE) * STRIDE for side in sizes.amax(0))
-    batch = torch.zeros(len(images), 1, height, width)
+    batch = np.full((len(images), 1, height, width), 255, np.uint8)
     for i, image in enumerate(images):
-        batch[i, 0, :image.shape[0], :image.shape[1]] = torch.from_numpy(
-            image.astype(np.float32) / 127.5 - 2)
-    return batch, sizes
+        batch[i, 0, :image.shape[0], :image.shape[1]] = image
+    return torch.from_numpy(batch), sizes
+
+
+def as_input(pictures: torch.Tensor, device: torch.device) -> torch.Tensor:
+    """What the network sees of :func:`stack`'s bytes: white is 0 and black -2.
+
+    Bytes travel to the GPU four times faster than the finished numbers would.
+    """
+    pictures = pictures.to(device, non_blocking=True).float() / 127.5 - 2
+    return pictures.to(memory_format=torch.channels_last) if device.type == "cuda" else pictures
 
 
 @torch.inference_mode()
@@ -83,7 +138,7 @@ def read_blocks(model: OcrNetwork, vocab: Vocab, images: Sequence[np.ndarray], *
     for picked in similar_batches(np.array([image.shape for image in ready]), batch):
         pixels, sizes = stack([ready[i] for i in picked])
         with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
-            picture, mask = model.encode(pixels.to(device), sizes.to(device))
+            picture, mask = model.encode(as_input(pixels, device), sizes.to(device))
             state = model.start_writing(picture)
             token = torch.full((len(picked),), START, device=device)
             done = torch.zeros(len(picked), dtype=torch.bool, device=device)

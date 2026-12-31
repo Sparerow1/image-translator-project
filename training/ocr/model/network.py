@@ -209,13 +209,19 @@ class OcrNetwork(nn.Module):
     def _scores(self, x: torch.Tensor) -> torch.Tensor:
         return F.linear(self.decoder_norm(x), self.letters.weight)
 
-    def forward(self, images: torch.Tensor, sizes: torch.Tensor, tokens: torch.Tensor
-                ) -> torch.Tensor:
-        """Scores ``(n, length, vocab)`` of the character after each of ``tokens``."""
+    def forward(self, images: torch.Tensor, sizes: torch.Tensor, tokens: torch.Tensor,
+                wanted: torch.Tensor | None = None) -> torch.Tensor:
+        """Scores ``(n, length, vocab)`` of the character after each of ``tokens``.
+
+        With ``wanted``, places counted through the whole batch, only theirs ``(wanted,
+        vocab)``: one long text among many short ones would need gigabytes for its padding.
+        """
         picture, mask = self.encode(images, sizes)
         x = self._write(tokens, 0)
         for layer in self.decoder:
             x, _ = layer(x, picture=layer.look.keys(picture), picture_mask=mask, causal=True)
+        if wanted is not None:
+            x = x.flatten(0, 1).index_select(0, wanted)
         return self._scores(x)
 
     def start_writing(self, picture: torch.Tensor) -> list[dict]:

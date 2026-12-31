@@ -23,12 +23,13 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
+from training.detection.train.benchmark import GpuMonitor
 from training.detection.train.loop import lr_factor
 
 from ..dataset.packs import PackSet
 from ..model.network import OcrConfig, OcrNetwork
-from ..model.reading import read_blocks
-from ..model.vocab import PAD, UNKNOWN, Vocab
+from ..model.reading import as_input, read_blocks
+from ..model.vocab import UNKNOWN, Vocab
 from .data import AugmentConfig, BlockBatches, BlockDataset, collate, cut
 from .score import score_readings
 
@@ -54,6 +55,8 @@ class TrainConfig:
     """Every character the network can write."""
     steps: int = 40_000
     batch_size: int = 128
+    """Blocks per batch on average (:class:`~.data.BlockBatches`). It decides how much GPU memory
+    training takes: ``benchmark`` finds the largest that fits."""
     lr: float = 4e-4
     weight_decay: float = 0.05
     warmup_steps: int = 1000
@@ -149,6 +152,80 @@ def validate(model: OcrNetwork, vocab: Vocab, packs: PackSet, blocks: list[int],
     return score_readings([r.text for r in readings], [packs.texts[i] for i in blocks])
 
 
+class Trainer:
+    """The network, its optimizer and one training step.
+
+    No ``torch.compile``: every batch has another shape, and on an RTX 4090 compiling had not
+    finished after 8 minutes.
+    """
+
+    def __init__(self, config: TrainConfig, network: OcrConfig, device: torch.device,
+                 pretrained: bool) -> None:
+        self.config, self.device = config, device
+        self.model = OcrNetwork(network, pretrained=pretrained).to(device)
+        on_gpu = device.type == "cuda"
+        if on_gpu:
+            self.model.backbone.to(memory_format=torch.channels_last)
+        self.optimizer = torch.optim.AdamW(_groups(self.model, config.weight_decay),
+                                           lr=config.lr, betas=(0.9, 0.98), fused=on_gpu)
+
+    def step(self, batch: tuple[torch.Tensor, ...], step: int, rate: float
+             ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Learn from one :func:`~.data.collate` batch.
+
+        Returns:
+            The loss and the gradient's size, still on the GPU: reading one waits for it.
+        """
+        # Dropout and hidden letters depend on the step only, so a resumed run repeats them.
+        torch.manual_seed(self.config.seed * 1_000_003 + step)
+        for group in self.optimizer.param_groups:
+            group["lr"] = rate
+        pictures = as_input(batch[0], self.device)
+        sizes, before, wanted, after = (t.to(self.device, non_blocking=True) for t in batch[1:])
+        with torch.autocast(self.device.type, torch.bfloat16, enabled=self.device.type == "cuda"):
+            scores = self.model(pictures, sizes, hide_letters(before, self.config.hide_prob),
+                                wanted)
+        loss = F.cross_entropy(scores.float(), after, label_smoothing=self.config.label_smoothing)
+        self.optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
+        self.optimizer.step()
+        return loss.detach(), norm
+
+
+def training_blocks(config: TrainConfig, vocab: Vocab, longest: int
+                    ) -> tuple[PackSet, np.ndarray, np.ndarray]:
+    """All packs, and which of their blocks are real and which are drawn (usable ones only).
+
+    Raises:
+        ValueError: if a folder has no packs.
+    """
+    folders = [Path(p) for p in (*config.real, *config.drawn)]
+    for folder in (*folders, Path(config.val)):
+        if not any(folder.glob("[0-9]*.jsonl")):
+            raise ValueError(f"No packs in {folder}")
+    real_count = len(PackSet([Path(p) for p in config.real])) if config.real else 0
+    packs = PackSet(folders)
+    indices = np.flatnonzero(usable(packs, vocab, longest))
+    real, drawn = indices[indices < real_count], indices[indices >= real_count]
+    logger.info("%d real and %d drawn blocks; %d left out (unknown characters or too long)",
+                len(real), len(drawn), len(packs) - len(indices))
+    return packs, real, drawn
+
+
+def make_loader(config: TrainConfig, blocks: tuple[PackSet, np.ndarray, np.ndarray],
+                vocab: Vocab, start: int) -> DataLoader:
+    """The batches of steps ``start`` to ``config.steps``, prepared by worker processes."""
+    packs, real, drawn = blocks
+    batches = BlockBatches(packs, real, drawn, batch=config.batch_size,
+                           real_share=config.real_share, seed=config.seed, start=start,
+                           steps=config.steps)
+    return DataLoader(BlockDataset(packs, vocab, config.augment), batch_sampler=batches,
+                      num_workers=config.workers, collate_fn=collate,
+                      pin_memory=torch.device(config.device).type == "cuda",
+                      prefetch_factor=4 if config.workers else None)
+
+
 def _log(run: Path, entry: dict) -> None:
     with (run / "metrics.jsonl").open("a", encoding="utf-8") as file:
         file.write(json.dumps(entry) + "\n")
@@ -167,27 +244,14 @@ def train(config: TrainConfig) -> dict[str, float]:
     run.mkdir(parents=True, exist_ok=True)
     vocab = Vocab(config.vocab)
     network = OcrConfig(vocab=len(vocab), **config.network)
-    folders = [Path(p) for p in (*config.real, *config.drawn)]
-    for folder in (*folders, Path(config.val)):
-        if not any(folder.glob("[0-9]*.jsonl")):
-            raise ValueError(f"No packs in {folder}")
-    real_count = len(PackSet([Path(p) for p in config.real])) if config.real else 0
-    packs = PackSet(folders)
-    good = usable(packs, vocab, network.max_length)
-    indices = np.flatnonzero(good)
-    real, drawn = indices[indices < real_count], indices[indices >= real_count]
-    logger.info("%d real and %d drawn blocks; %d left out (unknown characters or too long)",
-                len(real), len(drawn), len(packs) - len(indices))
+    blocks = training_blocks(config, vocab, network.max_length)
     val_packs = PackSet([Path(config.val)])
     val_blocks = validation_blocks(val_packs, config.val_blocks)
 
     torch.manual_seed(config.seed)
     last = run / "last.pt"
-    model = OcrNetwork(network, pretrained=config.pretrained and not last.is_file()).to(device)
-    if device.type == "cuda":
-        model.backbone.to(memory_format=torch.channels_last)
-    optimizer = torch.optim.AdamW(_groups(model, config.weight_decay), lr=config.lr,
-                                  betas=(0.9, 0.98))
+    trainer = Trainer(config, network, device, config.pretrained and not last.is_file())
+    model, optimizer = trainer.model, trainer.optimizer
     step, best = 0, math.inf
     if last.is_file():
         state = _load_state(last, device)
@@ -200,13 +264,7 @@ def train(config: TrainConfig) -> dict[str, float]:
         logger.info("Resumed at step %d", step)
     (run / "config.json").write_text(json.dumps(asdict(config), indent=2, ensure_ascii=False),
                                      encoding="utf-8")
-    batches = BlockBatches(packs, real, drawn, batch=config.batch_size,
-                           real_share=config.real_share, seed=config.seed, start=step,
-                           steps=config.steps)
-    loader = DataLoader(BlockDataset(packs, vocab, config.augment), batch_sampler=batches,
-                        num_workers=config.workers, collate_fn=collate,
-                        pin_memory=device.type == "cuda",
-                        prefetch_factor=4 if config.workers else None)
+    loader = make_loader(config, blocks, vocab, step)
 
     def save(name: str) -> None:
         partial = run / f"{name}.tmp"
@@ -218,47 +276,36 @@ def train(config: TrainConfig) -> dict[str, float]:
 
     summary: dict[str, float] = {}
     model.train()
-    started, finite = time.time(), torch.ones((), dtype=torch.bool, device=device)
-    for pictures, sizes, before, after in loader:
-        # Dropout and hidden letters depend on the step only, so a resumed run repeats them.
-        torch.manual_seed(config.seed * 1_000_003 + step)
-        rate = config.lr * lr_factor(step, config.steps, config.warmup_steps)
-        for group in optimizer.param_groups:
-            group["lr"] = rate
-        pictures = pictures.to(device, non_blocking=True)
-        if device.type == "cuda":
-            pictures = pictures.to(memory_format=torch.channels_last)
-        sizes, before, after = (t.to(device, non_blocking=True) for t in (sizes, before, after))
-        with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
-            scores = model(pictures, sizes, hide_letters(before, config.hide_prob))
-        loss = F.cross_entropy(scores.float().flatten(0, 1), after.flatten(), ignore_index=PAD,
-                               label_smoothing=config.label_smoothing)
-        optimizer.zero_grad(set_to_none=True)
-        loss.backward()
-        norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        # Read from the GPU only when logging: waiting for it every step costs speed.
-        finite &= torch.isfinite(loss.detach()) & torch.isfinite(norm)
-        optimizer.step()
-        step += 1
-        ends_round = step % config.round_steps == 0 or step == config.steps
-        if step % config.log_every == 0 or ends_round:
-            if not finite:
-                raise FloatingPointError(f"The loss or its gradient broke before step {step}")
-        if step % config.log_every == 0:
-            entry = {"step": step, "loss": round(loss.item(), 4), "lr": rate,
-                     "blocks_per_s": round(config.batch_size * config.log_every
-                                           / max(1e-6, time.time() - started), 1)}
-            _log(run, entry)
-            logger.info("%s", entry)
-            started = time.time()
-        if ends_round:
-            save("last")  # First, so that a crash while scoring loses nothing.
-            summary = validate(model, vocab, val_packs, val_blocks)
-            _log(run, {"step": step, "validation": summary})
-            logger.info("step %d validation %s", step, summary)
-            if summary["cer"] < best:
-                best = summary["cer"]
-                save("best")
-                save("last")
-            started = time.time()
+    started, finite, done = time.monotonic(), torch.ones((), dtype=torch.bool, device=device), 0
+    with GpuMonitor() as monitor:
+        for batch in loader:
+            loss, norm = trainer.step(
+                batch, step, config.lr * lr_factor(step, config.steps, config.warmup_steps))
+            # Read from the GPU only when logging: waiting for it every step costs speed.
+            finite &= torch.isfinite(loss) & torch.isfinite(norm)
+            done += len(batch[0])
+            step += 1
+            ends_round = step % config.round_steps == 0 or step == config.steps
+            if step % config.log_every == 0 or ends_round:
+                if not finite:
+                    raise FloatingPointError(f"The loss or its gradient broke before step {step}")
+            if step % config.log_every == 0:
+                now = time.monotonic()
+                entry = {"step": step, "loss": round(loss.item(), 4),
+                         "lr": optimizer.param_groups[0]["lr"],
+                         "blocks_per_s": round(done / max(1e-6, now - started), 1),
+                         **monitor.summary(started, now)}
+                _log(run, entry)
+                logger.info("%s", entry)
+                started, done = time.monotonic(), 0
+            if ends_round:
+                save("last")  # First, so that a crash while scoring loses nothing.
+                summary = validate(model, vocab, val_packs, val_blocks)
+                _log(run, {"step": step, "validation": summary})
+                logger.info("step %d validation %s", step, summary)
+                if summary["cer"] < best:
+                    best = summary["cer"]
+                    save("best")
+                    save("last")
+                started, done = time.monotonic(), 0
     return summary

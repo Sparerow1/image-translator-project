@@ -13,10 +13,16 @@ from torch.utils.data import Dataset, Sampler
 
 from ..dataset.packs import PackSet
 from ..dataset.reader import CROP_PADDING
-from ..model.reading import prepare, prepared_size, similar_batches, stack
+from ..model.reading import balanced_batches, prepare, prepared_size, stack
 from ..model.vocab import END, PAD, START, Vocab
 
-_POOL = 64  # Batches planned together: blocks of similar size share a batch.
+_POOL = 256  # Batches planned together: the more, the better their blocks match in size.
+
+
+def _draw(kind: np.ndarray, count: int, rng: np.random.Generator) -> np.ndarray:
+    """``count`` random entries of ``kind``; none comes again before all have come once."""
+    rounds = [rng.permutation(kind) for _ in range(count // len(kind))]
+    return np.concatenate([*rounds, rng.choice(kind, count % len(kind), replace=False)])
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,16 +95,19 @@ class BlockDataset(Dataset):
 
 
 def collate(items: list[tuple[np.ndarray, list[int]]]
-            ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """``(pictures, sizes, tokens written so far, next token)``, padded."""
+            ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """``(pictures, sizes, tokens written so far, wanted, next tokens)``.
+
+    The first three are padded. ``wanted`` are the places of real letters (and the end) among
+    all places of the third, and ``next tokens`` what comes after each of those.
+    """
     pictures, sizes = stack([image for image, _ in items])
     length = max(len(tokens) for _, tokens in items) + 1
     before = torch.full((len(items), length), PAD)
-    after = torch.full((len(items), length), PAD)
     for i, (_, tokens) in enumerate(items):
         before[i, :len(tokens) + 1] = torch.tensor([START, *tokens])
-        after[i, :len(tokens) + 1] = torch.tensor([*tokens, END])
-    return pictures, sizes, before, after
+    after = torch.tensor([token for _, tokens in items for token in (*tokens, END)])
+    return pictures, sizes, before, (before != PAD).flatten().nonzero()[:, 0], after
 
 
 class BlockBatches(Sampler[list[tuple[int, int]]]):
@@ -109,6 +118,8 @@ class BlockBatches(Sampler[list[tuple[int, int]]]):
 
     Args:
         packs: All blocks. ``real`` and ``drawn`` hold the usable indices of each kind.
+        batch: Blocks per batch on average: many small ones or few large ones, so that each
+            batch needs about the same GPU memory.
         real_share: Share of real blocks (ignored if one kind is missing).
     """
 
@@ -125,19 +136,20 @@ class BlockBatches(Sampler[list[tuple[int, int]]]):
     def __len__(self) -> int:
         return max(0, self._steps - self._start)
 
-    def _plan(self, pool: int) -> np.ndarray:
+    def _plan(self, pool: int) -> list[list[tuple[int, int]]]:
         rng = np.random.default_rng([self._seed, pool])
         count = _POOL * self._batch
         real = round(count * self._share)
         picked = np.concatenate([
-            rng.choice(kind, size, replace=size > len(kind))
+            _draw(kind, size, rng)
             for kind, size in ((self._real, real), (self._drawn, count - real)) if size])
-        groups = similar_batches(self._sizes[picked], self._batch)
-        return rng.permutation(picked[np.stack(groups)])
+        groups = balanced_batches(self._sizes[picked], _POOL)
+        first = (self._seed << 48) + pool * count
+        return [[(int(picked[i]), first + int(i)) for i in groups[n]]
+                for n in rng.permutation(len(groups))]
 
     def __iter__(self) -> Iterator[list[tuple[int, int]]]:
         for step in range(self._start, self._steps):
             if step == self._start or step % _POOL == 0:
                 plan = self._plan(step // _POOL)
-            first = (self._seed << 48) + step * self._batch
-            yield [(int(index), first + i) for i, index in enumerate(plan[step % _POOL])]
+            yield plan[step % _POOL]

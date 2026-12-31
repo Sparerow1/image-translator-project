@@ -15,6 +15,9 @@ from training.ocr.dataset.crops import MARGIN, write_crops
 from training.ocr.dataset.packs import PackSet, PackWriter, read_pack
 from training.ocr.model.network import OcrConfig, OcrNetwork, grid_positions
 from training.ocr.model.reading import (
+    BLOCK_COST,
+    as_input,
+    balanced_batches,
     prepare,
     prepared_size,
     read_blocks,
@@ -22,7 +25,7 @@ from training.ocr.model.reading import (
     stack,
 )
 from training.ocr.model.vocab import END, PAD, START, UNKNOWN, Vocab
-from training.ocr.train import loop
+from training.ocr.train import benchmark, loop
 from training.ocr.train.data import (
     AugmentConfig,
     BlockBatches,
@@ -76,6 +79,16 @@ def test_writing_step_by_step_gives_the_same_scores_as_training():
     assert torch.allclose(whole, steps, atol=1e-4)
 
 
+def test_scores_of_wanted_places_only_are_the_same():
+    model = _tiny(20)
+    pictures, sizes = torch.randn(2, 1, 32, 32), torch.tensor([[32, 32], [32, 16]])
+    tokens = torch.randint(4, 20, (2, 6))
+    with torch.no_grad():
+        whole = model(pictures, sizes, tokens)
+        some = model(pictures, sizes, tokens, torch.tensor([0, 5, 7]))
+    assert torch.allclose(some, torch.stack([whole[0, 0], whole[0, 5], whole[1, 1]]), atol=1e-6)
+
+
 def test_a_character_never_sees_the_ones_after_it():
     model = _tiny(20)
     pictures, sizes = torch.randn(1, 1, 32, 32), torch.tensor([[32, 32]])
@@ -104,14 +117,15 @@ def test_padding_never_changes_the_features_of_a_block(training):
     if training:  # Norms use the whole batch then, so only the zeros outside can be checked.
         pictures, sizes = stack([small, large])
         cells = -(-sizes // 16)
-        features = model.train()._features(pictures, cells)
+        features = model.train()._features(as_input(pictures, cells.device), cells)
         assert features[0, :, 3:].eq(0).all() and features[0, :, :, 4:].eq(0).all()
         features.sum().backward()       # Zeroing in place must not break the gradient.
         assert model.backbone[0].weight.grad.abs().sum() > 0
         return
     with torch.no_grad():
-        alone, _ = model.encode(*stack([small]))
-        padded, mask = model.encode(*stack([small, large]))
+        (one, one_size), (both, both_sizes) = stack([small]), stack([small, large])
+        alone, _ = model.encode(as_input(one, one.device), one_size)
+        padded, mask = model.encode(as_input(both, both.device), both_sizes)
     assert torch.allclose(padded[0][mask[0, 0, 0]], alone[0], atol=1e-4)
 
 
@@ -160,8 +174,35 @@ def test_stack_pads_with_white_to_multiples_of_sixteen():
     pictures, sizes = stack([np.full((40, 20), 255, np.uint8), np.zeros((17, 33), np.uint8)])
     assert pictures.shape == (2, 1, 48, 48)
     assert sizes.tolist() == [[40, 20], [17, 33]]
-    assert pictures[0].eq(0).all()                    # White, like the padding.
-    assert pictures[1, 0, :17, :33].eq(-2).all() and pictures[1, 0, 17:].eq(0).all()
+    assert pictures.dtype == torch.uint8
+    seen = as_input(pictures, torch.device("cpu"))
+    assert seen[0].eq(0).all()                        # White, like the padding.
+    assert seen[1, 0, :17, :33].eq(-2).all() and seen[1, 0, 17:].eq(0).all()
+
+
+@pytest.mark.parametrize("count", [1, 7, 40, 640])
+def test_balanced_batches_are_about_equally_heavy(count):
+    rng = np.random.default_rng(0)
+    sizes = np.exp(rng.normal(4.8, 0.6, (640, 2))).clip(32, 700).astype(int)
+    batches = balanced_batches(sizes, count)
+    assert len(batches) == count and all(len(b) for b in batches)
+    assert sorted(np.concatenate(batches)) == list(range(640))
+
+    def cost(groups):
+        return [(sizes[b].max(0).prod() + BLOCK_COST) * len(b) for b in groups]
+
+    if count == 40:
+        even = similar_batches(sizes, 16)
+        assert max(cost(batches)) < 0.6 * max(cost(even))
+        assert max(len(b) for b in batches) > 4 * min(len(b) for b in batches)
+        # With the longest side of each batch only a little above most of its blocks.
+        assert sum(cost(batches)) < 1.6 * sum(cost([[i] for i in range(640)]))
+
+
+def test_balanced_batches_refuse_more_batches_than_pictures():
+    with pytest.raises(ValueError):
+        balanced_batches(np.full((3, 2), 32), 4)
+    assert [len(b) for b in balanced_batches(np.full((3, 2), 32), 3)] == [1, 1, 1]
 
 
 def test_similar_batches_hold_every_picture_once_with_little_padding():
@@ -264,10 +305,11 @@ def test_augment_keeps_a_grey_picture_and_every_corner():
 
 def test_collate_adds_start_and_end():
     items = [(np.zeros((20, 10), np.uint8), [5, 6]), (np.zeros((10, 30), np.uint8), [7])]
-    pictures, sizes, before, after = collate(items)
+    pictures, sizes, before, wanted, after = collate(items)
     assert pictures.shape == (2, 1, 32, 32)
     assert before.tolist() == [[START, 5, 6], [START, 7, PAD]]
-    assert after.tolist() == [[5, 6, END], [7, END, PAD]]
+    assert before.flatten()[wanted].tolist() == [START, 5, 6, START, 7]
+    assert after.tolist() == [5, 6, END, 7, END]
 
 
 def _packs(tmp_path, count=40):
@@ -283,12 +325,15 @@ def test_batches_resume_exactly_and_mix_real_and_drawn(tmp_path):
 
     def batches(start):
         return list(BlockBatches(packs, real, drawn, batch=4, real_share=0.25, seed=1,
-                                 start=start, steps=150))
+                                 start=start, steps=600))
 
     whole = batches(0)
-    assert len(whole) == 150 and batches(70) == whole[70:]
+    assert len(whole) == 600 and batches(70) == whole[70:] and batches(256) == whole[256:]
+    assert np.mean([len(batch) for batch in whole[:512]]) == 4
     picked = np.array([index for batch in whole for index, _ in batch])
     assert abs((picked < 10).mean() - 0.25) < 0.02
+    counts = np.bincount([index for batch in whole[:256] for index, _ in batch])
+    assert np.ptp(counts[:10]) <= 1 and np.ptp(counts[10:]) <= 1    # All equally often.
     seeds = [seed for batch in whole for _, seed in batch]
     assert len(set(seeds)) == len(seeds)
     with pytest.raises(ValueError):
@@ -395,6 +440,38 @@ def test_a_stopped_run_goes_on_where_it_stopped(tmp_path, monkeypatch):
                for k in straight)
     with pytest.raises(ValueError, match="another network"):
         loop.train(replace(config, steps=90))
+
+
+@pytest.mark.parametrize("from_loader", [False, True])
+def test_benchmark_goes_on_after_a_batch_that_does_not_fit(tmp_path, monkeypatch, from_loader):
+    config = replace(_shapes(tmp_path), steps=100_000)
+    real_step = loop.Trainer.step
+
+    def step(self, batch, *args):
+        if self.config.batch_size == 8:
+            raise torch.cuda.OutOfMemoryError
+        return real_step(self, batch, *args)
+
+    monkeypatch.setattr(loop.Trainer, "step", step)
+    first, second = benchmark.measure(config, [8, 2], seconds=0.2, from_loader=from_loader)
+    assert "fit" in first["error"] and first["batch_size"] == 8
+    assert second["blocks_per_s"] > second["steps_per_s"] > 0
+    assert {"power_w", "gpu_memory_gb"} <= second.keys() and "error" not in second
+
+
+def test_benchmark_from_the_command_line(tmp_path, monkeypatch, capsys):
+    from training.ocr.__main__ import main
+    from training.ocr.synthetic.corpus import Corpus
+
+    config = _shapes(tmp_path)
+    (tmp_path / "real").rename(tmp_path / "crops-train")
+    (tmp_path / "val").rename(tmp_path / "crops-val")
+    Corpus({}, {}, [1], frozenset("あいう")).save(tmp_path / "corpus.json")
+    monkeypatch.setattr(loop, "OcrConfig", lambda vocab: OcrConfig(vocab=vocab, **TINY))
+    monkeypatch.setattr(benchmark, "OcrConfig", lambda vocab: OcrConfig(vocab=vocab, **TINY))
+    assert main(["benchmark", "--out", str(tmp_path), "--drawn", config.drawn[0], "--device",
+                 "cpu", "--batch-sizes", "2", "--seconds", "0.1", "--workers", "0"]) == 0
+    assert json.loads(capsys.readouterr().out)["batch_size"] == 2
 
 
 def test_a_checkpoint_with_other_input_is_refused(tmp_path):
