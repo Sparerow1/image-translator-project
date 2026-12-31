@@ -37,8 +37,9 @@ a dated session-log entry) and add or update the entry in
 Our own OCR model, trained from scratch, compared only with MangaOCR (D13):
 
 1. Fixes done; hard text scored (MangaOCR 26.6 %, trial 1 25.7 %).
-2. The user starts a B300 pod for the full run (4090 pods: tests only). There: draw a
-   few million blocks into a new folder, run `python -m training.ocr benchmark`, train.
+2. Full run planned for 2027-01-01 on a B300 pod the user starts (4090 pods: tests
+   only). Steps in `docs/PROGRESS.md`: set up, draw a few million blocks into a new
+   folder, `python -m training.ocr benchmark` (pick the batch with the user), train.
 3. Then compare with MangaOCR on the 200 test pages (3.6 %) and the hard text.
 
 Update or remove this list when a step is done.

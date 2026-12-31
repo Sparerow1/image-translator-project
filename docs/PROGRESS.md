@@ -48,13 +48,23 @@ decided lives in `docs/DECISIONS.md`.
     command. On an RTX 4090 the GPU was busy 98 % of the time but drew about 340 of 450 W
     (memory-bound steps), and larger batches were no faster. `torch.compile` didn't
     finish (every batch has another shape), so it isn't offered.
-  - **Next, in order:**
-    1. The user starts a B300 pod (the 4090 pods are for tests only, user 2026-12-31).
-    2. On it: draw a few million blocks **into a new folder** (drawing version 2: the
-       100,000 old ones still load in training, with the faults fixed above), run
-       `benchmark`, pick the batch.
-    3. Full training run, then the comparison with MangaOCR on the 200 test pages (3.6 %)
-       and on the hard text (26.6 %).
+  - **Next: the full run, planned for 2027-01-01 (user).** In order:
+    1. The user starts a B300 pod and pastes its SSH line (the 4090 pods are for tests
+       only, user 2026-12-31). Ask how many CPU cores it allows (earlier B300 pods: about
+       13.6): drawing and loading blocks run on the CPU.
+    2. Set it up: copy the code, the cleaned real blocks (`crops-train`, `crops-val`) and
+       `corpus.json`, the art pages and hints `draw` needs, and install a PyTorch build
+       for the B300 (`training/README.md`, "Tested B300 setup"). Manga109 pages stay on
+       the pod and are deleted afterwards.
+    3. Draw a few million blocks **into a new folder** (drawing version 2: the 100,000
+       old ones still load in training, with the faults fixed above). 3 million is about
+       2.5 hours at the RTX 3060 machine's rate; on the pod it depends on the cores.
+    4. Run `python -m training.ocr benchmark`, show the user speed, memory and power per
+       batch size, and pick the batch together.
+    5. Full training run in `tmux`; copy finished checkpoints to `/workspace`.
+    6. Compare with MangaOCR on the 200 test pages (3.6 %) and on the hard text (26.6 %).
+  - **4090 pod stopped (2026-12-31).** Its logs, QA scripts and hard-text scores are backed
+    up in `/workspace/image-translator-backup/2026-12-31-ocr-tests/`.
   - **Power (user asked for 1,100 W):** code can't raise power; it only keeps the GPU busy.
     The B300 may still draw well under its limit on this network. A batch larger than
     needed for top speed also means fewer, larger updates: the learning rate would need
