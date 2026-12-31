@@ -163,10 +163,10 @@ class TextDetector(nn.Module):
         self.smooth = nn.ModuleList(_conv_bn_relu(c, c) for _ in range(4))
         self.box_tower = nn.Sequential(*[_conv_bn_relu(c, c)
                                          for _ in range(self.config.head_convs)])
-        self.score_out = nn.Conv2d(c, 1, 3, padding=1)
-        self.distance_out = nn.Conv2d(c, 4, 3, padding=1)
-        self.centerness_out = nn.Conv2d(c, 1, 3, padding=1)
-        self.level_scales = nn.Parameter(torch.ones(len(STRIDES)))
+        self.score_out = nn.Conv2d(c, 1, 3, padding=1) # text score output
+        self.distance_out = nn.Conv2d(c, 4, 3, padding=1) # bounding box distance output
+        self.centerness_out = nn.Conv2d(c, 1, 3, padding=1) # centerness output
+        self.level_scales = nn.Parameter(torch.ones(len(STRIDES))) # per-level scale factors for bounding box distances
         m = self.config.mask_channels
         self.mask_fuse = _conv_bn_relu(c, m)                          # stride 4
         self.mask_up1 = _conv_bn_relu(m + parts.stem_channels, m)     # stride 2, + stem
