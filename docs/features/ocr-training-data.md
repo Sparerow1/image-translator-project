@@ -90,5 +90,5 @@ after a cut at any byte, and both commands on a tiny export with a fake reader.
 
 ## Status
 
-Done. The full run (2027-01-01) used 3 million blocks of drawing version 2; they were only on
-the pod and can be drawn again with `--count 3000000` and seed 0.
+Done. The full run (2027-01-01) used 3 million blocks of drawing version 2; they are
+in the pod volume's `2027-01-01-ocr-full-1/data/` and can be drawn again with `--count 3000000` and seed 0.

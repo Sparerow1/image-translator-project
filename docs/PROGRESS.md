@@ -52,6 +52,10 @@ decided lives in `docs/DECISIONS.md`.
     character errors against 3.59 % on the 200 test pages, 11.4 % against 26.6 % on the hard
     text. Model, readings and scoring scripts: `../image-translator-runs/ocr-full-1/`; details:
     `docs/features/ocr-model-training.md`, "Full run".
+  - **Gallery against MangaOCR** (local only): `../image-translator-runs/gallery-ocr-vs-mangaocr/`.
+  - **Pod backed up** to `/workspace/image-translator-backup/2027-01-01-ocr-full-1/` (20 GB,
+    checksums verified): checkpoints, the 3 million drawn blocks, real blocks, text, fonts, code,
+    scripts and logs. `README.txt` there says how to restore.
   - **Next, for the user to decide:** put it in the app (an ONNX export and an OCR provider,
     MangaOCR kept as the other choice; speed on a CPU is not measured). Optional before that:
     look at the blocks it still gets wrong (messy handwriting; some labels may be wrong).
