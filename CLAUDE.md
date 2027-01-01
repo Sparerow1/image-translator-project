@@ -32,15 +32,13 @@ makes a decision, update `docs/PROGRESS.md` ("Start here", roadmap status,
 a dated session-log entry) and add or update the entry in
 `docs/DECISIONS.md` — even when no code changed.
 
-### Next steps (2026-12-31; details in `docs/PROGRESS.md`, "Start here")
+### Next steps (2027-01-01; details in `docs/PROGRESS.md`, "Start here")
 
-Our own OCR model, trained from scratch, compared only with MangaOCR (D13):
+Our own OCR model (D13) is trained and beats MangaOCR: 1.99 % against 3.59 % on the 200
+test pages, 11.4 % against 26.6 % on the hard text. Weights: `../image-translator-runs/ocr-full-1/`.
 
-1. Fixes done; hard text scored (MangaOCR 26.6 %, trial 1 25.7 %).
-2. Full run planned for 2027-01-01 on a B300 pod the user starts (4090 pods: tests
-   only). Steps in `docs/PROGRESS.md`: set up, draw a few million blocks into a new
-   folder, `python -m training.ocr benchmark` (pick the batch with the user), train.
-3. Then compare with MangaOCR on the 200 test pages (3.6 %) and the hard text.
+1. Ask the user whether to put it in the app (ONNX export, OCR provider, CPU speed).
+2. Optional: look at what it still misreads (messy handwriting, possibly wrong labels).
 
 Update or remove this list when a step is done.
 

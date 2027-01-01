@@ -12,7 +12,7 @@ Each entry: **Status** (Decided / Open / Superseded), **Context**,
 
 ## D13 — Custom OCR model: trained from scratch, compared with MangaOCR
 
-**Status:** Decided (2026-12-29, user). In progress. Continues D9; replaces D2's "no
+**Status:** Decided (2026-12-29, user). **Target met 2027-01-01.** Continues D9; replaces D2's "no
 custom training" for OCR.
 
 - **Goal:** our own OCR model that matches MangaOCR: at most 3.6 % character errors on
@@ -38,6 +38,9 @@ custom training" for OCR.
   pod. 4090 pods run tests only. The user wants the B300 fully used (memory, power up to 1,100 W):
   the batch is chosen with `python -m training.ocr benchmark`. Power can't be set, only
   approached by keeping the GPU busy.
+- **Result (2027-01-01):** 1.99 % on the 200 test pages (MangaOCR 3.59 %) and 11.4 % on the
+  hard text (MangaOCR 26.6 %). Details: `docs/features/ocr-model-training.md`, "Full run".
+  Putting it in the app is not decided yet (user).
 - **Hard-text target measured (2026-12-31):** MangaOCR 26.6 % on the user's 239 checked
   hard blocks; ours must not do worse.
 - Weights would fall under D12 (non-commercial). MangaOCR stays the app's only engine until then.

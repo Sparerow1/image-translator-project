@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2026-12-31 (OCR fixes before the full run, B300 batch planning, hard-text scored; before that: OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2027-01-01 (full OCR run done, beats MangaOCR; before that: OCR fixes before the full run, B300 batch planning, hard-text scored; before that: OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Done (2026-12-27): new ResNet-34 and RegNetX-3.2GF trained and compared.
   Inksight 4 stays the model; both are archived (user).** Results:
@@ -48,21 +48,13 @@ decided lives in `docs/DECISIONS.md`.
     command. On an RTX 4090 the GPU was busy 98 % of the time but drew about 340 of 450 W
     (memory-bound steps), and larger batches were no faster. `torch.compile` didn't
     finish (every batch has another shape), so it isn't offered.
-  - **Next: the full run, planned for 2027-01-01 (user).** In order:
-    1. The user starts a B300 pod and pastes its SSH line (the 4090 pods are for tests
-       only, user 2026-12-31). Ask how many CPU cores it allows (earlier B300 pods: about
-       13.6): drawing and loading blocks run on the CPU.
-    2. Set it up: copy the code, the cleaned real blocks (`crops-train`, `crops-val`) and
-       `corpus.json`, the art pages and hints `draw` needs, and install a PyTorch build
-       for the B300 (`training/README.md`, "Tested B300 setup"). Manga109 pages stay on
-       the pod and are deleted afterwards.
-    3. Draw a few million blocks **into a new folder** (drawing version 2: the 100,000
-       old ones still load in training, with the faults fixed above). 3 million is about
-       2.5 hours at the RTX 3060 machine's rate; on the pod it depends on the cores.
-    4. Run `python -m training.ocr benchmark`, show the user speed, memory and power per
-       batch size, and pick the batch together.
-    5. Full training run in `tmux`; copy finished checkpoints to `/workspace`.
-    6. Compare with MangaOCR on the 200 test pages (3.6 %) and on the hard text (26.6 %).
+  - **Done (2027-01-01): the full run on a B300. It beats MangaOCR on both targets:** 1.99 %
+    character errors against 3.59 % on the 200 test pages, 11.4 % against 26.6 % on the hard
+    text. Model, readings and scoring scripts: `../image-translator-runs/ocr-full-1/`; details:
+    `docs/features/ocr-model-training.md`, "Full run".
+  - **Next, for the user to decide:** put it in the app (an ONNX export and an OCR provider,
+    MangaOCR kept as the other choice; speed on a CPU is not measured). Optional before that:
+    look at the blocks it still gets wrong (messy handwriting; some labels may be wrong).
   - **4090 pod stopped (2026-12-31).** Its logs, QA scripts and hard-text scores are backed
     up in `/workspace/image-translator-backup/2026-12-31-ocr-tests/`.
   - **Power (user asked for 1,100 W):** code can't raise power; it only keeps the GPU busy.
@@ -579,6 +571,13 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2027-01-01 — Full OCR run beats MangaOCR (D13)
+
+- B300 pod (36 CPU threads, torch 2.16): 3 million blocks drawn in 12.5 minutes, batch sizes
+  measured, batch 512 and learning rate 8e-4 agreed with the user, 40,000 steps in 1 h 34 min.
+- Character errors, ours against MangaOCR: test pages 1.99 / 3.59 %, hard text 11.4 / 26.6 %,
+  validation 1.03 / 2.62 %. No code changed; the 124 OCR training tests passed on the pod.
 
 ### 2026-12-31 — OCR fixes, B300 batches, hard text scored (D13)
 
