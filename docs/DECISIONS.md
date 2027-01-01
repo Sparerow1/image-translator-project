@@ -40,10 +40,11 @@ custom training" for OCR.
   approached by keeping the GPU busy.
 - **Result (2027-01-01):** 1.99 % on the 200 test pages (MangaOCR 3.59 %) and 11.4 % on the
   hard text (MangaOCR 26.6 %). Details: `docs/features/ocr-model-training.md`, "Full run".
-  Putting it in the app is not decided yet (user).
+- **Our model is the app's default OCR (user, 2027-01-01)**, ahead of MangaOCR, which stays
+  as the other choice. Not built yet: the app uses MangaOCR until the provider is added.
 - **Hard-text target measured (2026-12-31):** MangaOCR 26.6 % on the user's 239 checked
   hard blocks; ours must not do worse.
-- Weights would fall under D12 (non-commercial). MangaOCR stays the app's only engine until then.
+- The weights fall under D12 (non-commercial).
 - Background: `docs/spikes/2026-12-27-ocr-model-plan.md`.
 
 ---

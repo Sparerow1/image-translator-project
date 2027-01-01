@@ -37,7 +37,8 @@ a dated session-log entry) and add or update the entry in
 Our own OCR model (D13) is trained and beats MangaOCR: 1.99 % against 3.59 % on the 200
 test pages, 11.4 % against 26.6 % on the hard text. Weights: `../image-translator-runs/ocr-full-1/`.
 
-1. Ask the user whether to put it in the app (ONNX export, OCR provider, CPU speed).
+1. Put it in the app as the **default OCR, ahead of MangaOCR** (decided by the user, not built
+   yet): ONNX export, OCR provider, default setting, CPU speed. MangaOCR stays selectable.
 2. Optional: look at what it still misreads (messy handwriting, possibly wrong labels).
 
 Update or remove this list when a step is done.

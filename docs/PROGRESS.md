@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2027-01-01 (full OCR run done, beats MangaOCR; before that: OCR fixes before the full run, B300 batch planning, hard-text scored; before that: OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2027-01-01 (our OCR model chosen as the default, app work next; before that: full OCR run done, beats MangaOCR; before that: OCR fixes before the full run, B300 batch planning, hard-text scored; before that: OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Done (2026-12-27): new ResNet-34 and RegNetX-3.2GF trained and compared.
   Inksight 4 stays the model; both are archived (user).** Results:
@@ -56,9 +56,11 @@ decided lives in `docs/DECISIONS.md`.
   - **Pod backed up** to `/workspace/image-translator-backup/2027-01-01-ocr-full-1/` (20 GB,
     checksums verified): checkpoints, the 3 million drawn blocks, real blocks, text, fonts, code,
     scripts and logs. `README.txt` there says how to restore.
-  - **Next, for the user to decide:** put it in the app (an ONNX export and an OCR provider,
-    MangaOCR kept as the other choice; speed on a CPU is not measured). Optional before that:
-    look at the blocks it still gets wrong (messy handwriting; some labels may be wrong).
+  - **Decided (2027-01-01, user): our OCR model is the app's default, ahead of MangaOCR.**
+    **Not built yet:** the code still loads MangaOCR. Next: export to ONNX and check that its
+    readings match `best.pt`, add an OCR provider and registry entry, make it the default with
+    MangaOCR as the other choice, measure its speed on a CPU. Then tests, QA, docs.
+    Optional: look at the blocks it still gets wrong (messy handwriting, possibly wrong labels).
   - **4090 pod stopped (2026-12-31).** Its logs, QA scripts and hard-text scores are backed
     up in `/workspace/image-translator-backup/2026-12-31-ocr-tests/`.
   - **Power (user asked for 1,100 W):** code can't raise power; it only keeps the GPU busy.
@@ -582,6 +584,8 @@ them were moved to `../image-translator-archive/training/`, which has since been
   measured, batch 512 and learning rate 8e-4 agreed with the user, 40,000 steps in 1 h 34 min.
 - Character errors, ours against MangaOCR: test pages 1.99 / 3.59 %, hard text 11.4 / 26.6 %,
   validation 1.03 / 2.62 %. No code changed; the 124 OCR training tests passed on the pod.
+- The user made our model the default over MangaOCR. Only recorded so far; the app's code
+  still uses MangaOCR.
 
 ### 2026-12-31 — OCR fixes, B300 batches, hard text scored (D13)
 
