@@ -90,4 +90,5 @@ after a cut at any byte, and both commands on a tiny export with a fake reader.
 
 ## Status
 
-Label cleaning and drawn blocks are done. Next: the model and a small trial.
+Done. The full run (2027-01-01) used 3 million blocks of drawing version 2; they were only on
+the pod and can be drawn again with `--count 3000000` and seed 0.

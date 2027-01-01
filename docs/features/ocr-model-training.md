@@ -3,7 +3,8 @@
 ## What it does
 
 Trains our own OCR network on real Manga109 blocks and drawn ones
-(`docs/features/ocr-training-data.md`). A developer tool: the app still uses MangaOCR only.
+(`docs/features/ocr-training-data.md`). A developer tool: the app still uses MangaOCR only, though our
+model now reads better (see "Full run").
 
 ```bash
 python -m training.ocr crops --split val      # real blocks → ~/datasets/manga109-ocr/crops-val
@@ -70,6 +71,56 @@ the 3,512 characters of the text collection. Each reading comes with a confidenc
 - In training, the batch norms still see the padding; only reading is fully independent
   of it.
 - Checkpoints made before 2026-12-31 (trial 1) are refused: the input changed.
+
+## Full run (2027-01-01): beats MangaOCR
+
+`../image-translator-runs/ocr-full-1/` (weights, readings, scoring scripts): 40,000 steps of
+512 blocks on a B300, learning rate 8e-4, half real blocks (126,459) and half drawn (3 million,
+drawing version 2). 1 h 34 min. The last checkpoint is the best.
+
+Character errors:
+
+| | Blocks scored | Ours | MangaOCR |
+|---|---|---|---|
+| **200 test pages** (never used in training) | 1,592 | **1.99 %** | 3.59 % |
+| **Hard text** (the user's checked answers) | 239 | **11.4 %** | 26.6 % |
+| All validation blocks | 16,634 | 1.03 % | 2.62 % |
+
+- Blocks without any error: 89.3 % against 82.9 % (test), 59 % against 48 % (hard text),
+  93.6 % against 87.1 % (validation).
+- The lead is larger than chance (95 % range over blocks): 1.1-2.1 points on the test pages,
+  10-20 on the hard text.
+- Ahead on each of the 11 test and 11 validation books. Closest: TetsuSan, 0.7 % against 0.8 %.
+- Hard text by kind (ours / MangaOCR): handwriting 21.4 / 41.6 %, titles 10.6 / 33.2 %, white on
+  dark 17.6 / 29.4 %, over art 2.1 / 3.2 % (7 blocks), labelled hard blocks 7.1 / 19.8 %.
+- **Still weak:** messy handwriting, where it can also invent text.
+- **Characters it can't write** are rare: 4 of 18,916 on the test pages, 15 of 3,348 in the hard
+  text (12 of them `〇`, then 螢).
+- **Confidence works:** the 3.1 % of validation blocks under 0.9 have 20 % errors, the rest 0.5 %.
+- MangaOCR's readings are the earlier ones, not read again. Test crops use the same boxes.
+
+Errors on 3,905 validation blocks while training:
+
+| Step | 2,000 | 6,000 | 10,000 | 20,000 | 30,000 | 32,000 | 40,000 |
+|---|---|---|---|---|---|---|---|
+| Errors | 5.58 % | 2.35 % | 1.89 % | 1.30 % | 1.18 % | 1.06 % | 1.04 % |
+
+Level from step 32,000 on, with the learning rate close to zero.
+
+### B300 settings (measured, torch 2.16 + CUDA 13.2)
+
+| Average batch | Steps/s | Power | GPU memory |
+|---|---|---|---|
+| 256 | 14.36 | 621 W | 15 GB |
+| **512** | **7.62** | 660 W | 28 GB |
+| 1,024 | 3.70 | 677 W | 57 GB |
+| 2,048 | 1.73 | 667 W | 116 GB |
+| 3,072 | 1.09 | 662 W | 183 GB |
+
+- About 3,300-3,900 blocks/s at any size. Compare steps/s times the average batch: the
+  benchmark's own `blocks_per_s` depends on how many blocks its 32 batches happen to hold.
+- `--workers 34` on a pod allowing about 36 CPU threads kept up (7.37 steps/s with loading).
+- Drawing 3 million blocks took 12.5 minutes with `--workers 36`: about 4,000 a second, 18 GB.
 
 ## Trial 1 (2026-12-30)
 
