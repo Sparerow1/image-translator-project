@@ -517,3 +517,37 @@ def test_opening_other_pages_ends_the_review_display(paused_review, make_image):
     assert window.review_panel._list.count() == 0
     window._on_review_applied(0, "x", "x")   # nothing to apply it to
     assert window._state.pages[0].translated[0].translation.text == "[en] テスト"
+
+
+def test_clicking_texts_up_and_down_the_review_list_opens_each_one(qtbot, window, make_image,
+                                                                  tmp_path, fake_registry):
+    from image_translator.models.enums import Stage
+    from image_translator.providers.detection import FakeDetector
+
+    registry, _ = fake_registry
+    registry.register(Stage.DETECTION, "four", lambda c: FakeDetector(region_count=4))
+    window._config.models.detector = "four"
+    window._config.review_before_render = True
+    window.set_output_dir(tmp_path)
+    window.open_image(make_image())
+    window.start_translation(target_lang="en")
+    qtbot.waitUntil(lambda: window.continue_btn.isEnabled(), timeout=15_000)
+    panel = window.review_panel
+    for row in (3, 1, 2, 0):
+        panel._list.setCurrentRow(row)
+        assert panel.current_region_id() == row
+        assert [i for i, item in window.canvas._items.items() if item.isSelected()] == [row]
+
+
+def test_translating_again_during_review_drops_the_paused_job(qtbot, paused_review, tmp_path):
+    window = paused_review
+    old_thread, old_state = window._thread, window._state
+    window.start_translation(target_lang="en")
+    assert not window.continue_btn.isEnabled() and old_thread.isFinished()
+    assert _rows(window.job_queue) == ["p1.png", "p2.png", "p3.png"]
+    qtbot.waitUntil(lambda: window.continue_btn.isEnabled(), timeout=15_000)
+    assert window._state is not old_state
+    window._on_continue()
+    qtbot.waitUntil(lambda: window.last_job_finished, timeout=15_000)
+    assert old_state.result is None   # the dropped job never went on
+    assert window._state.result is window._result

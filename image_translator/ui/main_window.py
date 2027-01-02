@@ -177,6 +177,7 @@ class MainWindow(QMainWindow):
             return
         if target_lang is not None:
             self.set_target_lang(target_lang)
+        self._end_paused_job()
         self.last_job_finished = False
         self.last_error = None
         self._reviewing = False
@@ -220,6 +221,15 @@ class MainWindow(QMainWindow):
         if self._orchestrator_factory is not None:
             return self._orchestrator_factory(job)
         return self._service.create_orchestrator(job)
+
+    def _end_paused_job(self) -> None:
+        """Drop an earlier job that waits for review: Continue must not resume it any more."""
+        self.continue_btn.setEnabled(False)
+        if self._thread is not None and self._worker is not None:
+            self.resume_requested.disconnect(self._worker.resume)
+            self._thread.quit()
+            self._thread.wait()
+            self._thread = self._worker = None
 
     def _start_worker(self, orchestrator: PipelineOrchestrator, state: JobState, *,
                       review: bool) -> None:

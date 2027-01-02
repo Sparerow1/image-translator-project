@@ -62,7 +62,6 @@ class JobState:
     result: JobResult | None = None
 
 
-# Ordered stage list used to compute progress percentages.
 UNSURE_OCR = 0.9
 """Readings less certain than this are flagged for review.
 
@@ -70,6 +69,7 @@ On the 200 test pages that is 4.5 % of Inksight OCR's readings, and 79 % of thos
 (``docs/features/ocr.md``). MangaOCR reports no confidence, so its readings never are.
 """
 
+# Ordered stage list used to compute progress percentages.
 _STAGES = ["detect", "crop", "ocr", "translate", "restore", "typeset", "export"]
 
 

@@ -118,6 +118,7 @@ class ImageCanvas(QGraphicsView):
     def select_region(self, region_id: int) -> None:
         item = self._items.get(region_id)
         if item is not None and not item.isSelected():
+            self._scene.clearSelection()
             item.setSelected(True)
 
     def set_region_kind(self, region_id: int, kind: RegionKind) -> None:
