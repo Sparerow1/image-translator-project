@@ -1,8 +1,8 @@
 # Third-party models
 
 image-translator's code is MIT-licensed. It uses pre-trained models made by other
-people. **No model weights are included in this repository or in any release
-package.** The app downloads each model the first time it is needed, directly
+people, and two of our own. **No model weights are included in this repository, and a release
+package includes only our own.** The app downloads each of the others the first time it is needed, directly
 from the original publisher. It verifies every file against a pinned SHA-256
 checksum before use, and stores it in the per-user model cache:
 
@@ -46,27 +46,28 @@ with our own code (see `docs/DECISIONS.md` D3).
 Note: IOPaint is archived on GitHub. If the file above ever disappears, the
 original Hugging Face checkpoint can be converted instead.
 
-## MangaOCR (OCR, default)
+## MangaOCR (OCR, used when Inksight OCR isn't installed)
 
 Installed through the `manga-ocr` Python package (`[ocr-manga]` extra), which
 downloads its own weights from Hugging Face on first use.
 Source: [kha-white/manga-ocr](https://github.com/kha-white/manga-ocr)
 (Apache-2.0). Trained on Manga109-s and synthetic data.
 
-## Inksight 4 (our own detector, optional)
+## Our own models: Inksight OCR (default) and Inksight 4 (detector, optional)
 
-Not a third-party model, listed here for completeness: trained by this project
-on Manga109, starting from torchvision's ImageNet ResNet-34 weights (BSD). It is
-**included in the release package** and not published separately. Without the package,
-the app offers it only when `det-v4-round06.onnx` is in the model cache under `detection/`.
+Not third-party models, listed here for completeness: trained by this project
+on Manga109, starting from torchvision's ImageNet ResNet-34 weights (BSD). They are
+**included in the release package** and not published separately. Without the package, the
+app uses them only when their files are in the model cache: `ocr/inksight-ocr-1.onnx` and
+`detection/det-v4-round06.onnx`.
 
 **License: non-commercial / research use only (CC BY-NC 4.0)**, not MIT. See
 [LICENSE](LICENSE), Part 2.
 
-## Text used to train our own OCR model (in progress)
+### Text used to train Inksight OCR
 
-Not in this repository or the app. Sentences from these sources are drawn as pictures to
-train an OCR model that is not released yet:
+Sentences from these sources were drawn as pictures to train it. The texts themselves are
+not in this repository or the app:
 
 - [Aozora Bunko](https://www.aozora.gr.jp/), works out of copyright, in the cleaned copy
   [globis-university/aozorabunko-clean](https://huggingface.co/datasets/globis-university/aozorabunko-clean)

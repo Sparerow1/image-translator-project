@@ -41,9 +41,10 @@ Part 2. Inksight model weights
 Copyright (c) 2026 Sparerow1
 
 "Inksight model weights" means the trained weights of the Inksight text
-detectors made by this project (including Inksight 4, file
-"det-v4-round06.onnx"), in any file format, wherever they are obtained,
-including when they are packaged with the application.
+detectors and text readers made by this project (including Inksight 4, file
+"det-v4-round06.onnx", and Inksight OCR, file "inksight-ocr-1.onnx"), in any
+file format, wherever they are obtained, including when they are packaged with
+the application.
 
 The Inksight model weights are for NON-COMMERCIAL AND RESEARCH USE ONLY. They
 are licensed under the Creative Commons Attribution-NonCommercial 4.0
