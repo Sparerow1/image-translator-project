@@ -16,6 +16,7 @@ from PIL import Image
 from image_translator.errors import ModelLoadError, ProviderUnavailableError
 from image_translator.providers.restoration import (
     LaMaMangaRestorer,
+    fill_plain,
     grow_mask,
     plan_crops,
 )
@@ -72,6 +73,91 @@ def test_plan_crops_does_not_snowball_diagonal_neighbours():
     mask[40:100, 40:100] = 255
     mask[130:190, 130:190] = 255
     assert len(plan_crops(mask, margin=20)) == 2
+
+
+# --- fill_plain -----------------------------------------------------------------
+BUBBLE = 250   # not quite white, like a scan
+
+
+def _bubble(text=((60, 40, 70, 90), (80, 40, 90, 90)), edge=10):
+    """A noisy page with a flat bubble whose black outline is ``edge`` px around the text."""
+    rgb = np.asarray(_page(200, 150)).copy()
+    mask = np.zeros((150, 200), np.uint8)
+    left, top = min(b[0] for b in text) - edge, min(b[1] for b in text) - edge
+    right, bottom = max(b[2] for b in text) + edge, max(b[3] for b in text) + edge
+    rgb[top - 2:bottom + 2, left - 2:right + 2] = 0
+    rgb[top:bottom, left:right] = BUBBLE
+    for x0, y0, x1, y1 in text:
+        rgb[y0 - 1:y1 + 1, x0 - 1:x1 + 1] = 200   # soft edge, outside the mask
+        rgb[y0:y1, x0:x1] = 0
+        mask[y0:y1, x0:x1] = 255
+    return rgb, mask, np.s_[top:bottom, left:right]
+
+
+@pytest.mark.parametrize("edge", [30, 10])   # far from the outline, and too close for 11 px
+def test_text_in_a_flat_bubble_is_painted_over(edge):
+    rgb, mask, inside = _bubble(edge=edge)
+    before = rgb.copy()
+    left = fill_plain(rgb, mask)
+    assert not left.any()
+    assert (rgb[inside] == BUBBLE).all()   # letters and their soft edges
+    outside = np.ones(mask.shape, bool)
+    outside[inside] = False
+    assert np.array_equal(rgb[outside], before[outside])
+
+
+def test_only_the_text_near_art_is_left_for_the_model():
+    rgb, mask, _ = _bubble(text=((50, 40, 60, 90), (80, 40, 90, 90)), edge=30)
+    rgb[15:115, 93:95] = 0   # a line of the drawing 3 px from the right column
+    before = rgb.copy()
+    left = fill_plain(rgb, mask)
+    assert not left[:, :75].any() and np.array_equal(left[:, 75:], mask[:, 75:])
+    assert np.array_equal(rgb[:, 78:], before[:, 78:])
+
+
+def test_text_the_mask_covers_only_in_part_is_not_filled():
+    rgb, mask, _ = _bubble(edge=30)
+    mask[65:] = 0   # the lower half of both letters was missed
+    before = rgb.copy()
+    assert np.array_equal(fill_plain(rgb, mask), mask)
+    assert np.array_equal(rgb, before)
+
+
+@pytest.mark.parametrize(("step", "filled"), [(16, True), (17, False)])
+def test_plain_tolerance_is_the_largest_difference_around_the_text(step, filled):
+    rgb = np.full((60, 60, 3), 100, np.uint8)
+    mask = np.zeros((60, 60), np.uint8)
+    mask[28:32, 28:32] = 255
+    rgb[:, 10:12] = 100 + step   # one faint line...
+    rgb[10:12] = 100 + step
+    for margin in (11, 8, 6, 5):   # ...through the ring of every margin
+        rgb[30, 28 - margin - 2] = 100 + step
+    assert fill_plain(rgb, mask).any() != filled
+
+
+def test_text_filling_the_whole_image_has_nothing_around_it():
+    rgb, mask = np.zeros((9, 9, 3), np.uint8), np.full((9, 9), 255, np.uint8)
+    assert fill_plain(rgb, mask).all()
+
+
+def test_plain_text_needs_no_model_and_the_page_given_stays_unchanged(monkeypatch):
+    restorer = LaMaMangaRestorer()
+    monkeypatch.setattr(restorer, "_load", lambda: pytest.fail("loaded the model"))
+    rgb, mask, inside = _bubble()
+    page = Image.fromarray(rgb)
+    out = np.asarray(restorer.inpaint(page, Image.fromarray(mask)))
+    assert (out[inside] == BUBBLE).all()
+    assert np.array_equal(np.asarray(page), rgb)
+
+
+def test_plain_text_is_filled_and_only_the_rest_goes_to_the_model(monkeypatch):
+    restorer, model = _restorer(monkeypatch, crop_margin_px=5)
+    rgb, mask, inside = _bubble()
+    mask[120:125, 170:175] = 255   # text on the noisy art
+    out = np.asarray(restorer.inpaint(Image.fromarray(rgb), Image.fromarray(mask)))
+    assert (out[inside] == BUBBLE).all() and (out[122, 172] == 128).all()
+    (shape, *_), = model.calls
+    assert max(shape[2:]) < 50
 
 
 # --- LaMaMangaRestorer with a fake model ----------------------------------------------
@@ -148,7 +234,7 @@ def test_overlapping_crops_read_the_page_filled_so_far(monkeypatch):
     # Two holes whose crops overlap at a corner but are too far apart to merge:
     # the second crop must see the first hole already filled (grey), not text.
     restorer, _ = _restorer(monkeypatch, mask_dilate_px=0, mask_blur_px=0,
-                            crop_margin_px=20)
+                            crop_margin_px=20, plain_tolerance=-1)   # the page is flat
     seen: list[torch.Tensor] = []
 
     def _record(image, mask):

@@ -118,6 +118,53 @@ def feather_alpha(inner: np.ndarray, outer: np.ndarray, blur_px: int) -> np.ndar
     return np.where(outer > 0, alpha, 0.0).astype(np.float32)
 
 
+PLAIN_MARGINS_PX = (11, 8, 6, 5)
+"""How far :func:`fill_plain` grows the text, widest first."""
+_RING_PX = 3
+
+
+def fill_plain(rgb: np.ndarray, mask: np.ndarray, tolerance: int = 16) -> np.ndarray:
+    """Paint over the text that stands on one flat colour, such as a white bubble.
+
+    Each patch of text, grown by a few pixels, is filled with the median colour of a thin
+    ring around it if the whole ring has nearly that colour. A wide margin joins the letters
+    of a bubble and covers their soft edges; what fails there, mostly because the bubble's
+    outline is close, is tried again with narrower margins. Letters the mask missed in part
+    show up in the ring, so they are not filled.
+
+    Args:
+        rgb: ``uint8`` ``(H, W, 3)`` page, changed in place.
+        mask: ``uint8`` ``(H, W)`` text mask, >0 = text, not grown.
+        tolerance: Largest difference from the ring's colour (0..255) in any channel. Below
+            0 nothing is filled.
+
+    Returns:
+        ``mask`` without the text that was painted over.
+    """
+    import cv2
+
+    left = mask.copy()
+    if tolerance < 0:
+        return left
+    for margin in PLAIN_MARGINS_PX:
+        grown = grow_mask(left, margin)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(grown, connectivity=8)
+        for i in range(1, count):
+            x, y, w, h = (int(v) for v in stats[i, :4])
+            area = np.s_[max(0, y - _RING_PX):y + h + _RING_PX,
+                         max(0, x - _RING_PX):x + w + _RING_PX]
+            patch = labels[area] == i
+            ring = (grow_mask(patch.astype(np.uint8), _RING_PX) > 0) & (grown[area] == 0)
+            around = rgb[area][ring].astype(np.int16)
+            if not len(around):
+                continue
+            colour = np.median(around, axis=0).round().astype(np.int16)
+            if np.abs(around - colour).max() <= tolerance:
+                rgb[area][patch] = colour
+                left[area][patch] = 0
+    return left
+
+
 class LaMaMangaRestorer:
     """Anime-manga big-LaMa inpainter (default restorer, id ``lama_manga``).
 
@@ -125,6 +172,9 @@ class LaMaMangaRestorer:
     CPU-only machine stays at a few seconds per page (whole-page big-LaMa on
     CPU took ~22 s in the 2026-12-11 spike). Steps for one page:
 
+    0. Paint over the text on flat colours (:func:`fill_plain`): faster than the
+       model, and cleaner, as the model sometimes leaves smudges or invents lines
+       there. The other steps are for the rest; without any, the model isn't loaded.
     1. Grow the mask by ``mask_dilate_px`` so anti-aliased letter edges are
        covered (the mask builder deliberately doesn't dilate).
     2. :func:`plan_crops` with ``crop_margin_px`` of context. Crops are
@@ -147,13 +197,15 @@ class LaMaMangaRestorer:
 
     def __init__(self, *, device: str = "cpu", mask_dilate_px: int = 8,
                  mask_blur_px: int = 3, inpaint_size: int = 1024,
-                 crop_margin_px: int = 64, allow_download: bool = True,
-                 cache_root: Path | None = None, opener: Opener | None = None) -> None:
+                 crop_margin_px: int = 64, plain_tolerance: int = 16,
+                 allow_download: bool = True, cache_root: Path | None = None,
+                 opener: Opener | None = None) -> None:
         self.device = device
         self.mask_dilate_px = mask_dilate_px
         self.mask_blur_px = mask_blur_px
         self.inpaint_size = inpaint_size
         self.crop_margin_px = crop_margin_px
+        self.plain_tolerance = plain_tolerance
         self.allow_download = allow_download
         self.cache_root = cache_root
         self._opener = opener
@@ -217,18 +269,18 @@ class LaMaMangaRestorer:
         return cv2.resize(out, (width, height), interpolation=cv2.INTER_CUBIC)
 
     def inpaint(self, image: Image, mask: Image) -> Image:
-        """Return ``image`` with the masked text redrawn by big-LaMa."""
+        """Return ``image`` with the masked text painted over or redrawn by big-LaMa."""
         from PIL import Image as PILImage
 
-        source = np.asarray(image.convert("RGB"))
-        raw = np.asarray(mask.convert("L"))
+        source = np.array(image.convert("RGB"))
+        raw = fill_plain(source, np.asarray(mask.convert("L")), self.plain_tolerance)
         # ``inner`` is fully replaced; the model also redraws an extra
         # ``mask_blur_px`` band (``outer``) that is blended for a soft seam.
         inner = grow_mask(raw, self.mask_dilate_px)
         outer = grow_mask(raw, self.mask_dilate_px + max(0, self.mask_blur_px))
         crops = plan_crops(outer, margin=self.crop_margin_px)
         if not crops:
-            return image.convert("RGB")
+            return PILImage.fromarray(source)
 
         with self._lock:
             if self._model is None:
