@@ -9,12 +9,14 @@ Usage (from the repo root)::
     python -m training.ocr crops [--split train] [--data DIR] [--out DIR]
     python -m training.ocr train --run DIR [--steps N] [--batch-size N]
     python -m training.ocr benchmark [--batch-sizes N ...] [--from-loader]
+    python -m training.ocr export --run DIR --onnx FILE [--blocks N]
 
 ``read`` lets MangaOCR read every block (only to find odd labels), ``clean``
 writes ``<split>.jsonl`` and ``<split>-summary.json``. ``corpus`` collects the text for
 drawn blocks into ``corpus.json`` and ``draw`` draws them. ``crops`` cuts the kept real
 blocks out of their pages into ``crops-<split>/``, and ``train`` trains the network on both.
-``benchmark`` measures speed, GPU memory and power per batch size.
+``benchmark`` measures speed, GPU memory and power per batch size. ``export`` writes a run's
+best network as the ONNX file the app loads, and checks its readings on validation blocks.
 ``--data`` is the detector export; ``--out`` defaults to ``~/datasets/manga109-ocr``: keep both
 outside the repo and outside OneDrive (D9).
 """
@@ -74,6 +76,10 @@ def _parser() -> argparse.ArgumentParser:
     speed.add_argument("--seconds", type=float, default=20, help="timed part per batch size")
     speed.add_argument("--from-loader", action="store_true",
                        help="new blocks all the time, as in training: can the CPU keep up?")
+    export = commands.add_parser("export", help="write the app's ONNX file")
+    export.add_argument("--run", type=Path, required=True, help="run folder with best.pt")
+    export.add_argument("--onnx", type=Path, required=True, help="file to write")
+    export.add_argument("--blocks", type=int, default=300, help="validation blocks to check")
     for command in (trainer, speed):
         command.add_argument("--drawn", type=Path, nargs="*",
                              help="drawn pack folders (default: <out>/synthetic)")
@@ -88,7 +94,7 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--device", default="cuda",
                              help="cuda (the NVIDIA GPU; fails if there is none), cuda:1 or cpu")
         command.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
-    for command in (crops, trainer, speed):
+    for command in (crops, trainer, speed, export):
         command.add_argument("--out", type=Path, default=DEFAULT_OUT)
     for command in (corpus, draw):
         command.add_argument("--out", type=Path, default=DEFAULT_OUT,
@@ -185,10 +191,30 @@ def _benchmark(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export(args: argparse.Namespace) -> int:
+    from .dataset.packs import PackSet
+    from .model.onnx_export import check_onnx, export_onnx
+    from .train.data import cut
+    from .train.loop import load_model, validation_blocks
+
+    model, vocab = load_model(args.run / "best.pt")
+    export_onnx(model, vocab, args.onnx)
+    packs = PackSet([args.out / "crops-val"])
+    blocks = [cut(packs.image(i), packs.boxes[i]) for i in validation_blocks(packs, args.blocks)]
+    worst = check_onnx(model, vocab, args.onnx, blocks)
+    print(f"{args.onnx}: same text on {len(blocks)} blocks, confidence within {worst:.6f}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command. Returns the process exit code."""
     args = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if args.command == "export":
+        if not (args.run / "best.pt").is_file():
+            print(f"No file at {args.run / 'best.pt'}", file=sys.stderr)
+            return 1
+        return _export(args)
     if args.command in ("crops", "train", "benchmark"):
         needed = ([args.out / f"{args.split}.jsonl"] if args.command == "crops"
                   else [args.out / "corpus.json"])

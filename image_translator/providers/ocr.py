@@ -1,8 +1,7 @@
-"""OCR providers (upstream MangaOCR + a deterministic fake).
+"""OCR providers: our own Inksight OCR (default), MangaOCR and a deterministic fake.
 
-MangaOCR (Manga109-s pretrained) is the only real recognizer: it reads
-vertical and horizontal Japanese manga text natively. It lazy-loads its
-weights on first call.
+Both real recognizers read vertical and horizontal Japanese manga text natively
+and load their weights on the first call.
 """
 
 from __future__ import annotations
@@ -10,9 +9,14 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from pathlib import Path
 
-from ..errors import ProviderUnavailableError
+import numpy as np
+
+from ..errors import ModelLoadError, ProviderUnavailableError
 from ..models.regions import OCRResult, RegionCrop
+from .ocr_net import Vocab, pad, prepare
+from .weights import INKSIGHT_OCR_ONNX, ensure_weights, is_cached
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +48,67 @@ def _ocr_result(text: str, *, confidence: float, stripped_furigana: int = 0) -> 
     )
 
 
+class InksightOCRProvider:
+    """Inksight OCR, our own model (default), run with ONNX Runtime on the CPU.
+
+    It makes about half of MangaOCR's errors (``docs/features/ocr-model-training.md``,
+    "Full run") and says how sure it is of each text.
+
+    The weights are not published yet, so :meth:`recognize` raises
+    :class:`ModelLoadError` unless the file is in the model cache or the release
+    package; the pipeline then falls back to MangaOCR.
+    """
+
+    model_id = "inksight_ocr"
+    handles_vertical = True
+    weights = INKSIGHT_OCR_ONNX
+
+    def __init__(self, *, device: str = "cpu", cache_root: Path | None = None) -> None:
+        self.device = device  # unused (runs on CPU), kept for factory uniformity
+        self.cache_root = cache_root
+        self._session = None
+        self._vocab = Vocab("")
+
+    @classmethod
+    def is_installed(cls, cache_root: Path | None = None) -> bool:
+        """Whether the weights file is there (size check only)."""
+        return is_cached(cls.weights, cache_root)
+
+    def _ensure_loaded(self) -> None:
+        if self._session is not None:
+            return
+        try:
+            import onnxruntime
+        except ImportError as exc:
+            raise ProviderUnavailableError(
+                "Inksight OCR requires the 'onnxruntime' package. "
+                "Install 'image-translator[ocr]'.") from exc
+        path = ensure_weights(self.weights, cache_root=self.cache_root)
+        try:
+            session = onnxruntime.InferenceSession(str(path),
+                                                   providers=["CPUExecutionProvider"])
+            self._vocab = Vocab(session.get_modelmeta().custom_metadata_map["characters"])
+        except Exception as exc:  # noqa: BLE001 - ONNX Runtime's errors share no base class
+            raise ModelLoadError(f"Could not load Inksight OCR from {path}: {exc}") from exc
+        self._session = session
+
+    def recognize(self, crop: RegionCrop) -> OCRResult:
+        """Read one crop.
+
+        Raises:
+            ModelLoadError: The weights file is missing, is the wrong file, or
+                can't be loaded.
+            ProviderUnavailableError: ONNX Runtime is not installed.
+        """
+        self._ensure_loaded()
+        block = pad(prepare(np.asarray(crop.image.convert("L"))))
+        tokens, chances = self._session.run(None, {"block": block[None, None]})
+        return _ocr_result(self._vocab.decode(tokens.tolist()),
+                           confidence=float(np.exp(chances.mean())))
+
+
 class MangaOCRProvider:
-    """kha-white MangaOCR (default; Manga109-s pretrained).
+    """kha-white MangaOCR (Manga109-s pretrained), the fallback for Inksight OCR.
 
     Reads vertical and horizontal manga text natively, so crops must **not** be
     pre-rotated (``handles_vertical = True``).

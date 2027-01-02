@@ -32,6 +32,9 @@ local-llm = [
     "ollama>=0.3",
     "transformers>=4.40",
 ]
+ocr = [
+    "onnxruntime>=1.17",  # runs Inksight OCR
+]
 ocr-manga = [
     "manga-ocr>=0.1",
     "torch>=2.0,<2.16",
@@ -56,7 +59,7 @@ train = [
     "onnx>=1.16,<1.18",
 ]
 app-all = [
-    "image-translator[app,rag,cloud,ocr-manga]",
+    "image-translator[app,rag,cloud,ocr,ocr-manga]",
 ]
 dev = [
     "fonttools>=4.40",  # builds tiny test fonts (tests/conftest.py)

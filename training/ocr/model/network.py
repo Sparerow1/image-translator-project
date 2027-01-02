@@ -22,7 +22,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-STRIDE = 16
+from image_translator.providers.ocr_net import STRIDE
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,13 +44,13 @@ class Attention(nn.Module):
 
     def __init__(self, width: int, heads: int, dropout: float) -> None:
         super().__init__()
-        self.heads, self.dropout = heads, dropout
+        self.heads, self.size, self.dropout = heads, width // heads, dropout
         self.query = nn.Linear(width, width)
         self.key_value = nn.Linear(width, 2 * width)
         self.out = nn.Linear(width, width)
 
     def _split(self, x: torch.Tensor) -> torch.Tensor:
-        return x.unflatten(-1, (self.heads, -1)).transpose(1, 2)
+        return x.reshape(x.shape[0], -1, self.heads, self.size).transpose(1, 2)
 
     def keys(self, memory: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """The keys and values of ``memory``, to reuse for every written character."""

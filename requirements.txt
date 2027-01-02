@@ -2,7 +2,7 @@
 #
 # This mirrors the dependencies actually imported/used by the
 # `image_translator` package. It complements `pyproject.toml` (which groups
-# the same deps into optional extras: app, rag, cloud, local-llm, ocr-manga,
+# the same deps into optional extras: app, rag, cloud, local-llm, ocr, ocr-manga,
 # detect, restore, dev). Install with:
 #
 #     pip install -r requirements.txt
@@ -29,6 +29,7 @@ ollama>=0.3
 
 # --- OCR / models (upstream pre-trained) ---
 manga-ocr>=0.1
+onnxruntime>=1.17  # runs Inksight OCR
 torch>=2.0,<2.16  # 2.16 breaks the LaMa eraser (see pyproject.toml)
 transformers>=4.40
 

@@ -13,6 +13,7 @@ import torch
 from training.detection.dataset.export import PageRecord
 from training.ocr.dataset.crops import MARGIN, write_crops
 from training.ocr.dataset.packs import PackSet, PackWriter, read_pack
+from training.ocr.model import onnx_export
 from training.ocr.model.network import OcrConfig, OcrNetwork, grid_positions
 from training.ocr.model.reading import (
     BLOCK_COST,
@@ -504,3 +505,67 @@ def test_training_refuses_missing_packs_and_broken_numbers(tmp_path, monkeypatch
     with pytest.raises(FloatingPointError):
         loop.train(replace(config, run_dir=str(tmp_path / "nan")))
     assert not (tmp_path / "nan" / "last.pt").exists()
+
+
+# --- the app's ONNX file ----------------------------------------------------------------
+
+def test_the_exported_file_reads_like_the_network_in_the_app(tmp_path):
+    """Training, export and the app's provider together, on a network that learned two texts."""
+    from PIL import Image
+
+    from image_translator.models.regions import RegionCrop
+    from image_translator.providers.ocr import InksightOCRProvider
+    from image_translator.providers.weights import WeightSpec, sha256_of
+
+    loop.train(_shapes(tmp_path))
+    model, vocab = loop.load_model(tmp_path / "run/best.pt")
+    path = onnx_export.export_onnx(model, vocab, tmp_path / "cache/ocr/tiny.onnx")
+    rng = np.random.default_rng(0)
+    tall = np.full((40, 32), 255, np.uint8)
+    tall[2:38, 12:20] = 0
+    # Other shapes than the one it was exported with, and a text of the greatest length.
+    blocks = [tall, *(rng.integers(0, 256, size, np.uint8) for size in
+                      ((8, 8), (30, 90), (200, 40), (400, 500)))]
+    assert onnx_export.check_onnx(model, vocab, path, blocks) < 1e-3
+
+    provider = InksightOCRProvider(cache_root=tmp_path / "cache")
+    provider.weights = WeightSpec("Tiny", "tiny.onnx", "ocr", "", sha256_of(path),
+                                  path.stat().st_size)
+    result = provider.recognize(RegionCrop(0, Image.fromarray(tall).convert("RGB")))
+    want = read_blocks(model, vocab, [tall])[0]
+    assert result.text == want.text == "あい"
+    assert result.confidence == pytest.approx(want.confidence, abs=1e-3)
+
+
+def test_writing_stops_at_the_greatest_length(tmp_path):
+    vocab = Vocab("あい")
+    model = _tiny(len(vocab))
+    with torch.no_grad():   # Opposite letters: one always scores above 0, the end token's score.
+        model.letters.weight[:4] = 0
+        model.letters.weight[5] = -model.letters.weight[4]
+    path = onnx_export.export_onnx(model, vocab, tmp_path / "x.onnx")
+    block = np.full((40, 32), 200, np.uint8)
+    assert len(read_blocks(model, vocab, [block])[0].text) == TINY["max_length"]
+    onnx_export.check_onnx(model, vocab, path, [block])
+
+
+def test_a_file_that_reads_differently_is_refused(tmp_path):
+    vocab = Vocab("あい")
+    path = onnx_export.export_onnx(_tiny(len(vocab)), vocab, tmp_path / "x.onnx")
+    torch.manual_seed(1)
+    other = OcrNetwork(OcrConfig(vocab=len(vocab), dropout=0.0, **TINY)).eval()
+    with pytest.raises(onnx_export.OnnxCheckError, match="Block 0"):
+        onnx_export.check_onnx(other, vocab, path, [np.zeros((40, 32), np.uint8)])
+
+
+def test_export_from_the_command_line(tmp_path, capsys):
+    from training.ocr.__main__ import main
+
+    config = _shapes(tmp_path)
+    arguments = ["export", "--run", config.run_dir, "--onnx", str(tmp_path / "x.onnx"),
+                 "--out", str(tmp_path)]
+    assert main(arguments) == 1 and "best.pt" in capsys.readouterr().err
+    loop.train(replace(config, steps=2, round_steps=2))
+    (tmp_path / "val").rename(tmp_path / "crops-val")
+    assert main(arguments) == 0
+    assert "same text on 2 blocks" in capsys.readouterr().out

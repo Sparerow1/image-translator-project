@@ -99,6 +99,17 @@ DET_V4_ONNX = WeightSpec(
     size_bytes=89_840_884,
 )
 
+# Inksight OCR, our own text reader (docs/DECISIONS.md D13). Like Inksight 4: in the
+# release package, no URL.
+INKSIGHT_OCR_ONNX = WeightSpec(
+    name="Inksight OCR",
+    filename="inksight-ocr-1.onnx",
+    subdir="ocr",
+    url="",
+    sha256="9531b4417918b611b56963ef65ed214e77c9cfac946b9b2f6c96a844486c1300",
+    size_bytes=110_683_494,
+)
+
 # IOPaint's TorchScript export of the anime/manga fine-tuned big-LaMa
 # (Hugging Face dreMaz/AnimeMangaInpainting, MIT). Verified by the same spike.
 BIG_LAMA_MANGA = WeightSpec(

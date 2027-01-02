@@ -6,18 +6,14 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-import cv2
 import numpy as np
 import torch
 
+from image_translator.providers.ocr_net import prepare as prepare
+from image_translator.providers.ocr_net import prepared_size as prepared_size
+
 from .network import STRIDE, OcrNetwork
 from .vocab import END, PAD, START, Vocab
-
-ENLARGE = 2.0
-"""Page letters are only about 20 px high."""
-MAX_AREA = 384 * 384
-MAX_SIDE = 768
-MIN_SIDE = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,19 +22,6 @@ class Reading:
 
     text: str
     confidence: float
-
-
-def prepared_size(width: int, height: int) -> tuple[int, int]:
-    """Width and height a ``width`` x ``height`` block is resized to, keeping its shape."""
-    scale = min(ENLARGE, math.sqrt(MAX_AREA / (width * height)), MAX_SIDE / max(width, height))
-    return max(MIN_SIDE, round(width * scale)), max(MIN_SIDE, round(height * scale))
-
-
-def prepare(gray: np.ndarray) -> np.ndarray:
-    """Resize a grayscale block for the network."""
-    size = prepared_size(gray.shape[1], gray.shape[0])
-    shrink = size[0] * size[1] < gray.size
-    return cv2.resize(gray, size, interpolation=cv2.INTER_AREA if shrink else cv2.INTER_CUBIC)
 
 
 def _by_shape(sizes: np.ndarray, count: int) -> np.ndarray:
