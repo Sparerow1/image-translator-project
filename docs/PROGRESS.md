@@ -13,8 +13,8 @@ decided lives in `docs/DECISIONS.md`.
 
 - **Done (2027-01-02): uncertain OCR readings are flagged for review**, and the review covers
   every page. Details: `docs/features/ocr.md`, `docs/features/ui-and-review-editor.md`.
-- **Now: the restore stage.** Done (2027-01-02): plain bubbles are painted over without LaMa; 2.3 s
-  instead of 8.5 s per page on the CPU. Next, offered to the user: dark title badges (they turn into
+- **Restore stage: paused (user, 2027-01-02), to be continued later.** Done: plain bubbles are painted over without LaMa; 2.3 s
+  instead of 8.5 s per page on the CPU. Open for later: dark title badges (they turn into
   a smeared dark bar), then page numbers (partly erased). No custom model needed.
 - **Done (2026-12-27): new ResNet-34 and RegNetX-3.2GF trained and compared.
   Inksight 4 stays the model; both are archived (user).** Results:
