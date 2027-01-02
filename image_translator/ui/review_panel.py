@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QLabel,
@@ -27,6 +27,13 @@ from ..models.regions import TranslatedRegion
 from .fonts import font_for
 
 logger = logging.getLogger(__name__)
+
+
+def _reason_text(reason: str) -> str:
+    """A review reason (``"low_confidence: why"``) as shown to the user."""
+    kind, _, detail = reason.partition(": ")
+    kind = kind.replace("_", " ").capitalize()
+    return f"{kind}: {detail}" if detail else kind
 
 
 class ReviewPanel(QWidget):
@@ -48,6 +55,7 @@ class ReviewPanel(QWidget):
         layout.addWidget(self._list)
 
         self._status = QLabel("")
+        self._status.setTextFormat(Qt.TextFormat.PlainText)  # Reasons can quote a model.
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
 
@@ -73,15 +81,30 @@ class ReviewPanel(QWidget):
     def set_regions(self, regions: list[TranslatedRegion]) -> None:
         """Populate the panel from a page's translated regions."""
         self._regions = {r.region_id: r for r in regions}
-        self._list.clear()
+        with QSignalBlocker(self._list):  # Clearing selects each remaining row in turn.
+            self._list.clear()
+        self._on_list_changed(None, None)
         for region in regions:
-            flag = "⚠ " if region.needs_review else ""
-            label = f"{flag}#{region.region_id}: {region.translation.text[:24]}"
-            item = QListWidgetItem(label)
+            item = QListWidgetItem(self._label(region))
             item.setData(0x0100, region.region_id)  # Qt.UserRole
             self._list.addItem(item)
         if regions:
             self._list.setCurrentRow(0)
+
+    @staticmethod
+    def _label(region: TranslatedRegion) -> str:
+        flag = "⚠ " if region.needs_review else ""
+        return f"{flag}#{region.region_id}: {region.translation.text[:24]}"
+
+    def update_region(self, region: TranslatedRegion) -> None:
+        """Show the new state of a region already in the list."""
+        self._regions[region.region_id] = region
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            if item.data(0x0100) == region.region_id:
+                item.setText(self._label(region))
+        if region.region_id == self._current_id:
+            self._show_status(region)
 
     def select(self, region_id: int) -> None:
         """Select a region by id (e.g. from the canvas)."""
@@ -103,6 +126,8 @@ class ReviewPanel(QWidget):
         if current is None:
             self._current_id = None
             self._set_enabled(False)
+            for widget in (self._ocr_edit, self._translation_edit, self._status):
+                widget.clear()
             return
         region_id = current.data(0x0100)
         self._current_id = region_id
@@ -110,12 +135,18 @@ class ReviewPanel(QWidget):
         self._ocr_edit.setPlainText(region.ocr.text)
         self._translation_edit.setFont(font_for(region.target_lang, self.font()))
         self._translation_edit.setPlainText(region.translation.text)
-        self._sfx_box.setChecked(region.region.kind is RegionKind.SFX)
-        conf = region.translation.confidence
-        flag = " — flagged for review" if region.needs_review else ""
-        self._status.setText(f"Confidence: {conf:.2f}{flag}")
+        with QSignalBlocker(self._sfx_box):  # Only a click is the user's choice.
+            self._sfx_box.setChecked(region.region.kind is RegionKind.SFX)
+        self._show_status(region)
         self._set_enabled(True)
         self.region_picked.emit(region_id)
+
+    def _show_status(self, region: TranslatedRegion) -> None:
+        conf = region.translation.confidence
+        flag = ""
+        if region.needs_review:
+            flag = "\n".join([" — flagged for review", *map(_reason_text, region.review_reasons)])
+        self._status.setText(f"Confidence: {conf:.2f}{flag}")
 
     def _on_apply(self) -> None:
         if self._current_id is None:

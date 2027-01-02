@@ -435,3 +435,85 @@ def test_settings_page_review_choice_reflects_and_updates_config(qtbot, fake_key
 
     dialog._page_review.setCurrentText("on")
     assert dialog.updated_config().providers.page_review == "on"
+
+
+
+@pytest.fixture
+def paused_review(qtbot, window, make_image, tmp_path, monkeypatch):
+    """A three-page job paused for review; the OCR was unsure of box 1 on pages 2 and 3."""
+    from image_translator.models.regions import OCRResult
+    from image_translator.providers.ocr import FakeOCRProvider
+
+    sizes = [(200, 300), (210, 300), (220, 300)]   # tells the pages apart
+
+    def recognize(self, crop):
+        unsure = crop.region_id == 1 and crop.image.width > 172
+        return OCRResult(text="テスト", confidence=0.62 if unsure else 0.96)
+
+    monkeypatch.setattr(FakeOCRProvider, "recognize", recognize)
+    window._config.review_before_render = True
+    window.set_output_dir(tmp_path / "out")
+    window.open_images([make_image(f"p{i}.png", size) for i, size in enumerate(sizes, 1)])
+    window.start_translation(target_lang="en")
+    qtbot.waitUntil(lambda: window.continue_btn.isEnabled(), timeout=15_000)
+    return window
+
+
+def _rows(widget) -> list[str]:
+    return [widget.item(i).text() for i in range(widget.count())]
+
+
+def test_review_marks_unsure_readings_on_every_page_and_says_why(paused_review):
+    window, panel = paused_review, paused_review.review_panel
+    assert _rows(window.job_queue) == ["p1.png", "⚠ p2.png (1 to check)",
+                                       "⚠ p3.png (1 to check)"]
+    assert "2 texts to check" in window.statusBar().currentMessage()
+    assert not any(row.startswith("⚠") for row in _rows(panel._list))
+
+    window.job_queue.setCurrentRow(2)
+    assert window.canvas.sceneRect().width() == 220 and window.canvas.region_count() == 2
+    assert [row.startswith("⚠") for row in _rows(panel._list)] == [False, True]
+    panel.select(1)
+    assert "Unsure reading: 62% sure of the Japanese text" in panel._status.text()
+    panel.select(0)
+    assert "flagged" not in panel._status.text()
+
+
+def test_review_edits_apply_to_the_page_shown_and_stay(qtbot, paused_review, tmp_path):
+    window, panel = paused_review, paused_review.review_panel
+    window.job_queue.setCurrentRow(1)
+    panel.select(1)
+    panel._ocr_edit.setPlainText("直した")
+    panel._translation_edit.setPlainText("FIXED")
+    panel._apply_btn.click()
+    panel._sfx_box.click()
+
+    pages = window._state.pages
+    assert [page.translated[1].translation.text for page in pages] == [
+        "[en] テスト", "FIXED", "[en] テスト"]
+    assert [page.regions[1].kind.value for page in pages] == ["dialogue", "sfx", "dialogue"]
+    assert "flagged" not in panel._status.text()
+    assert _rows(window.job_queue)[1:] == ["p2.png", "⚠ p3.png (1 to check)"]
+
+    window.job_queue.setCurrentRow(0)   # look elsewhere and come back
+    assert not panel._sfx_box.isChecked()
+    window.job_queue.setCurrentRow(1)
+    panel.select(1)
+    assert panel._ocr_edit.toPlainText() == "直した"
+    assert panel._translation_edit.toPlainText() == "FIXED"
+    assert panel._sfx_box.isChecked()
+
+    window._on_continue()
+    assert panel._list.count() == 0   # too late for edits
+    qtbot.waitUntil(lambda: window.last_job_finished, timeout=15_000)
+    assert window.last_error is None
+    assert len(list((tmp_path / "out").glob("*_translated*"))) == 3
+
+
+def test_opening_other_pages_ends_the_review_display(paused_review, make_image):
+    window = paused_review
+    window.open_images([make_image("new.png")])
+    assert _rows(window.job_queue) == ["new.png"]
+    assert window.review_panel._list.count() == 0
+    window._on_review_applied(0, "x", "x")   # nothing to apply it to
+    assert window._state.pages[0].translated[0].translation.text == "[en] テスト"

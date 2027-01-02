@@ -12,6 +12,7 @@ import logging
 import shutil
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
@@ -34,6 +35,7 @@ from PySide6.QtWidgets import (
 from ..config import AppConfig
 from ..models.enums import SOURCE_LANG, RegionKind, TargetLang
 from ..models.job import JobResult, TranslationJob
+from ..models.regions import OCRResult, Page, TranslationResult
 from ..models.translation import GlossaryEntry
 from ..pipeline.orchestrator import JobState, PipelineOrchestrator
 from ..rag.workspace import WORKSPACE_ERRORS, SeriesWorkspace
@@ -68,6 +70,8 @@ class MainWindow(QMainWindow):
         self._pages: list[Path] = []
         self._output_dir: Path | None = None
         self._state: JobState | None = None
+        self._page_index = 0      # the page on the canvas and in the review panel
+        self._reviewing = False   # paused for review: pages can be edited
         self._result: JobResult | None = None
         self.last_job_finished = False
         self.last_error: str | None = None
@@ -161,9 +165,10 @@ class MainWindow(QMainWindow):
     def open_images(self, paths: list[Path]) -> None:
         """Import up to 10 images as the current job."""
         self._pages = [Path(p) for p in paths][:10]
+        self._reviewing = False   # a paused job belongs to the earlier pages
         self.job_queue.set_pages(self._pages)
         if self._pages:
-            self.canvas.load_image(self._pages[0])
+            self._show_page(0)
 
     def start_translation(self, *, target_lang: str | None = None) -> None:
         """Build a job from the UI state and run the pipeline on a thread."""
@@ -174,6 +179,9 @@ class MainWindow(QMainWindow):
             self.set_target_lang(target_lang)
         self.last_job_finished = False
         self.last_error = None
+        self._reviewing = False
+        self._show_page(self._page_index)
+        self.job_queue.set_flagged([0] * len(self._pages))
         self.glossary_banner.set_count(0)
         job = self._build_job()
         try:
@@ -242,14 +250,20 @@ class MainWindow(QMainWindow):
         self._state = state
         self.continue_btn.setEnabled(True)
         self._set_busy(False)
-        if state.pages:
-            self.review_panel.set_regions(state.pages[0].translated)
-            self.canvas.set_regions(state.pages[0].regions)
-        self.statusBar().showMessage("Review the translations, then Continue.")
+        self._reviewing = (
+            [Path(page.image_path) for page in state.pages] == self._pages)
+        if self._reviewing:
+            self._show_page(self._page_index)
+        flagged = self._mark_flagged_pages()
+        check = (f" {flagged} text{'s' if flagged > 1 else ''} to check, marked ⚠."
+                 if flagged else "")
+        self.statusBar().showMessage(f"Review the translations, then Continue.{check}")
         self._update_glossary_banner()
 
     def _on_continue(self) -> None:
         self.continue_btn.setEnabled(False)
+        self._reviewing = False
+        self.review_panel.set_regions([])   # edits would come too late from here on
         self._set_busy(True)
         self.resume_requested.emit()
 
@@ -269,37 +283,59 @@ class MainWindow(QMainWindow):
         self._set_busy(False)
         QMessageBox.critical(self, "Translation failed", message)
 
-    def _on_page_activated(self, path: Path) -> None:
-        self.canvas.load_image(path)
+    def _on_page_activated(self, index: int) -> None:
+        self._show_page(index)
+
+    def _show_page(self, index: int) -> None:
+        """Put a page on the canvas and, during review, its texts in the panel."""
+        self._page_index = index
+        self.canvas.load_image(self._pages[index])
+        page = self._review_page()
+        self.canvas.set_regions(page.regions if page else [])
+        self.review_panel.set_regions(page.translated if page else [])
+
+    def _review_page(self) -> Page | None:
+        """The page being reviewed, or None outside review."""
+        return self._state.pages[self._page_index] if self._reviewing else None
+
+    def _mark_flagged_pages(self) -> int:
+        """Mark pages with flagged texts in the page list; return how many texts there are."""
+        if not self._reviewing:
+            return 0
+        counts = [sum(tr.needs_review for tr in page.translated) for page in self._state.pages]
+        self.job_queue.set_flagged(counts)
+        return sum(counts)
 
     def _on_canvas_region_selected(self, region_id: int) -> None:
         self.review_panel.select(region_id)
 
     def _on_review_applied(self, region_id: int, ocr_text: str, translation: str
                            ) -> None:
-        if self._state is None:
+        page = self._review_page()
+        if page is None:
             return
-        for page in self._state.pages:
-            for i, tr in enumerate(page.translated):
-                if tr.region_id == region_id:
-                    from dataclasses import replace
-
-                    from ..models.regions import OCRResult, TranslationResult
-                    page.translated[i] = replace(
-                        tr, ocr=OCRResult(text=ocr_text, confidence=tr.ocr.confidence),
-                        translation=TranslationResult(text=translation),
-                        needs_review=False)
-                    return
+        for i, tr in enumerate(page.translated):
+            if tr.region_id == region_id:
+                page.translated[i] = replace(
+                    tr, ocr=OCRResult(text=ocr_text, confidence=tr.ocr.confidence),
+                    translation=TranslationResult(text=translation),
+                    needs_review=False)
+                self.review_panel.update_region(page.translated[i])
+        self._mark_flagged_pages()
 
     def _on_sfx_toggled(self, region_id: int, is_sfx: bool) -> None:
         kind = RegionKind.SFX if is_sfx else RegionKind.DIALOGUE
         self.canvas.set_region_kind(region_id, kind)
-        if self._state is None:
+        page = self._review_page()   # region ids repeat on every page
+        if page is None:
             return
-        for page in self._state.pages:
-            for i, region in enumerate(page.regions):
-                if region.id == region_id:
-                    page.regions[i] = region.with_kind(kind)
+        for i, region in enumerate(page.regions):
+            if region.id == region_id:
+                page.regions[i] = region.with_kind(kind)
+        for i, tr in enumerate(page.translated):
+            if tr.region_id == region_id:
+                page.translated[i] = replace(tr, region=tr.region.with_kind(kind))
+                self.review_panel.update_region(page.translated[i])
 
     # --- helpers ----------------------------------------------------------
     def _on_import(self) -> None:
