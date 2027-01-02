@@ -46,7 +46,8 @@ custom training" for OCR.
   once, since it was the only choice. `LICENSE` names the weights.
 - **Hard-text target measured (2026-12-31):** MangaOCR 26.6 % on the user's 239 checked
   hard blocks; ours must not do worse.
-- The weights fall under D12 (non-commercial).
+- The weights fall under D12 (non-commercial), with the same accepted Manga109 risk (user,
+  2027-01-01).
 - Background: `docs/spikes/2026-12-27-ocr-model-plan.md`.
 
 ---
@@ -79,7 +80,8 @@ with credit; CTD was trained on that version.
 - An app package that includes Inksight can't be sold as it is.
 - **Known risk, accepted by the user:** whether "academic purposes only" allows
   publishing a model trained on the full dataset is not stated. Asking the
-  Manga109 team, or retraining on Manga109-s, would settle it.
+  Manga109 team, or retraining on Manga109-s, would settle it. Accepted for
+  Inksight OCR as well (user, 2027-01-01).
 
 ---
 
