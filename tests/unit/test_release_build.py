@@ -27,7 +27,7 @@ def app(tmp_path):
     folder = tmp_path / "app"
     folder.mkdir()
     for name in ("LICENSE", "THIRD_PARTY_MODELS.md", "THIRD_PARTY_LICENSES.txt",
-                 build.DET_V4_ONNX.filename):
+                 *(spec.filename for spec in build.OUR_WEIGHTS)):
         (folder / name).write_text("x")
     return folder
 
@@ -44,8 +44,9 @@ def test_other_peoples_weights_are_refused(app, name):
         build.check_contents(app)
 
 
-def test_package_without_our_weights_is_refused(app):
-    (app / build.DET_V4_ONNX.filename).unlink()
+@pytest.mark.parametrize("spec", build.OUR_WEIGHTS, ids=lambda spec: spec.subdir)
+def test_package_without_our_weights_is_refused(app, spec):
+    (app / spec.filename).unlink()
     with pytest.raises(SystemExit, match="must hold only"):
         build.check_contents(app)
 
@@ -57,9 +58,12 @@ def test_gpl_only_libraries_are_refused(app):
 
 
 def test_recipe_puts_the_weights_where_the_app_looks():
-    folder = (weights.BUNDLED_MODELS_DIR / build.DET_V4_ONNX.subdir).relative_to(ROOT)
-    assert f'(WEIGHTS, "{folder.as_posix()}")' in (
+    folder = weights.BUNDLED_MODELS_DIR.relative_to(ROOT).as_posix()
+    assert f'(str(path), f"{folder}/{{path.parent.name}}") for path in WEIGHTS' in (
         ROOT / "release/image_translator.spec").read_text()
+    for path, spec in zip(map(weights.weight_path, build.OUR_WEIGHTS), build.OUR_WEIGHTS,
+                          strict=True):
+        assert path.parent.name == spec.subdir
 
 
 @pytest.mark.parametrize("name", ["LICENSE", "THIRD_PARTY_LICENSES.txt"])
@@ -71,19 +75,18 @@ def test_package_without_a_licence_file_is_refused(app, name):
 
 def test_only_the_released_weights_are_accepted(tmp_path, monkeypatch):
     digest = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"   # "foo"
-    monkeypatch.setattr(build, "DET_V4_ONNX", WeightSpec("X", "x.onnx", "detection", "",
-                                                         digest, 3))
-    path = tmp_path / "x.onnx"
-    with pytest.raises(SystemExit, match="not found"):
-        build.check_weights(path)
-    path.write_text("bar")
-    with pytest.raises(SystemExit, match="not the released"):
-        build.check_weights(path)
-    path.write_text("foo")
-    assert build.check_weights(path) == path
-    renamed = path.rename(tmp_path / "y.onnx")
-    with pytest.raises(SystemExit, match="must be named"):
-        build.check_weights(renamed)
+    monkeypatch.setattr(build, "OUR_WEIGHTS", [
+        WeightSpec(name, f"{name}.onnx", name, "", digest, 3) for name in ("one", "two")])
+    one, two = tmp_path / "one/one.onnx", tmp_path / "two/two.onnx"
+    for path in (one, two):   # each file is checked, not only the first
+        with pytest.raises(SystemExit, match=f"{path.stem} weights not found"):
+            build.check_weights(tmp_path)
+        path.parent.mkdir()
+        path.write_text("bar")
+        with pytest.raises(SystemExit, match=f"not the released {path.stem}"):
+            build.check_weights(tmp_path)
+        path.write_text("foo")
+    assert build.check_weights(tmp_path) == [one, two]
 
 
 def _library(folder: Path, name: str, licence: str | None,
@@ -196,7 +199,7 @@ def test_written_licence_file_covers_parts_of_python(app, monkeypatch):
 
 
 def test_build_with_a_python_from_the_home_folder_is_refused(tmp_path, monkeypatch):
-    monkeypatch.setattr(build, "check_weights", lambda path: path)
+    monkeypatch.setattr(build, "check_weights", lambda models: [])
     monkeypatch.setattr(build.subprocess, "run", lambda *args, **options: pytest.fail("built"))
     monkeypatch.setattr(build.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(build.sys, "base_prefix", str(tmp_path / "python"))
@@ -239,7 +242,7 @@ def test_archive_is_made_only_if_the_packaged_app_passes_its_check(tmp_path, mon
 
     monkeypatch.setenv("LD_LIBRARY_PATH", "/somewhere")
     monkeypatch.setattr(build.subprocess, "run", run)
-    monkeypatch.setattr(build, "check_weights", lambda path: calls.append("weights") or path)
+    monkeypatch.setattr(build, "check_weights", lambda models: calls.append("weights") or [])
     monkeypatch.setattr(build, "add_licences", lambda app, libraries: None)
     monkeypatch.setattr(build, "check_contents", lambda app: calls.append("contents"))
     monkeypatch.setattr(build.sys, "base_prefix", "/neutral")

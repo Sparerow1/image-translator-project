@@ -8,11 +8,11 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).parent  # noqa: F821 - defined by PyInstaller
-WEIGHTS = os.environ["INKSIGHT_WEIGHTS"]
+WEIGHTS = [Path(path) for path in os.environ["INKSIGHT_WEIGHTS"].split(os.pathsep)]
 
 datas = [
     (str(ROOT / "image_translator/resources"), "image_translator/resources"),
-    (WEIGHTS, "image_translator/resources/models/detection"),
+    *((str(path), f"image_translator/resources/models/{path.parent.name}") for path in WEIGHTS),
     *collect_data_files("chromadb"),
     *collect_data_files("manga_ocr"),
     *collect_data_files("unidic_lite"),

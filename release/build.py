@@ -1,6 +1,6 @@
 """Build the release package for the system this runs on.
 
-    python release/build.py --weights det-v4-round06.onnx --out ../image-translator-runs/package
+    python release/build.py --out ../image-translator-runs/package
 
 Use an environment with only ``release/requirements.txt`` in it. PyInstaller can't
 build for another system, so the Windows package has to be built on Windows.
@@ -30,9 +30,12 @@ import rust_notices  # noqa: E402
 from image_translator import __version__  # noqa: E402
 from image_translator.providers.weights import (  # noqa: E402
     DET_V4_ONNX,
+    INKSIGHT_OCR_ONNX,
     sha256_of,
     weight_path,
 )
+
+OUR_WEIGHTS = (DET_V4_ONNX, INKSIGHT_OCR_ONNX)
 
 # Installed for the build only, so not in the package.
 BUILD_TOOLS = {"pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pip",
@@ -79,22 +82,23 @@ use. Their source code is available from https://packages.ubuntu.com/
 WEIGHT_SUFFIXES = {".onnx", ".pt", ".pth", ".safetensors"}
 
 
-def check_weights(path: Path) -> Path:
-    """Return ``path`` if it is the released Inksight 4 file; exit otherwise."""
-    if not path.is_file():
-        raise SystemExit(f"Inksight 4 weights not found: {path}")
-    if sha256_of(path) != DET_V4_ONNX.sha256:
-        raise SystemExit(f"{path} is not the released Inksight 4 file")
-    if path.name != DET_V4_ONNX.filename:
-        raise SystemExit(f"The weights file must be named {DET_V4_ONNX.filename}")
-    return path
+def check_weights(models: Path | None) -> list[Path]:
+    """Our released weights in the folder ``models`` (None: the model cache), or exit."""
+    paths = [weight_path(spec, models) for spec in OUR_WEIGHTS]
+    for path, spec in zip(paths, OUR_WEIGHTS, strict=True):
+        if not path.is_file():
+            raise SystemExit(f"{spec.name} weights not found: {path}")
+        if sha256_of(path) != spec.sha256:
+            raise SystemExit(f"{path} is not the released {spec.name} file")
+    return paths
 
 
 def check_contents(app: Path) -> None:
     """Refuse a package with other weights (D3) or without the licence files (D12)."""
-    weights = [p.name for p in app.rglob("*") if p.suffix in WEIGHT_SUFFIXES]
-    if weights != [DET_V4_ONNX.filename]:
-        raise SystemExit(f"The package must hold only {DET_V4_ONNX.filename}, found {weights}")
+    weights = sorted(p.name for p in app.rglob("*") if p.suffix in WEIGHT_SUFFIXES)
+    ours = sorted(spec.filename for spec in OUR_WEIGHTS)
+    if weights != ours:
+        raise SystemExit(f"The package must hold only {ours}, found {weights}")
     gpl = [p.name for p in app.rglob("*") if p.name.startswith(GPL_ONLY)]
     if gpl:
         raise SystemExit(f"The package must not hold GPL-only libraries, found {gpl}")
@@ -223,12 +227,13 @@ def make_archive(app: Path, target: Path) -> Path:
 def main() -> None:
     """Build, check and archive the package."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--weights", type=Path, default=weight_path(DET_V4_ONNX))
+    parser.add_argument("--models", type=Path,
+                        help="folder with detection/ and ocr/ (default: the model cache)")
     parser.add_argument("--out", type=Path, required=True, help="folder for the archive")
     parser.add_argument("--work", type=Path, help="build folder to keep (default: temporary)")
     parser.add_argument("--page", type=Path, help="also run the packaged app on this page")
     args = parser.parse_args()
-    weights = check_weights(args.weights.resolve())
+    weights = check_weights(args.models and args.models.resolve())
     if sys.base_prefix.startswith(str(Path.home())):
         raise SystemExit("This Python is in your home folder, and its path (with your user "
                          "name) would end up in the package. See docs/features/release-package.md")
@@ -236,7 +241,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         work = (args.work or Path(temp)).resolve()
         libraries = work / "system-libraries.txt"
-        env = {**os.environ, "INKSIGHT_WEIGHTS": str(weights),
+        env = {**os.environ, "INKSIGHT_WEIGHTS": os.pathsep.join(map(str, weights)),
                "SYSTEM_LIBRARIES": str(libraries)}
         env.pop("LD_LIBRARY_PATH", None)   # or the result would depend on this shell
         subprocess.run(
