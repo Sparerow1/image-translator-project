@@ -18,5 +18,5 @@ anthropic==0.109.1
 openai==1.93.0
 manga-ocr==0.1.14
 ollama==0.6.1
-onnxruntime==1.22.0
+onnxruntime==1.32.0
 pyinstaller==6.22.3
