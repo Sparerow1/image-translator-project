@@ -106,6 +106,14 @@ def test_text_in_a_flat_bubble_is_painted_over(edge):
     assert np.array_equal(rgb[outside], before[outside])
 
 
+def test_wide_margin_covers_soft_edges_far_from_the_mask():
+    rgb, mask, inside = _bubble(text=((60, 40, 70, 90),), edge=30)
+    rgb[33:97, 53:77] = 240   # a faint halo 7 px around the letter, within the tolerance
+    rgb[40:90, 60:70] = 0
+    assert not fill_plain(rgb, mask).any()
+    assert (rgb[inside] == BUBBLE).all()
+
+
 def test_only_the_text_near_art_is_left_for_the_model():
     rgb, mask, _ = _bubble(text=((50, 40, 60, 90), (80, 40, 90, 90)), edge=30)
     rgb[15:115, 93:95] = 0   # a line of the drawing 3 px from the right column

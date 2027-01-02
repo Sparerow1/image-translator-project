@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from image_translator.compute import CPUBackend
 from image_translator.config import ModelSelection
@@ -168,6 +170,14 @@ def _lama_registry(restorer_factory) -> ModelRegistry:
     return reg
 
 
+def _art_page(make_image) -> Path:
+    """A page drawn over everywhere: on a flat one the restorer never needs LaMa."""
+    path = make_image()
+    art = np.random.default_rng(0).integers(0, 255, (300, 200, 3), dtype=np.uint8)
+    Image.fromarray(art).save(path)
+    return path
+
+
 LAMA_MODELS = ModelSelection(detector="fake", ocr="fake", restorer="lama_manga")
 
 
@@ -179,7 +189,7 @@ def test_real_lama_with_downloads_off_falls_back_to_opencv(fake_translation, mak
                                                      cache_root=tmp_path / "cache"))
     orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
                                 translation=fake_translation, workspace=None)
-    events = list(orch.run(_job(make_image(), tmp_path), LAMA_MODELS))
+    events = list(orch.run(_job(_art_page(make_image), tmp_path), LAMA_MODELS))
     messages = [e.message for e in events]
     assert not any("Downloading" in m for m in messages)
     assert any("'lama_manga' restorer unavailable" in m for m in messages)
@@ -199,7 +209,7 @@ def test_failed_lama_download_announces_then_falls_back(fake_translation, make_i
                                                      opener=offline))
     orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
                                 translation=fake_translation, workspace=None)
-    events = list(orch.run(_job(make_image(), tmp_path), LAMA_MODELS))
+    events = list(orch.run(_job(_art_page(make_image), tmp_path), LAMA_MODELS))
     messages = [e.message for e in events]
     download_at = next(i for i, m in enumerate(messages) if "Downloading the LaMa" in m)
     fallback_at = next(i for i, m in enumerate(messages) if "OpenCV inpainter" in m)
@@ -295,3 +305,15 @@ def test_job_fails_when_inksight_ocr_and_manga_ocr_are_both_missing(
         fake_translation, make_image, tmp_path):
     with pytest.raises(PipelineError, match="manga-ocr"):
         _inksight_events(lambda c: _UnavailableOCR(), fake_translation, [make_image()], tmp_path)
+
+
+def test_flat_page_is_restored_without_lama(fake_translation, make_image, tmp_path):
+    from image_translator.providers.restoration import LaMaMangaRestorer
+
+    reg = _lama_registry(lambda c: LaMaMangaRestorer(allow_download=False,
+                                                     cache_root=tmp_path / "cache"))
+    orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
+                                translation=fake_translation, workspace=None)
+    events = list(orch.run(_job(make_image(), tmp_path), LAMA_MODELS))
+    assert not any("unavailable" in e.message for e in events)
+    assert list(tmp_path.glob("*_translated*"))
