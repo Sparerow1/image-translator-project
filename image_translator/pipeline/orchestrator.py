@@ -63,6 +63,13 @@ class JobState:
 
 
 # Ordered stage list used to compute progress percentages.
+UNSURE_OCR = 0.9
+"""Readings less certain than this are flagged for review.
+
+On the 200 test pages that is 4.5 % of Inksight OCR's readings, and 79 % of those are wrong
+(``docs/features/ocr.md``). MangaOCR reports no confidence, so its readings never are.
+"""
+
 _STAGES = ["detect", "crop", "ocr", "translate", "restore", "typeset", "export"]
 
 
@@ -191,6 +198,11 @@ class PipelineOrchestrator:
             else:
                 translated = self._to_translated(region, ocr_result, target,
                                                  page_out.get(region.id))
+            # Sound effects that stay on the page need no check.
+            if ocr_result.confidence < UNSURE_OCR and (
+                    region.kind is not RegionKind.SFX or job.translate_sfx):
+                translated = translated.flagged(
+                    f"unsure_reading: {ocr_result.confidence:.0%} sure of the Japanese text")
             page.translated.append(translated)
             yield StageResult("translate", self._percent("translate", page.index, total),
                               page.index, "Translated region", region=translated)
