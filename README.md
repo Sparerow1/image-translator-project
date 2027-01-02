@@ -3,14 +3,15 @@
 Open-source desktop app (PySide6) that visually translates **Japanese manga**
 into **English** or **Chinese (Simplified)**.
 
-By default it runs on **upstream pre-trained models**. Our own text detector,
-**Inksight 4**, can be chosen in Settings once its weights file is installed; the
-weights are not published yet and are for **non-commercial / research use only**.
+It runs on **upstream pre-trained models** and two of our own: the text reader
+**Inksight OCR** (the default once its weights file is installed, MangaOCR until then) and
+the text detector **Inksight 4**, which can be chosen in Settings. Our weights are not
+published yet and are for **non-commercial / research use only**.
 
 | Stage | Default | Fallback |
 |-------|---------|----------|
 | Detection | CTD | "Basic": OpenCV speech-bubble detector (no download) |
-| OCR | MangaOCR | — |
+| OCR | Inksight OCR | MangaOCR |
 | Restoration | big-LaMa (anime-manga) | OpenCV inpaint (no weights) |
 | Translation | `auto`: Sakura (→ZH) / Ollama (→EN), or Claude / OpenAI | — |
 
@@ -67,7 +68,7 @@ Turn this off in Settings → "Download models on first use".
 **Runs without model downloads:** if the CTD or LaMa weights aren't
 available, the pipeline automatically falls back to the built-in weightless
 **OpenCV** detection (called **Basic** in Settings) and inpainting and shows a note instead of failing.
-MangaOCR (`[ocr-manga]`) is required for OCR. Translation needs a configured
+OCR needs Inksight OCR (`[ocr]` and its weights file) or MangaOCR (`[ocr-manga]`). Translation needs a configured
 provider (a local server or a cloud API key); without one, regions are flagged
 for review rather than failing the job. See
 **[docs/features/offline-fallback.md](docs/features/offline-fallback.md)**.

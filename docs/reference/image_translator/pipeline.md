@@ -23,7 +23,7 @@ Thread-agnostic plain callables; the UI runs them on a QThread.
 - `run(job, models)` — full pipeline (generator of `StageResult`).
 - `run_pre_review(state)` — detect→crop→ocr→translate; fills
   `state.pages[*].translated`. `_crop_config_for(ocr)` disables vertical-crop
-  rotation for OCR engines that read vertical natively (MangaOCR). Per page,
+  rotation for OCR engines that read vertical natively (both real ones). Per page,
   `_translate_page` sends all dialogue regions to
   `TranslationOrchestrator.translate_page` as `PageItem`s (OCR text +
   `estimate_char_limit` hint) with the per-region glossary hits merged by
@@ -63,9 +63,10 @@ Thread-agnostic plain callables; the UI runs them on a QThread.
   yields a note and any download message before each one, and returns
   `(regions, text_mask, detector_to_reuse)`. `_inpaint()` uses
   `FALLBACK_RESTORER` (`opencv_inpaint`).
-- `_run_ocr(ocr, page) -> dict[int, OCRResult]` — recognizes every crop; an
-  unavailable engine raises `PipelineError("OCR unavailable: …")` (no OCR
-  fallback). If the selected model already is
+- `_run_ocr(ocr, page, total, selected_id)` — a generator: recognizes every crop, trying
+  `ocr_fallbacks(selected_id)` after a note, and returns `(results by region id,
+  engine_to_reuse)`. With no engine left it raises `PipelineError("OCR unavailable: …")`.
+- For detection and restoration: if the selected model already is
   the fallback (or none is registered), it raises `PipelineError` (no loop).
   Per-region translation failures are flagged for review rather than crashing.
 

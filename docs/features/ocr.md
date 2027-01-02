@@ -2,56 +2,63 @@
 
 ## What it does
 
-Recognizes the Japanese text in each cropped region. The app is
-Japanese-manga-only, so there is a single OCR engine: **MangaOCR**.
+Recognizes the Japanese text in each cropped region. Two engines, chosen in Settings → **OCR**:
+
+| | Inksight OCR (ours, default) | MangaOCR |
+|---|---|---|
+| Character errors, 200 test pages | **1.96 %** | 3.59 % |
+| Character errors, hard text | **11.3 %** | 26.6 % |
+| Time per block on a CPU (79 blocks, 5 sample pages) | **0.11 s** | 0.43 s |
+| Weights | not published; in the release package, or put in the model cache by hand | downloads itself |
+
+Our numbers are those of the exported file on the CPU. On the GPU during scoring it was
+1.99 % and 11.4 % (half-precision numbers; 22 of 1,877 readings differ).
+
+If Inksight OCR can't run (weights missing or damaged, no `onnxruntime`), the job uses
+MangaOCR and shows "Inksight OCR unavailable — using MangaOCR." If that is missing too, the
+job fails with `PipelineError("OCR unavailable: …")`.
 
 ## How it's implemented
 
-- `image_translator/providers/ocr.py`:
-  - `MangaOCRProvider` (`manga_ocr`, default): kha-white MangaOCR,
-    Manga109-s pretrained. **Wired** to the `manga-ocr` library (lazy import
-    on first `recognize`). `handles_vertical=True`: it reads vertical text
-    natively, so the orchestrator does not pre-rotate its crops
-    (`PipelineOrchestrator._crop_config_for`).
-  - `FakeOCRProvider`: deterministic id→text map for tests.
-  - `canonicalize_ocr_punctuation`: shared output post-process (NFKC,
-    dash/wave/quote normalization, repeated `!`/`?` collapse).
-- **No OCR fallback.** If MangaOCR is unavailable (`manga-ocr` not installed),
-  `PipelineOrchestrator._run_ocr` raises `PipelineError("OCR unavailable: …")`
-  and the job fails with that message. Detection and restoration still fall
-  back to OpenCV (`docs/features/offline-fallback.md`).
+- `image_translator/providers/ocr.py`: `InksightOCRProvider` (`inksight_ocr`, ONNX Runtime,
+  CPU only), `MangaOCRProvider` (`manga_ocr`, uses the GPU if there is one),
+  `FakeOCRProvider` for tests. Both real ones read vertical text natively, so crops are not
+  rotated. `canonicalize_ocr_punctuation` cleans up every engine's punctuation.
+- `image_translator/providers/ocr_net.py`: block preparation and characters, shared with
+  training, so the app and the training see a block the same way.
+- `training/ocr/model/onnx_export.py` makes the weights file: one file with the network, the
+  loop that writes the text, and the character list. It is compared with PyTorch.
+- `PipelineOrchestrator._run_ocr` tries the fallback (`ocr_fallbacks` in `registry/builtin.py`).
 
-See `docs/reference/image_translator/providers.md`.
+Inksight OCR reports a real confidence; MangaOCR always reports 1.0. Nothing uses it yet: it
+could flag uncertain readings for review (`docs/features/ocr-model-training.md`).
+
+See `docs/reference/image_translator/providers.md`. How the model was trained:
+`docs/features/ocr-model-training.md`.
 
 ## Configuration
 
-- `AppConfig.models.ocr` (default `manga_ocr`); the Settings dialog's single
-  **OCR** dropdown is populated from `ModelRegistry.available(Stage.OCR, compute)`.
-- Configs saved by older builds are migrated on load: `ocr_manga` becomes
-  `ocr`, and removed engines (`paddle_rec_*`, `easyocr_*`, `mit_48px*`) reset
-  to `manga_ocr` (`ModelSelection._migrate_legacy` in `config.py`).
-- Install: the `ocr-manga` extra (included in `app-all`).
+- `AppConfig.models.ocr` (default `inksight_ocr`). Settings lists Inksight OCR only when its
+  weights are installed; saving other settings without them keeps the default.
+- Weights: `~/.cache/image-translator/models/ocr/inksight-ocr-1.onnx`, or the release package.
+- **Older settings files:** a saved `manga_ocr` becomes `inksight_ocr` once, as it was the only
+  choice then. Files saved since have a `version` and keep their choice. `ocr_manga` still maps
+  to `ocr`, and removed engines reset to the default.
+- Install: the `ocr` and `ocr-manga` extras (both in `app-all`).
 
 ## Testing
 
-- `tests/integration/test_pipeline.py`: OCR runs through the orchestrator
-  with `FakeOCRProvider`; recognized text flows into translation.
-- `tests/integration/test_pipeline_fallback.py::test_ocr_unavailable_fails_job_with_clear_error`:
-  an unavailable OCR engine fails the job with a `PipelineError` naming the cause.
-- `tests/unit/test_ocr_providers.py`: punctuation canonicalization and
-  provider output.
-- `tests/unit/test_compute_and_registry.py`: the default registry exposes
-  only `manga_ocr` for OCR.
-- `tests/unit/test_config_and_keyring.py`: legacy OCR config migration.
+- `tests/unit/test_ocr_providers.py`: crop preparation, confidence, missing or damaged weights,
+  no ONNX Runtime, punctuation.
+- `tests/unit/test_training_ocr_model.py`: a small trained network is exported and read through
+  the app's provider; longest text; a file that differs is refused; the `export` command.
+- `tests/integration/test_pipeline_fallback.py`: fallback to MangaOCR, reused on later pages;
+  both missing.
+- `tests/integration/test_inksight_ocr_real.py`: the real weights in the pipeline (skipped
+  without them).
+- `tests/unit/test_config_and_keyring.py`, `tests/e2e/test_app_flow.py`: settings.
 
 ## Status
 
-MangaOCR is wired and verified on `samples/ja/` (real text recognized, using
-CUDA when available). PaddleOCR, EasyOCR and MIT-48px were removed with the
-Japanese-only rescope (2026-12-09).
-
-Our own OCR model is being prepared (D13): `docs/features/ocr-training-data.md`.
-
-Earlier custom OCR training (Track B) is no longer part of this project; its
-history was kept outside the repo in
-`../image-translator-archive/docs/features/ocr-with-track-b-history.md` (archive deleted 2026-12-09).
+In the app since 2027-01-01, QA-passed. It can't write a few rare characters (`〇`, 螢) and is
+still weak on messy handwriting.

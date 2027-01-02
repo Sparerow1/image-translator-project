@@ -66,7 +66,7 @@
   Apply; `applied`/`sfx_toggled`/`region_picked` signals.
 - `settings_dialog.SettingsDialog(config, registry, compute, parent=None, *, open_glossary=None)` — a **Series Glossary…** button when `open_glossary` is given; model and
   provider dropdowns (the detector list shows names: CTD, Inksight 4, Basic, and
-  saves ids), a **"Translation review pass"** choice (`auto`/`on`/
+  saves ids; the OCR list likewise: Inksight OCR, MangaOCR), a **"Translation review pass"** choice (`auto`/`on`/
   `off` → `providers.page_review`), API keys, toggles (GPU, review, SFX,
   **"Download models on first use"**, tooltip pointing to
   `THIRD_PARTY_MODELS.md`);
@@ -84,10 +84,12 @@
   controls the page review pass. `AppConfig.allow_model_downloads`
   (default `True`; older configs load as `True`) controls first-run weight
   downloads. `ModelSelection` has `detector`
-  (`ctd`), `ocr` (`manga_ocr`), `restorer` (`lama_manga`); its
+  (`ctd`), `ocr` (`inksight_ocr`), `restorer` (`lama_manga`); its
   `_migrate_legacy` before-validator maps pre-rescope configs (`ocr_manga` →
   `ocr`, removed model ids → defaults, including the restorers `lama_mpe`/`aot`/
   `lama_large` → `lama_manga`; Korean/content-type keys are ignored).
+  `AppConfig.version` marks the file format: `load` turns a `manga_ocr` in a file without
+  it into the new default.
 - `errors.py` — domain exceptions (`ModelLoadError`,
   `ProviderUnavailableError`, `RegistryError`, `TranslationError`,
   `PipelineError`, `ConfigError`).
@@ -105,7 +107,7 @@
   then opens it) and the `python -m image_translator`
   entry point. `--self-check [PAGE]` runs `selfcheck.py` instead.
 - `selfcheck.py` — `run_self_check(page=None) -> int`: tests libraries, prompts,
-  glossary, detector and window, and with a page the whole pipeline (stand-in
+  glossary, detector, OCR and window, and with a page the whole pipeline (stand-in
   translation). Prints a line per part; returns 0, or 1 if any failed. A swapped-in
   fallback, a page without read text, or missing weights in the packaged app count as
   failures.

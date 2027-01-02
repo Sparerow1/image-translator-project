@@ -166,9 +166,19 @@ local only). Character errors:
 | Over art (7) | 3.2 % | 5.3 % |
 | Manga109-labelled hard blocks (127) | 19.8 % | 17.5 % |
 
+## Into the app
+
+```bash
+python -m training.ocr export --run ../image-translator-runs/ocr-full-1 --onnx FILE
+```
+
+Writes one ONNX file and compares it with PyTorch on 300 validation blocks (`--blocks`): same
+text, confidence within 0.001. A new file needs its name, size and SHA-256 in
+`image_translator/providers/weights.py`. In the app: `docs/features/ocr.md`.
+
 ## Testing
 
 `tests/unit/test_training_ocr_model.py`: vocabulary, scores, masks, step-by-step writing, sizes,
 packs, crops, batches, exact resuming, a tiny network that learns to read two shapes, the
 GPU check, padding-independent features, columns from the right, evenly heavy batches, the
-benchmark and old checkpoints refused.
+benchmark, old checkpoints refused, and the ONNX export.

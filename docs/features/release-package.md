@@ -3,7 +3,7 @@
 ## What it does
 
 A folder with the app and everything it needs, so users don't install Python
-(roadmap step 9). It holds our Inksight 4 weights, `LICENSE`,
+(roadmap step 9). It holds our Inksight 4 and Inksight OCR weights, `LICENSE`,
 `THIRD_PARTY_MODELS.md` and `THIRD_PARTY_LICENSES.txt`. Other people's models are
 never included (`docs/DECISIONS.md` D3, D12) and download on first use. CTD stays the
 default detector.
@@ -42,7 +42,7 @@ Chinese and Japanese text needs an installed CJK font (D8).
 <env>/bin/python release/build.py --out ../image-translator-runs/package --page samples/ja/101.png
 ```
 
-The weights come from the model cache, or from `--weights`. The build stops if:
+The weights come from the model cache, or from a folder laid out like it (`--models`). The build stops if:
 
 - the weights aren't the released file, or another model file got in;
 - a GPL-only library got in (Qt's TIFF plugin is left out because it needs `libjbig`);
@@ -79,5 +79,6 @@ compiled into them. Those are in `release/licenses/`:
 
 ## Status
 
-Linux package built and QA-passed (2026-12-26), not published. Not tested: a real X11
+Linux package built and QA-passed (2026-12-26), not published. **It predates Inksight OCR:**
+the recipe includes it since 2027-01-01, but no package has been built with it yet. Not tested: a real X11
 desktop, other Linux distributions, saving API keys in the system keyring.

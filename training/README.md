@@ -31,6 +31,7 @@ python -m training.ocr draw --count N --packs DIR            # draw them
 python -m training.ocr crops --split train                   # real blocks as packs (and val)
 python -m training.ocr train --run DIR --batch-size 24       # train on the NVIDIA GPU
 python -m training.ocr benchmark --batch-sizes 256 512       # pick the batch for a GPU
+python -m training.ocr export --run DIR --onnx FILE          # the app's file, checked
 ```
 
 See `docs/features/ocr-training-data.md` and `docs/features/ocr-model-training.md`.

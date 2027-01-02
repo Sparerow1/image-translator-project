@@ -83,6 +83,13 @@ shared with `training/detection/model/inference.py`: `STRIDES`, `SIZE_MULTIPLE`,
 `DEFAULT_LONG_SIDE`, `PreparedPage`, `Detections`, `prepare_page`,
 `decode_boxes`, `to_page` (described in `docs/reference/training/detection.md`).
 
+## `ocr_net.py`
+
+Block preparation and characters of Inksight OCR (no torch), shared with `training/ocr/model/`:
+`STRIDE`, `PAD`/`START`/`END`/`UNKNOWN`, `Vocab`, `prepared_size`, `prepare` (described in
+`docs/reference/training/ocr.md`) and `pad(image)`, which adds white right and below up to
+multiples of 16.
+
 ## `weights.py`
 
 First-run weight download with SHA-256 verification (D3 rule 2; sources in
@@ -114,8 +121,12 @@ First-run weight download with SHA-256 verification (D3 rule 2; sources in
 
 ## `ocr.py`
 
-- `MangaOCRProvider(device)` — **wired** to `manga-ocr`; the only real OCR
-  engine; `handles_vertical=True`. Raises `ProviderUnavailableError` if
+- `InksightOCRProvider(device, cache_root)` — our own model and the default, on the CPU with
+  ONNX Runtime; `handles_vertical=True`. `is_installed()` checks for the weights file.
+  `recognize` returns the text with the average confidence per character; raises
+  `ModelLoadError` (weights missing, wrong or unreadable) or `ProviderUnavailableError`
+  (no `onnxruntime`).
+- `MangaOCRProvider(device)` — **wired** to `manga-ocr`; the fallback; `handles_vertical=True`. Raises `ProviderUnavailableError` if
   `manga-ocr` is not installed.
 - `FakeOCRProvider(text_by_region)` — deterministic.
 - `canonicalize_ocr_punctuation(text)` — shared OCR output postprocess for dash,

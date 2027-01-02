@@ -12,7 +12,7 @@ failing the job. Translation failures (e.g. no LLM server configured) flag the
 affected region for review rather than aborting.
 
 This means: import images → Translate → you get detected regions, OCR text
-(Japanese via MangaOCR), cleared bubbles, and an exported image, even on a
+(Japanese via Inksight OCR or MangaOCR), cleared bubbles, and an exported image, even on a
 fresh machine with no GPU and no model weights.
 
 ## How it's implemented
@@ -25,7 +25,8 @@ fresh machine with no GPU and no model weights.
     detected, and its boxes are loose. Used when CTD is unavailable.
   - `OpenCVInpaintRestorer` (`providers/restoration.py`, id `opencv_inpaint`)
     — `cv2.inpaint` text removal, no weights.
-- **No OCR fallback** — MangaOCR is the only OCR engine. If it is unavailable
+- **When Inksight OCR falls back:** its weights are missing or damaged, or `onnxruntime` isn't
+  installed. It falls back to **MangaOCR**, which has no fallback: if that is unavailable too
   the job fails with `PipelineError("OCR unavailable: …")` (the EasyOCR
   fallback was removed with Korean support on 2026-12-09).
 - **When CTD falls back:** downloads turned off and weights not cached; the

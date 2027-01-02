@@ -27,7 +27,8 @@ through it — never concrete provider classes or static lists.
 - `build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True)
   -> ModelRegistry` — upstream models: detection
   (`ctd`, our own `det_v4` "Inksight 4" when its weights are installed, and the
-  weightless `opencv` "Basic"), OCR (`manga_ocr`), restoration
+  weightless `opencv` "Basic"), OCR (our own
+  `inksight_ocr` when its weights are installed, and `manga_ocr`), restoration
   (`lama_manga` big-LaMa + weightless `opencv_inpaint`; `lama_mpe`/`aot`/
   `lama_large` were removed 2026-12-14, D5).
   `allow_downloads` is called on every `create` of `ctd` and `lama_manga`
@@ -35,6 +36,7 @@ through it — never concrete provider classes or static lists.
   next job without rebuilding the registry.
 - `detector_fallbacks(model_id) -> tuple[str, ...]` — detectors to try in order:
   `det_v4` → `ctd`, `opencv`; `opencv` → none; anything else → `opencv`.
-- Fallback ids: `FALLBACK_DETECTOR="opencv"`,
+- `ocr_fallbacks(model_id) -> tuple[str, ...]` — `inksight_ocr` → `manga_ocr`; else none.
+- Fallback ids: `FALLBACK_DETECTOR="opencv"`, `FALLBACK_OCR="manga_ocr"`,
   `FALLBACK_RESTORER="opencv_inpaint"` — used by the orchestrator's graceful
-  fallback. There is no OCR fallback.
+  fallback.

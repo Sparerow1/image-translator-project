@@ -16,9 +16,9 @@
 
 - `image_translator/registry/registry.py` — `ModelRegistry`
   (`register`, `available`, `create`, `entry`); GPU-only models hidden on CPU,
-  and models with an `installed` check hidden until it passes (`det_v4`).
+  and models with an `installed` check hidden until it passes (`det_v4`, `inksight_ocr`).
 - `image_translator/registry/builtin.py` — `build_default_registry()` with
-  the defaults (detector `ctd`; OCR `manga_ocr`; restorer `lama_manga`)
+  the defaults (detector `ctd`; OCR `inksight_ocr`, falling back to `manga_ocr`; restorer `lama_manga`)
   plus our own `det_v4` ("Inksight 4") and the weightless `opencv` ("Basic") /
   `opencv_inpaint` alternates and the `FALLBACK_DETECTOR`/`FALLBACK_RESTORER`
   ids used for graceful fallback (`docs/features/offline-fallback.md`).

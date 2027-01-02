@@ -17,7 +17,7 @@ labels. Nothing here ships with the app. Feature overview:
 | `synthetic/render.py` | one text → its letters |
 | `synthetic/generate.py` | finished blocks, written in packs |
 | `dataset/packs.py`, `dataset/crops.py` | the block pack format; real blocks cut out |
-| `model/` | vocabulary, network, reading |
+| `model/` | vocabulary, network, reading, ONNX export |
 | `train/` | batches, training loop, scores, benchmark |
 | `__main__.py` | `read`, `clean`, `corpus`, `draw`, `crops` and `train` |
 
@@ -122,6 +122,8 @@ labels. Nothing here ships with the app. Feature overview:
 
 ## `model/vocab.py`
 
+Re-exports the app's `image_translator/providers/ocr_net.py`.
+
 - **`Vocab(chars)`**: `encode`, `decode` (stops at the end token), `covers`. Tokens 0-3 are
   padding, start, end and unknown.
 
@@ -138,7 +140,7 @@ labels. Nothing here ships with the app. Feature overview:
 
 ## `model/reading.py`
 
-- **`prepared_size(width, height)`**, **`prepare(gray)`**: twice the page size, within an area and
+- **`prepared_size(width, height)`**, **`prepare(gray)`** (from the app's `ocr_net.py`): twice the page size, within an area and
   side limit, shape kept.
 - **`similar_batches(sizes, batch)`**: groups of `batch` pictures of similar height, then width.
 - **`balanced_batches(sizes, count) -> list`**: exactly `count` batches of similar pictures,
@@ -148,6 +150,14 @@ labels. Nothing here ships with the app. Feature overview:
 - **`as_input(pictures, device)`**: those bytes as the network's input (white 0, black -2).
 - **`read_blocks(model, vocab, images, *, batch=64) -> list[Reading]`**: greedy reading with a
   confidence, in input order.
+
+## `model/onnx_export.py`
+
+- **`export_onnx(model, vocab, path) -> Path`**: one ONNX file with the network, the loop that
+  writes the text and the characters. Reads one block per call.
+- **`check_onnx(model, vocab, path, blocks, atol=1e-3) -> float`**: compares ONNX Runtime with
+  PyTorch; returns the largest confidence difference. Raises `OnnxCheckError` if a text
+  differs, or a confidence by more than `atol`.
 
 ## `train/score.py`
 

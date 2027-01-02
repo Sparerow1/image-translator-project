@@ -6,11 +6,13 @@ Build scripts for the release package; not part of the app. Feature:
 ## `build.py`
 
 Builds, checks and archives the package. `main()` takes `--out` (required),
-`--weights`, `--work` (keep the build folder) and `--page` (also run the packaged app
+`--models`, `--work` (keep the build folder) and `--page` (also run the packaged app
 on this page). Every check raises `SystemExit` with the reason.
 
-- `check_weights(path) -> Path`: only the released Inksight 4 file, by name and SHA-256.
-- `check_contents(app)`: exactly one model file (ours), no GPL-only library, a notice
+- `OUR_WEIGHTS`: Inksight 4 and Inksight OCR.
+- `check_weights(models) -> list[Path]`: both released files in a folder (`None`: the model
+  cache), by name and SHA-256.
+- `check_contents(app)`: exactly our two model files, no GPL-only library, a notice
   for every Rust crate, and the three licence files.
 - `package_name() -> str`: archive name without its suffix.
 - `licence_texts(dist) -> list[str]`: licences of an installed library, plus those in
