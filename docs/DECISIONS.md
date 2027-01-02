@@ -41,7 +41,9 @@ custom training" for OCR.
 - **Result (2027-01-01):** 1.99 % on the 200 test pages (MangaOCR 3.59 %) and 11.4 % on the
   hard text (MangaOCR 26.6 %). Details: `docs/features/ocr-model-training.md`, "Full run".
 - **Our model is the app's default OCR (user, 2027-01-01)**, ahead of MangaOCR, which stays
-  as the other choice. Not built yet: the app uses MangaOCR until the provider is added.
+  as the other choice. **Built 2027-01-01** as "Inksight OCR" (`docs/features/ocr.md`): ONNX
+  Runtime on the CPU, MangaOCR as fallback. A MangaOCR saved in older settings is switched
+  once, since it was the only choice. `LICENSE` names the weights.
 - **Hard-text target measured (2026-12-31):** MangaOCR 26.6 % on the user's 239 checked
   hard blocks; ours must not do worse.
 - The weights fall under D12 (non-commercial).

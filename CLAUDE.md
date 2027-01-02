@@ -34,12 +34,11 @@ a dated session-log entry) and add or update the entry in
 
 ### Next steps (2027-01-01; details in `docs/PROGRESS.md`, "Start here")
 
-Our own OCR model (D13) is trained and beats MangaOCR: 1.99 % against 3.59 % on the 200
-test pages, 11.4 % against 26.6 % on the hard text. Weights: `../image-translator-runs/ocr-full-1/`.
+Our own OCR model (D13) is in the app as the default, "Inksight OCR"; MangaOCR is the fallback.
 
-1. Put it in the app as the **default OCR, ahead of MangaOCR** (decided by the user, not built
-   yet): ONNX export, OCR provider, default setting, CPU speed. MangaOCR stays selectable.
-2. Optional: look at what it still misreads (messy handwriting, possibly wrong labels).
+1. Rebuild the Linux package: it now holds both of our models (publishing needs the user's OK).
+2. Optional: look at what the OCR model still misreads (messy handwriting, possibly wrong
+   labels).
 
 Update or remove this list when a step is done.
 

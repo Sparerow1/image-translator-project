@@ -9,7 +9,7 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2027-01-01 (our OCR model chosen as the default, app work next; before that: full OCR run done, beats MangaOCR; before that: OCR fixes before the full run, B300 batch planning, hard-text scored; before that: OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2027-01-01 (Inksight OCR in the app; before that: our OCR model chosen as the default, app work next; before that: full OCR run done, beats MangaOCR; before that: OCR fixes before the full run, B300 batch planning, hard-text scored; before that: OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
 - **Done (2026-12-27): new ResNet-34 and RegNetX-3.2GF trained and compared.
   Inksight 4 stays the model; both are archived (user).** Results:
@@ -25,7 +25,7 @@ decided lives in `docs/DECISIONS.md`.
     fail, if that code broke); test which moments `measure` averages power over.
   - The missing Manga109 labels, which the idea was meant to come after, are
     still open.
-- **In progress: our own OCR model, from scratch (D13, decided 2026-12-29).** MangaOCR is
+- **Done: our own OCR model, from scratch (D13, decided 2026-12-29).** MangaOCR is
   the only model to compare against.
   - **Done:** training labels cleaned, 126,473 blocks to train on
     (`docs/features/ocr-training-data.md`). Text sources chosen (Aozora Bunko, Tatoeba) and
@@ -57,10 +57,12 @@ decided lives in `docs/DECISIONS.md`.
     checksums verified): checkpoints, the 3 million drawn blocks, real blocks, text, fonts, code,
     scripts and logs. `README.txt` there says how to restore.
   - **Decided (2027-01-01, user): our OCR model is the app's default, ahead of MangaOCR.**
-    **Not built yet:** the code still loads MangaOCR. Next: export to ONNX and check that its
-    readings match `best.pt`, add an OCR provider and registry entry, make it the default with
-    MangaOCR as the other choice, measure its speed on a CPU. Then tests, QA, docs.
-    Optional: look at the blocks it still gets wrong (messy handwriting, possibly wrong labels).
+    **Done (2027-01-01), QA-passed: in the app as "Inksight OCR".** The exported file scores
+    1.96 % (test pages) and 11.3 % (hard text), and reads a block in 0.11 s on the CPU
+    (MangaOCR 0.43 s). MangaOCR is the fallback. Details: `docs/features/ocr.md`.
+  - **Next:** rebuild the Linux package, which now holds both models (not built with the new
+    recipe yet; publishing needs the user's OK). Optional: look at the blocks it still gets
+    wrong (messy handwriting, possibly wrong labels); flag uncertain readings for review.
   - **4090 pod stopped (2026-12-31).** Its logs, QA scripts and hard-text scores are backed
     up in `/workspace/image-translator-backup/2026-12-31-ocr-tests/`.
   - **Power (user asked for 1,100 W):** code can't raise power; it only keeps the GPU busy.
@@ -465,8 +467,9 @@ build-and-test → independent QA → docs.
     fallback, only if it matches or beats CTD (D10 promotion rule).
 - **Open:** commercial use later? (Manga109 training-data terms restrict
   commercial use; noted in `THIRD_PARTY_MODELS.md`.)
-- **OCR has no fallback**: MangaOCR (`ocr-manga` extra, in `app-all`) is
-  required; if missing, jobs fail with a clear `PipelineError`.
+- **OCR:** Inksight OCR falls back to MangaOCR; if both are missing, jobs fail with a clear
+  `PipelineError`. Hand-edited settings with `null` in `version` or `models` fail to load
+  (found by QA, left as is).
 - **Translation provider `auto`** now picks by target language: Sakura for ZH,
   Ollama (Qwen 2.5 default) for EN. Previously Sakura (JA→ZH only) was chosen
   for EN jobs too.
@@ -491,7 +494,7 @@ build-and-test → independent QA → docs.
 - **Model registry alternates:** Paddle det / CRAFT detectors, Paddle det as
   the detection fallback, PaddleOCR JA/KO, MIT 48px/CTC, the "OCR — Manhwa"
   row, and Paddle KO params. Removed; the detection/restoration fallback is
-  OpenCV and OCR is MangaOCR only.
+  OpenCV. OCR is our own Inksight OCR by default, then MangaOCR (D13).
 - **Translation:** Qwen as the KO translator and `translator_ja`/
   `translator_ko` keys. Now `auto` picks Sakura for ZH and Ollama for EN.
 - **Skills / RAG wording:** `grammar/ko.md` and JA/KO workspace wording.
@@ -577,6 +580,14 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2027-01-01 — Inksight OCR in the app (D13)
+
+- Exported to one ONNX file (111 MB) that gives the same readings as PyTorch; provider,
+  registry, default, fallback to MangaOCR, Settings, self-check, release recipe, `LICENSE`.
+- Older settings with MangaOCR switch to the new default once.
+- QA passed: 592 tests, none failed or skipped. Not run: the heavy detector-training tests (that
+  code didn't change; they run on a pod). Two optional findings fixed and re-checked.
 
 ### 2027-01-01 — Full OCR run beats MangaOCR (D13)
 
