@@ -30,8 +30,18 @@ job fails with `PipelineError("OCR unavailable: …")`.
   loop that writes the text, and the character list. It is compared with PyTorch.
 - `PipelineOrchestrator._run_ocr` tries the fallback (`ocr_fallbacks` in `registry/builtin.py`).
 
-Inksight OCR reports a real confidence; MangaOCR always reports 1.0. Nothing uses it yet: it
-could flag uncertain readings for review (`docs/features/ocr-model-training.md`).
+**Uncertain readings are flagged for review (2027-01-02):** below 90 % confidence
+(`UNSURE_OCR` in `pipeline/orchestrator.py`) a text gets ⚠ and the reason in the review editor.
+
+| Blocks | Flagged | Of those, really wrong |
+|---|---|---|
+| 200 test pages | 4.5 % | 79 % |
+| Validation | 3.1 % | 74 % |
+| Hard text | 35.1 % | 85 % |
+
+On the test pages this catches 33 % of all wrong readings and 63 % of the badly wrong ones, so
+a text without a flag can still be wrong. MangaOCR always reports 1.0: its readings are never
+flagged. Sound effects are flagged only when they are translated.
 
 See `docs/reference/image_translator/providers.md`. How the model was trained:
 `docs/features/ocr-model-training.md`.

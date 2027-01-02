@@ -9,8 +9,13 @@ decided lives in `docs/DECISIONS.md`.
 
 ## Start here (next session)
 
-*Last updated 2027-01-01 (Inksight OCR in the app; before that: our OCR model chosen as the default, app work next; before that: full OCR run done, beats MangaOCR; before that: OCR fixes before the full run, B300 batch planning, hard-text scored; before that: OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
+*Last updated 2027-01-02 (uncertain readings flagged, faster text removal; before that: Inksight OCR in the app; before that: our OCR model chosen as the default, app work next; before that: full OCR run done, beats MangaOCR; before that: OCR fixes before the full run, B300 batch planning, hard-text scored; before that: OCR network written, trial 1 running on the RTX 3060; library versions capped; before that: OCR synthetic text blocks ready; before that: OCR training labels cleaned; before that: new ResNet-34 and RegNetX trained, Inksight 4 kept; before that: backbone choice and speed benchmark ready; before that: Linux package done; before that: two typeset/flag bugs and squares in the window fixed; before that: round 6 added to the app as Inksight 4; before that: round 6 vs CTD scored on the test set; before that: round 6 confirmed, training evaluation fixed; before that: checkpoints and galleries moved; before that: det-v4 trained, round 6 recommended; before that: D10: hard-case labels trimmed; det-v4 title letters done).*
 
+- **Done (2027-01-02): uncertain OCR readings are flagged for review**, and the review covers
+  every page. Details: `docs/features/ocr.md`, `docs/features/ui-and-review-editor.md`.
+- **Now: the restore stage.** Done (2027-01-02): plain bubbles are painted over without LaMa; 2.3 s
+  instead of 8.5 s per page on the CPU. Next, offered to the user: dark title badges (they turn into
+  a smeared dark bar), then page numbers (partly erased). No custom model needed.
 - **Done (2026-12-27): new ResNet-34 and RegNetX-3.2GF trained and compared.
   Inksight 4 stays the model; both are archived (user).** Results:
   `docs/features/detector-training.md`, "New ResNet-34 and RegNetX".
@@ -63,7 +68,7 @@ decided lives in `docs/DECISIONS.md`.
   - **Done (2027-01-01): Linux package rebuilt** with both models, 723 MB, same library versions
     as in December; passes its self-check. Publishing needs the user's OK.
   - **Next, optional:** look at the blocks it still gets
-    wrong (messy handwriting, possibly wrong labels); flag uncertain readings for review.
+    wrong (messy handwriting, possibly wrong labels).
   - **4090 pod stopped (2026-12-31).** Its logs, QA scripts and hard-text scores are backed
     up in `/workspace/image-translator-backup/2026-12-31-ocr-tests/`.
   - **Power (user asked for 1,100 W):** code can't raise power; it only keeps the GPU busy.
@@ -196,8 +201,7 @@ decided lives in `docs/DECISIONS.md`.
   it runs on: WSL gives a Linux package; Windows needs a Windows Python (none
   found on this PC) or a GitHub Actions build. Ollama/Sakura is still untested live (not installed
   on the dev box).
-- **Small wins:** speed up CPU-only text removal (`cv2.inpaint` for plain
-  white bubbles, LaMa only on textured art); cache the LaMa model across
+- **Small wins:** cache the LaMa model across
   jobs; download progress bar/cancel. See "Remaining work" for the full
   follow-up lists.
 - **Custom models (D9, D10):** the **text detector's data is ready**
@@ -303,6 +307,12 @@ build-and-test → independent QA → docs.
 
 ## Remaining work / open questions
 
+- **Review editor and window (found 2027-01-02, not fixed):**
+  - Closing the window while a step runs longer than 2 s aborts the app ("QThread: Destroyed
+    while thread is still running"): `closeEvent` waits only 2 s.
+  - "Treat as SFX" set during the review doesn't change the page.
+  - Opening images again during the pause empties the panel; that review can't be reopened.
+  - Two pages with the same file name export to the same file.
 - **Found while running the suite on a fresh pod (2026-12-21), not fixed:**
   - **chromadb 1.5.x** breaks the glossary/RAG tests: our test embedding
     function lacks `embed_query`. A fresh install today pulls 1.5.9; the
@@ -380,9 +390,8 @@ build-and-test → independent QA → docs.
     how calibrated the model is.
 
 - **LaMa follow-ups** (from step 5 QA, optional):
-  - CPU speed: ~7–14 s/page. Using `cv2.inpaint` for crops whose
-    surroundings are plain white (most bubbles) and LaMa only on textured
-    areas would cut this a lot (D5 left it for later).
+  - ~~CPU speed~~ (done 2027-01-02: plain bubbles are painted over).
+  - Page numbers can be partly erased (`samples/ja/101.png`, `110.png`).
   - A dark title badge (`samples/ja/102.png`, "score39 試行錯誤") comes out
     as a dark bar (seen in the spike too).
   - The model is reloaded and its 206 MB file re-hashed for every job; cache
@@ -580,6 +589,16 @@ build-and-test → independent QA → docs.
 Entries before 2026-12-09 describe the earlier manga + manhwa scope and the
 Track B training work. Paths under `model-fine-tune/training/` referenced in
 them were moved to `../image-translator-archive/training/`, which has since been deleted.
+
+### 2027-01-02 — Uncertain readings flagged; faster text removal (D13, D5)
+
+- Readings below 90 % confidence are flagged. The review now shows every page with its flags and
+  reasons. Older bugs fixed: only page 1 could be reviewed, the SFX box changed every page, a
+  click could open another text, a paused job could go on after a new start.
+- Text on flat colours is painted over without LaMa.
+- QA passed: 453 tests, none failed or skipped (the heavy detector-training tests were not run).
+  Left for later: the "Downloading the LaMa inpainting model" message can show although a job
+  ends up not needing it; very soft gradients may be filled flat (none on the samples).
 
 ### 2027-01-01 — Inksight OCR in the app (D13)
 

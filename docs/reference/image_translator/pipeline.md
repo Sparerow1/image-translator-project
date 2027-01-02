@@ -31,6 +31,8 @@ Thread-agnostic plain callables; the UI runs them on a QThread.
   page call: blank unless `job.translate_sfx`, else one `translate_sfx` pass
   (`_translate_sfx`). A `TranslationError` from the page call flags every
   dialogue region (`translation_error: …`, empty text) via `_to_translated`.
+  A reading below `UNSURE_OCR` (0.9) is flagged `unsure_reading: …`, except
+  sound effects that aren't translated.
   The page's glossary candidates go to `workspace.propose` right away
   (`_update_glossary(job, entries)`), so later pages see them. Regions keep
   page order, one `translate` `StageResult` each. Before the first page it yields the detector's

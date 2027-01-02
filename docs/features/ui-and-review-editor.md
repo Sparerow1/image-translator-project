@@ -19,8 +19,12 @@ The PySide6 desktop shell (`PLAN.md` "Architecture", "Review UI"):
   provider, **Translation review pass** (`auto` = on for Claude/OpenAI, off
   for local models; or `on`/`off`), API keys (stored via keyring),
   GPU/review/SFX toggles.
-- Bubbles the page review still flags after its one retry show ⚠ in the
-  review editor, with the reviewer's reason in the status line.
+- Texts to check show ⚠ in the review editor, with the reasons in the status line: bubbles the
+  page review still flags after its one retry, and uncertain OCR readings
+  (`docs/features/ocr.md`). In the page list, such pages read "⚠ name (N to check)"; click a page
+  to review it. With the review off, only the count in the "Done" message shows.
+- Correcting the Japanese text does not translate it again: edit the translation too. To keep
+  the original text on the page, clear its translation ("Treat as SFX" doesn't do that).
 - **Glossary banner** and **Series Glossary window** (Settings → *Series
   Glossary…*): review suggested names/terms — see
   `docs/features/rag-glossary.md`.
@@ -67,7 +71,9 @@ See `docs/reference/image_translator/ui.md`.
   source language; full import→translate→export with a written file and
   region count > 0; review-pause→continue; a page-review flag shown as ⚠
   in the review list before export; the Settings review-pass choice and its
-  save into the service config. `tests/e2e/test_glossary_ui.py`: glossary
+  save into the service config; reviewing several pages, opening each clicked
+  text, and translating again during a pause. `tests/integration/test_unsure_readings.py`:
+  which readings are flagged. `tests/e2e/test_glossary_ui.py`: glossary
   window, banner and Settings button. `tests/e2e/test_ui_fonts.py`: Japanese and
   Chinese show as text, not squares; notice when no font is found.
 - Run with `QT_QPA_PLATFORM=offscreen` (and system GL libs on

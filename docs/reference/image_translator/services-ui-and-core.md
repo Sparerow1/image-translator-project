@@ -29,7 +29,9 @@
   it to `service.config`, so provider/download changes apply to the next job
   without a restart). When a job finishes, the status bar shows "Done — N
   regions, N flagged, N exported." followed by any `JobResult.notices` (e.g.
-  no font for the target language). Public methods used by tests: `open_image`,
+  no font for the target language). During the review pause, clicking a page
+  shows it with its texts; Apply and the SFX box change only that page.
+  Starting a new job drops a paused one (`_end_paused_job`). Public methods used by tests: `open_image`,
   `set_target_lang`, `set_output_dir`,
   `start_translation`, `export_current`; attrs `last_job_finished`,
   `last_error`, `canvas`, `glossary_banner`. Glossary: `job_pending_glossary()`
@@ -54,6 +56,7 @@
   `approve_all_requested` / `review_requested` signals.
 - `image_canvas.ImageCanvas` / `RegionItem` — page view + selectable,
   drag-movable region overlays; `region_selected`/`region_changed` signals.
+  `select_region` selects only that region.
 - `fonts` — Japanese and Chinese text in the window:
   - `can_display(text, font)` — whether Qt can draw all of it (no squares).
   - `install_cjk_fonts(app, *, search_dirs=None) -> list[str]` — for each
@@ -63,7 +66,8 @@
   - `font_for(lang, base)` — `base` with the loaded fonts, `lang`'s first.
   - `missing_fonts_notice(missing)` — the status-bar message, or None.
 - `review_panel.ReviewPanel` — per-region editor; staged edits committed on
-  Apply; `applied`/`sfx_toggled`/`region_picked` signals.
+  Apply; `applied`/`sfx_toggled`/`region_picked` signals. The status line lists
+  why a text is flagged.
 - `settings_dialog.SettingsDialog(config, registry, compute, parent=None, *, open_glossary=None)` — a **Series Glossary…** button when `open_glossary` is given; model and
   provider dropdowns (the detector list shows names: CTD, Inksight 4, Basic, and
   saves ids; the OCR list likewise: Inksight OCR, MangaOCR), a **"Translation review pass"** choice (`auto`/`on`/
@@ -71,7 +75,8 @@
   **"Download models on first use"**, tooltip pointing to
   `THIRD_PARTY_MODELS.md`);
   `updated_config()` returns the edited copy.
-- `job_queue.JobQueue`,
+- `job_queue.JobQueue` — page list; `page_activated(row)` signal,
+  `set_flagged(counts)` marks pages with texts to check;
   `worker.PipelineWorker` (QThread; `run`/`resume`/`cancel`, signals
   `progress`/`region_ready`/`review_ready`/`finished`/`failed`).
 

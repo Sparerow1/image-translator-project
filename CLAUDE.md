@@ -32,12 +32,14 @@ makes a decision, update `docs/PROGRESS.md` ("Start here", roadmap status,
 a dated session-log entry) and add or update the entry in
 `docs/DECISIONS.md` — even when no code changed.
 
-### Next steps (2027-01-01; details in `docs/PROGRESS.md`, "Start here")
+### Next steps (2027-01-02; details in `docs/PROGRESS.md`, "Start here")
 
 Our own OCR model (D13) is in the app as the default, "Inksight OCR"; MangaOCR is the fallback.
 
-1. Publish the Linux package, only if the user OKs it (rebuilt 2027-01-01 with both models).
-2. Optional: look at what the OCR model still misreads (messy handwriting, possibly wrong
+1. Restore stage, under way: dark title badges, then page numbers that are partly erased.
+2. Publish the Linux package, only if the user OKs it (rebuilt 2027-01-01 with both models;
+   rebuild first: it lacks the review and restore changes of 2027-01-02).
+3. Optional: look at what the OCR model still misreads (messy handwriting, possibly wrong
    labels).
 
 Update or remove this list when a step is done.

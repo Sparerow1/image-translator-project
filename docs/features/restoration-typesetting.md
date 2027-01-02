@@ -14,10 +14,15 @@ translated text back into each region, approximating the original lettering
     big-LaMa model redraws the art where text was erased: screentone,
     hair, speed lines and backgrounds, not just a blur. Weights (206 MB, MIT)
     download on the first job ("Downloading the LaMa inpainting model…") and
-    are checksum-verified. It works on crops around each erased area: the
+    are checksum-verified. **Text on one flat colour, such as a white bubble, is
+    painted over without the model (since 2027-01-02, `fill_plain`):** faster,
+    and cleaner, as LaMa sometimes leaves smudges or invents lines there. On
+    the 32 samples that is 71 % of the erased text. For the rest, LaMa works on crops around each erased area: the
     mask is grown 8 px, each crop gets 64 px of context, and the result is
     blended across a further 3 px so seams don't show. Speed on the samples
-    is ~0.6–1.5 s/page on a GPU (RTX 3060 laptop) and ~7–14 s/page on CPU.
+    was ~0.6–1.5 s/page on a GPU (RTX 3060 laptop) with LaMa for everything. On
+    the CPU, 7 sample pages now take 2.3 s each on average (0.9–6.2 s)
+    instead of 8.5 s.
   - `OpenCVInpaintRestorer` (weightless `cv2.inpaint`, works offline): the
     automatic fallback when LaMa can't run (downloads off, no torch,
     download failure, GPU out of memory). Fine inside white bubbles, smudgy
@@ -73,7 +78,8 @@ See `docs/reference/image_translator/typeset.md` and
 
 - `AppConfig.models.restorer`; Settings dropdown from the registry.
 - Restoration params on the restorer: `LaMaMangaRestorer` `mask_dilate_px=8`,
-  `mask_blur_px=3`, `inpaint_size=1024`, `crop_margin_px=64`;
+  `mask_blur_px=3`, `inpaint_size=1024`, `crop_margin_px=64`,
+  `plain_tolerance=16` (-1 sends all text to LaMa);
   `OpenCVInpaintRestorer` `mask_dilate_px=6`.
 - Settings → "Download models on first use" also covers LaMa.
 - Typeset font size range `[8, 48]`, min margin 4px (`layout.py`).
@@ -118,7 +124,8 @@ See `docs/reference/image_translator/typeset.md` and
   boxes and is < 60% of box fill; OpenCV inpaint lightens erased strokes and
   leaves the page untouched away from them.
 - `tests/e2e/test_app_flow.py::test_clearing_a_translation_in_review_keeps_original_text`.
-- `tests/unit/test_lama_restorer.py` — mask growth, crop planning (merge
+- `tests/unit/test_lama_restorer.py` — the plain fill (bubbles, art close by, partly
+  masked letters, tolerance), mask growth, crop planning (merge
   rule, no snowballing), model inputs (padding, ranges), scaled path,
   paste-back never beyond the feather band, overlapping crops reading the
   page filled so far, feather weights, error mapping, download notice.
@@ -132,7 +139,7 @@ Mask (pixel-level with CTD, since 2026-12-14) + typeset + export + the
 weightless `OpenCVInpaintRestorer`: **complete & tested** (app restores +
 typesets offline). Text over textured art still looks smudgy with
 `cv2.inpaint`; big-LaMa (wired 2026-12-14) fixes that. Known issues: a dark
-title badge can come out as a dark bar; CPU-only machines take ~7–14 s/page.
+title badge can come out as a dark bar; page numbers can be partly erased.
 Typesetting fonts (2026-12-15): Chinese no longer renders as boxes, and
 English is no longer drawn bold. Known issue: the last line of a tightly
 fitted box can run past its bottom edge (the layout and drawing measure

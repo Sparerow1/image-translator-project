@@ -519,9 +519,8 @@ fall back to OpenCV.
 - `lama_mpe`, `aot` and `lama_large` are **removed** from the app and from
   Settings. Saved configs that select them load as `lama_manga`.
 - `opencv_inpaint` stays as the selectable, weightless fallback.
-- LaMa runs on every masked crop for now. Using `cv2.inpaint` for plain
-  white bubbles, to speed up CPU-only machines, is a possible later
-  optimization.
+- LaMa redraws text over art. Text on one flat colour is painted over with that
+  colour instead (user, 2027-01-02): 8.5 s → 2.3 s per page on the CPU, and cleaner.
 
 ### Consequences
 
