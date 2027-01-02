@@ -509,7 +509,7 @@ def test_training_refuses_missing_packs_and_broken_numbers(tmp_path, monkeypatch
 
 # --- the app's ONNX file ----------------------------------------------------------------
 
-def test_the_exported_file_reads_like_the_network_in_the_app(tmp_path):
+def test_the_exported_file_reads_like_the_network_in_the_app(tmp_path, capfd):
     """Training, export and the app's provider together, on a network that learned two texts."""
     from PIL import Image
 
@@ -526,7 +526,10 @@ def test_the_exported_file_reads_like_the_network_in_the_app(tmp_path):
     # Other shapes than the one it was exported with, and a text of the greatest length.
     blocks = [tall, *(rng.integers(0, 256, size, np.uint8) for size in
                       ((8, 8), (30, 90), (200, 40), (400, 500)))]
+    capfd.readouterr()
     assert onnx_export.check_onnx(model, vocab, path, blocks) < 1e-3
+    # ONNX Runtime warns for every character if the loop's growing sizes are noted as fixed.
+    assert "Expected shape" not in capfd.readouterr().err
 
     provider = InksightOCRProvider(cache_root=tmp_path / "cache")
     provider.weights = WeightSpec("Tiny", "tiny.onnx", "ocr", "", sha256_of(path),
