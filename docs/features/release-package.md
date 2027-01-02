@@ -8,8 +8,8 @@ A folder with the app and everything it needs, so users don't install Python
 never included (`docs/DECISIONS.md` D3, D12) and download on first use. CTD stays the
 default detector.
 
-- **Linux x86_64:** `image-translator-0.1.0-linux-x86_64.tar.gz`, 621 MB
-  (1.7 GB unpacked), CPU only. CUDA would add about 3.5 GB.
+- **Linux x86_64:** `image-translator-0.1.0-linux-x86_64.tar.gz`, 723 MB
+  (1.8 GB unpacked), CPU only. CUDA would add about 3.5 GB.
 - **Windows:** not built yet. PyInstaller can't build for another system, so it has
   to be built on Windows.
 - **Not published.** That needs the user's OK.
@@ -52,7 +52,9 @@ The weights come from the model cache, or from a folder laid out like it (`--mod
 ### When a library changes
 
 `requirements.txt` pins only the direct dependencies, so a new environment can bring
-newer versions of the others. Published wheels often leave out the licences of code
+newer versions of the others. To get the same ones again, turn the library headings in the
+last package's `THIRD_PARTY_LICENSES.txt` into a `uv pip install -c` constraints file, as done
+on 2027-01-01. Published wheels often leave out the licences of code
 compiled into them. Those are in `release/licenses/`:
 
 | File | For | When it changes |
@@ -79,6 +81,7 @@ compiled into them. Those are in `release/licenses/`:
 
 ## Status
 
-Linux package built and QA-passed (2026-12-26), not published. **It predates Inksight OCR:**
-the recipe includes it since 2027-01-01, but no package has been built with it yet. Not tested: a real X11
+Linux package rebuilt with Inksight OCR (2027-01-01), not published. It passes its
+self-check on a page, and also with an empty model cache (only its own weights). The recipe
+was QA-passed on 2026-12-26; the package of that day is kept next to the new one. Not tested: a real X11
 desktop, other Linux distributions, saving API keys in the system keyring.

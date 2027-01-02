@@ -60,8 +60,9 @@ decided lives in `docs/DECISIONS.md`.
     **Done (2027-01-01), QA-passed: in the app as "Inksight OCR".** The exported file scores
     1.96 % (test pages) and 11.3 % (hard text), and reads a block in 0.11 s on the CPU
     (MangaOCR 0.43 s). MangaOCR is the fallback. Details: `docs/features/ocr.md`.
-  - **Next:** rebuild the Linux package, which now holds both models (not built with the new
-    recipe yet; publishing needs the user's OK). Optional: look at the blocks it still gets
+  - **Done (2027-01-01): Linux package rebuilt** with both models, 723 MB, same library versions
+    as in December; passes its self-check. Publishing needs the user's OK.
+  - **Next, optional:** look at the blocks it still gets
     wrong (messy handwriting, possibly wrong labels); flag uncertain readings for review.
   - **4090 pod stopped (2026-12-31).** Its logs, QA scripts and hard-text scores are backed
     up in `/workspace/image-translator-backup/2026-12-31-ocr-tests/`.
@@ -79,8 +80,7 @@ decided lives in `docs/DECISIONS.md`.
 - **Done (2026-12-26): Linux package (step 9), QA-passed.** 621 MB, at
   `../image-translator-runs/package/`, Inksight 4 included. How to build it, and what X11
   users must install: `docs/features/release-package.md`.
-  - **Not published; needs the user's OK.** Rebuild first: `THIRD_PARTY_MODELS.md` inside
-    it still says Inksight 4 isn't included.
+  - **Rebuilt 2027-01-01 with Inksight OCR (723 MB). Not published; needs the user's OK.**
   - Optional, from QA: three crates with another path form escape the build's Rust check
     (their texts are included); the GPL refusal reads only the start of a licence line; name
     CDDL-1.0 (`inferno`) in the Rust intro. Also: pin the indirect dependencies.
@@ -587,7 +587,7 @@ them were moved to `../image-translator-archive/training/`, which has since been
   registry, default, fallback to MangaOCR, Settings, self-check, release recipe, `LICENSE`.
 - Older settings with MangaOCR switch to the new default once.
 - QA passed: 592 tests, none failed or skipped. Not run: the heavy detector-training tests (that
-  code didn't change; they run on a pod). Two optional findings fixed and re-checked.
+  code didn't change; they run on a pod). Linux package rebuilt with both models. Two optional findings fixed and re-checked.
 
 ### 2027-01-01 — Full OCR run beats MangaOCR (D13)
 

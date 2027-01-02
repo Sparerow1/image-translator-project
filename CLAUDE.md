@@ -36,7 +36,7 @@ a dated session-log entry) and add or update the entry in
 
 Our own OCR model (D13) is in the app as the default, "Inksight OCR"; MangaOCR is the fallback.
 
-1. Rebuild the Linux package: it now holds both of our models (publishing needs the user's OK).
+1. Publish the Linux package, only if the user OKs it (rebuilt 2027-01-01 with both models).
 2. Optional: look at what the OCR model still misreads (messy handwriting, possibly wrong
    labels).
 
