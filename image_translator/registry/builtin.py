@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from ..models.enums import Stage
 from ..providers.detection import CTDDetector, DetV4Detector, OpenCVDetector
-from ..providers.ocr import MangaOCRProvider
+from ..providers.ocr import InksightOCRProvider, MangaOCRProvider
 from ..providers.restoration import LaMaMangaRestorer, OpenCVInpaintRestorer
 from .registry import ModelRegistry
 
@@ -20,6 +20,8 @@ from .registry import ModelRegistry
 # unavailable (so the app still produces output instead of erroring).
 FALLBACK_DETECTOR = "opencv"
 FALLBACK_RESTORER = "opencv_inpaint"
+# Used when our own OCR model can't run: its weights are not published.
+FALLBACK_OCR = "manga_ocr"
 
 
 def detector_fallbacks(model_id: str) -> tuple[str, ...]:
@@ -31,9 +33,14 @@ def detector_fallbacks(model_id: str) -> tuple[str, ...]:
     return (FALLBACK_DETECTOR,)
 
 
+def ocr_fallbacks(model_id: str) -> tuple[str, ...]:
+    """OCR engines to try, in order, when ``model_id`` can't run."""
+    return (FALLBACK_OCR,) if model_id == "inksight_ocr" else ()
+
+
 def build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True
                            ) -> ModelRegistry:
-    """Return a registry with the upstream models (``PLAN.md``) and our own detector.
+    """Return a registry with the upstream models (``PLAN.md``) and our own.
 
     Args:
         allow_downloads: Called each time a model that needs downloaded
@@ -55,6 +62,9 @@ def build_default_registry(*, allow_downloads: Callable[[], bool] = lambda: True
                       label="Basic")
 
     # --- OCR ---
+    registry.register(Stage.OCR, "inksight_ocr",
+                      lambda c: InksightOCRProvider(device=c.torch_device),
+                      label="Inksight OCR", installed=InksightOCRProvider.is_installed)
     registry.register(Stage.OCR, "manga_ocr",
                       lambda c: MangaOCRProvider(device=c.torch_device),
                       label="MangaOCR")

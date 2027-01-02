@@ -3,7 +3,8 @@
 When the selected detector/restorer's weights or deps are missing, the
 pipeline must degrade to the built-in OpenCV providers and still produce
 output — not raise an error dialog (see `docs/features/pipeline-orchestration`).
-OCR has no fallback: an unavailable MangaOCR fails the job with a clear error.
+Inksight OCR falls back to MangaOCR, which has no fallback: without it the job fails
+with a clear error.
 """
 
 from __future__ import annotations
@@ -78,7 +79,7 @@ def test_pipeline_falls_back_to_opencv_and_completes(fake_translation, make_imag
 
 def test_ocr_unavailable_fails_job_with_clear_error(fake_translation, make_image,
                                                     tmp_path):
-    # MangaOCR is the only OCR engine; when it is unavailable the job fails
+    # MangaOCR is the last OCR engine; when it is unavailable the job fails
     # with a PipelineError naming the cause, instead of a silent fallback.
     reg = ModelRegistry()
     reg.register(Stage.DETECTION, "fake", lambda c: FakeDetector(region_count=1))
@@ -256,3 +257,41 @@ def test_missing_det_v4_and_ctd_fall_back_to_opencv(fake_translation, make_image
     assert notes[1].startswith("CTD detector unavailable") and "using Basic" in notes[1]
     assert len(notes) == 2
     assert list(tmp_path.glob("*_translated*"))
+
+
+def _inksight_events(manga_ocr, fake_translation, image_paths, tmp_path):
+    """Run a job with Inksight OCR selected but its weights missing."""
+    from image_translator.providers.ocr import InksightOCRProvider
+
+    reg = ModelRegistry()
+    reg.register(Stage.DETECTION, "fake", lambda c: FakeDetector(region_count=2))
+    reg.register(Stage.OCR, "inksight_ocr", label="Inksight OCR",
+                 factory=lambda c: InksightOCRProvider(cache_root=tmp_path / "cache"))
+    reg.register(Stage.OCR, "manga_ocr", manga_ocr, label="MangaOCR")
+    reg.register(Stage.RESTORATION, "fake", lambda c: FakeRestorer())
+    orch = PipelineOrchestrator(registry=reg, compute=CPUBackend(),
+                                translation=fake_translation, workspace=None)
+    job = TranslationJob(job_id="ocr", target_lang=TargetLang.EN, image_paths=image_paths,
+                         series_slug="demo", output_dir=tmp_path)
+    state = orch.create_state(job, ModelSelection(detector="fake", ocr="inksight_ocr",
+                                                  restorer="fake"))
+    return state, list(orch.run_pre_review(state))
+
+
+def test_missing_inksight_ocr_falls_back_to_manga_ocr_and_keeps_using_it(
+        fake_translation, make_image, tmp_path):
+    made = []
+    page = make_image()
+    state, events = _inksight_events(
+        lambda c: made.append(FakeOCRProvider(default_text="あ")) or made[-1],
+        fake_translation, [page, page], tmp_path)
+    notes = [(e.stage, e.message) for e in events if "unavailable" in e.message]
+    assert notes == [("ocr", "Inksight OCR unavailable — using MangaOCR.")]
+    assert len(made) == 1   # reused for the second page
+    assert [[r.ocr.text for r in p.translated] for p in state.pages] == [["あ", "あ"]] * 2
+
+
+def test_job_fails_when_inksight_ocr_and_manga_ocr_are_both_missing(
+        fake_translation, make_image, tmp_path):
+    with pytest.raises(PipelineError, match="manga-ocr"):
+        _inksight_events(lambda c: _UnavailableOCR(), fake_translation, [make_image()], tmp_path)

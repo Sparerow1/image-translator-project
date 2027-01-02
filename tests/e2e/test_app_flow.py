@@ -316,6 +316,40 @@ def test_settings_shows_the_saved_detector(qtbot, fake_keyring, monkeypatch):
         assert dialog._detector.currentText() == shown
 
 
+def test_settings_offers_inksight_ocr_first_and_keeps_the_default_without_it(
+        qtbot, fake_keyring, monkeypatch):
+    from image_translator.providers.ocr import InksightOCRProvider
+    from image_translator.registry.builtin import build_default_registry
+    from image_translator.ui.settings_dialog import SettingsDialog
+
+    for installed, names in ((True, ["Inksight OCR", "MangaOCR"]), (False, ["MangaOCR"])):
+        monkeypatch.setattr(InksightOCRProvider, "is_installed", lambda value=installed: value)
+        dialog = SettingsDialog(AppConfig(), build_default_registry(), CPUBackend())
+        qtbot.addWidget(dialog)
+        assert [dialog._ocr.itemText(i) for i in range(dialog._ocr.count())] == names
+        assert dialog._ocr.currentText() == names[0]
+        # Saving other settings while the weights are missing must not switch to MangaOCR.
+        assert dialog.updated_config().models.ocr == "inksight_ocr"
+
+
+def test_choosing_manga_ocr_in_settings_is_saved_as_its_id(qtbot, fake_keyring, monkeypatch):
+    from image_translator.providers.ocr import InksightOCRProvider
+    from image_translator.registry.builtin import build_default_registry
+    from image_translator.ui.settings_dialog import SettingsDialog
+
+    monkeypatch.setattr(InksightOCRProvider, "is_installed", lambda: True)
+    dialog = SettingsDialog(AppConfig(), build_default_registry(), CPUBackend())
+    qtbot.addWidget(dialog)
+    dialog._ocr.setCurrentText("MangaOCR")
+    config = dialog.updated_config()
+    assert config.models.ocr == "manga_ocr"
+    again = SettingsDialog(config, build_default_registry(), CPUBackend())
+    qtbot.addWidget(again)
+    assert again._ocr.currentText() == "MangaOCR"
+    again._ocr.setCurrentText("Inksight OCR")
+    assert again.updated_config().models.ocr == "inksight_ocr"
+
+
 def test_settings_offers_big_lama_as_default_restorer(qtbot, fake_keyring):
     from image_translator.registry.builtin import build_default_registry
     from image_translator.ui.settings_dialog import SettingsDialog

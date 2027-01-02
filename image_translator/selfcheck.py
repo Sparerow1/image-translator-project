@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 LIBRARIES = ("cv2", "torch", "transformers", "sentence_transformers", "manga_ocr", "chromadb",
+             "onnxruntime",
              "anthropic", "openai", "ollama", "keyring")
 
 
@@ -60,6 +61,20 @@ def _check_detector() -> str:
     return "Inksight 4 loads and runs"
 
 
+def _check_ocr() -> str:
+    from PIL import Image
+
+    from .models.regions import RegionCrop
+    from .providers.ocr import InksightOCRProvider
+
+    if not InksightOCRProvider.is_installed():
+        if getattr(sys, "frozen", False):
+            raise RuntimeError("the Inksight OCR weights are missing from the package")
+        return "Inksight OCR is not installed (optional)"
+    InksightOCRProvider().recognize(RegionCrop(0, Image.new("RGB", (64, 96), "white")))
+    return "Inksight OCR loads and runs"
+
+
 def _check_window() -> str:
     from PySide6.QtWidgets import QApplication
 
@@ -77,11 +92,14 @@ def _check_page(page: Path) -> str:
     from .models.enums import TargetLang
     from .models.job import TranslationJob
     from .providers.detection import DetV4Detector
+    from .providers.ocr import InksightOCRProvider
     from .providers.translation.fake import FakeTranslationProvider
     from .services.pipeline_service import PipelineService
     from .translation.orchestrator import TranslationOrchestrator
 
-    models = ModelSelection(detector="det_v4" if DetV4Detector.is_installed() else "ctd")
+    models = ModelSelection(
+        detector="det_v4" if DetV4Detector.is_installed() else "ctd",
+        ocr="inksight_ocr" if InksightOCRProvider.is_installed() else "manga_ocr")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         service = PipelineService(AppConfig(), workspace_root=Path(folder) / "series")
         job = TranslationJob("self-check", TargetLang.EN, [page], "self-check",
@@ -110,7 +128,7 @@ def run_self_check(page: Path | None = None) -> int:
     """Run every check, print one line each, and return 0 if all passed, else 1."""
     checks: list[tuple[str, Callable[[], str]]] = [
         ("libraries", _check_libraries), ("resources", _check_resources),
-        ("glossary", _check_glossary), ("detector", _check_detector),
+        ("glossary", _check_glossary), ("detector", _check_detector), ("ocr", _check_ocr),
         ("window", _check_window)]
     if page is not None:
         checks.append(("page", lambda: _check_page(page)))

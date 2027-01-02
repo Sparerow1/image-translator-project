@@ -30,7 +30,7 @@ from ..models.job import JobResult, TranslationJob
 from ..models.regions import OCRResult, Page, TextRegion, TranslatedRegion, TranslationResult
 from ..models.translation import GlossaryEntry, GlossaryHit
 from ..rag.workspace import SeriesWorkspace
-from ..registry.builtin import FALLBACK_RESTORER, detector_fallbacks
+from ..registry.builtin import FALLBACK_RESTORER, detector_fallbacks, ocr_fallbacks
 from ..registry.registry import ModelRegistry
 from ..translation.orchestrator import OrchestratedTranslation, TranslationOrchestrator
 from ..translation.page import PageItem
@@ -116,7 +116,8 @@ class PipelineOrchestrator:
 
             yield self._progress("ocr", page.index, total, "Recognizing text")
             page.translated = []
-            ocr_by_region = self._run_ocr(ocr, page)
+            ocr_by_region, ocr = yield from self._run_ocr(ocr, page, total,
+                                                          state.models.ocr)
 
             yield self._progress("translate", page.index, total, "Translating")
             yield from self._translate_page(state.job, page, ocr_by_region, total)
@@ -274,7 +275,7 @@ class PipelineOrchestrator:
     def _crop_config_for(self, ocr) -> CropConfig:
         """Disable crop rotation for OCR engines that read vertical natively.
 
-        MangaOCR handles vertical text directly, so pre-rotating its crops would
+        Both real engines handle vertical text directly, so pre-rotating their crops would
         corrupt the reading; recognizers that only read horizontal text keep the
         vertical-rotate behaviour.
         """
@@ -283,21 +284,33 @@ class PipelineOrchestrator:
             return replace(self.crop_config, vertical_rotate=False)
         return self.crop_config
 
-    @staticmethod
-    def _run_ocr(ocr, page: Page) -> dict[int, OCRResult]:
-        """Recognize each crop on ``page``, keyed by region id.
+    def _run_ocr(self, ocr, page: Page, total: int, selected_id: str
+                 ) -> Generator[StageResult, None, tuple[dict[int, OCRResult], Any]]:
+        """Recognize each crop on ``page``, trying the selected engine's fallbacks.
 
-        There is no OCR fallback: MangaOCR (the ``ocr-manga`` extra, included in
-        ``app-all``) is required, so an unavailable engine fails the job with a
-        clear :class:`PipelineError`.
+        Yields a user-visible note before a fallback runs.
+
+        Returns:
+            ``(results by region id, engine_to_reuse)``; later pages reuse the
+            engine that worked.
+
+        Raises:
+            PipelineError: No engine could run.
         """
-        results: dict[int, OCRResult] = {}
-        for crop in page.crops:
+        fallbacks = [model_id for model_id in ocr_fallbacks(selected_id)
+                     if (Stage.OCR, model_id) in self.registry]
+        while True:
             try:
-                results[crop.region_id] = ocr.recognize(crop)
-            except ProviderUnavailableError as exc:
-                raise PipelineError(f"OCR unavailable: {exc}") from exc
-        return results
+                return {crop.region_id: ocr.recognize(crop) for crop in page.crops}, ocr
+            except (ProviderUnavailableError, ModelLoadError) as exc:
+                if not fallbacks:
+                    raise PipelineError(f"OCR unavailable: {exc}") from exc
+                fallback_id = fallbacks.pop(0)
+                note = (f"{self.registry.entry(Stage.OCR, selected_id).label} unavailable — "
+                        f"using {self.registry.entry(Stage.OCR, fallback_id).label}.")
+                logger.warning("%s (%s)", note, exc)
+            yield StageResult("ocr", self._percent("ocr", page.index, total), page.index, note)
+            ocr = self.registry.create(Stage.OCR, fallback_id, self.compute)
 
     @staticmethod
     def _download_notice(provider) -> str | None:

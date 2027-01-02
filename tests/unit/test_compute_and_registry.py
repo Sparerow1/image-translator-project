@@ -8,7 +8,12 @@ from image_translator.compute import CPUBackend, available_backends, backend, de
 from image_translator.errors import RegistryError
 from image_translator.models.enums import Stage
 from image_translator.providers.detection import DetV4Detector
-from image_translator.registry.builtin import build_default_registry, detector_fallbacks
+from image_translator.providers.ocr import InksightOCRProvider
+from image_translator.registry.builtin import (
+    build_default_registry,
+    detector_fallbacks,
+    ocr_fallbacks,
+)
 from image_translator.registry.registry import ModelRegistry
 
 
@@ -107,8 +112,24 @@ def test_detector_fallback_order(model_id, expected):
     assert detector_fallbacks(model_id) == expected
 
 
+@pytest.mark.parametrize(("installed", "expected"), [
+    (True, ["inksight_ocr", "manga_ocr"]), (False, ["manga_ocr"])])
+def test_inksight_ocr_is_offered_only_when_its_weights_are_there(monkeypatch, installed,
+                                                                expected):
+    monkeypatch.setattr(InksightOCRProvider, "is_installed", lambda: installed)
+    reg = build_default_registry()
+    assert reg.available(Stage.OCR, CPUBackend()) == expected
+    assert isinstance(reg.create(Stage.OCR, "inksight_ocr", CPUBackend()), InksightOCRProvider)
+
+
+def test_only_inksight_ocr_has_a_fallback():
+    assert ocr_fallbacks("inksight_ocr") == ("manga_ocr",)
+    assert ocr_fallbacks("manga_ocr") == ()
+
+
 def test_default_registry_has_japanese_manga_models_only(monkeypatch):
     monkeypatch.setattr(DetV4Detector, "is_installed", lambda: False)
+    monkeypatch.setattr(InksightOCRProvider, "is_installed", lambda: False)
     reg = build_default_registry()
     cpu = CPUBackend()
     assert reg.available(Stage.DETECTION, cpu) == ["ctd", "opencv"]
@@ -118,7 +139,7 @@ def test_default_registry_has_japanese_manga_models_only(monkeypatch):
 
 def test_default_registry_resolves_plan_defaults():
     reg = build_default_registry()
-    for stage, model_id in [(Stage.DETECTION, "ctd"), (Stage.OCR, "manga_ocr"),
+    for stage, model_id in [(Stage.DETECTION, "ctd"), (Stage.OCR, "inksight_ocr"),
                             (Stage.RESTORATION, "lama_manga")]:
         assert (stage, model_id) in reg
 

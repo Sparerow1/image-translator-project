@@ -66,7 +66,7 @@ class ModelSelection(BaseModel):
     """Per-stage model ids the user has selected (``PLAN.md`` defaults)."""
 
     detector: str = "ctd"
-    ocr: str = "manga_ocr"
+    ocr: str = "inksight_ocr"
     restorer: str = "lama_manga"
 
     @model_validator(mode="before")
@@ -112,6 +112,19 @@ class ProviderSettings(BaseModel):
         return value if value in {"auto", "on", "off"} else "auto"
 
 
+def _forget_only_choice(data: dict) -> None:
+    """Drop a saved MangaOCR from before there was another OCR model to choose.
+
+    It was saved because it was the only one, so the new default applies. Files
+    with a ``version`` were written since, and keep their choice.
+    """
+    models = data.get("models")
+    if "version" not in data and isinstance(models, dict):
+        for key in ("ocr", "ocr_manga"):
+            if models.get(key) == "manga_ocr":
+                del models[key]
+
+
 class AppConfig(BaseModel):
     """Top-level persisted application settings.
 
@@ -119,6 +132,8 @@ class AppConfig(BaseModel):
     (``python-code-quality`` "Secrets & config").
     """
 
+    version: int = 2
+    """Format of the saved file; older files have none."""
     target_lang: TargetLang = TargetLang.EN
     models: ModelSelection = Field(default_factory=ModelSelection)
     providers: ProviderSettings = Field(default_factory=ProviderSettings)
@@ -150,4 +165,6 @@ class AppConfig(BaseModel):
             data = json.loads(source.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ConfigError(f"Could not read config from {source}") from exc
+        if isinstance(data, dict):
+            _forget_only_choice(data)
         return cls.model_validate(data)

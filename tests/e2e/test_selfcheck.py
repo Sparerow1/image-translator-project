@@ -28,7 +28,7 @@ def test_self_check_passes_and_opens_the_window(qapp, monkeypatch, capsys, no_li
     out = capsys.readouterr().out
     assert [line.split()[:2] for line in out.splitlines() if line.startswith("OK")] == [
         ["OK", f"{name}:"] for name in ("libraries", "resources", "glossary", "detector",
-                                        "window")]
+                                        "ocr", "window")]
 
 
 def test_every_broken_part_is_reported(qapp, monkeypatch, capsys):
@@ -81,18 +81,22 @@ def test_page_check_fails_when_no_text_was_read(sample_image_ja, monkeypatch, fa
 
 def test_package_without_its_weights_fails_the_check(monkeypatch):
     from image_translator.providers.detection import DetV4Detector
+    from image_translator.providers.ocr import InksightOCRProvider
 
-    monkeypatch.setattr(DetV4Detector, "is_installed", classmethod(lambda cls: False))
-    assert "optional" in selfcheck._check_detector()
+    for model in (DetV4Detector, InksightOCRProvider):
+        monkeypatch.setattr(model, "is_installed", classmethod(lambda cls: False))
+    checks = (selfcheck._check_detector, selfcheck._check_ocr)
+    assert all("optional" in check() for check in checks)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    with pytest.raises(RuntimeError, match="missing from the package"):
-        selfcheck._check_detector()
+    for check in checks:
+        with pytest.raises(RuntimeError, match="missing from the package"):
+            check()
 
 
 @pytest.fixture
 def fake_embeddings(monkeypatch):
     """A quick stand-in for the e5 model that does not count as the offline fallback."""
-    from image_translator.providers.ocr import FakeOCRProvider
+    from image_translator.providers.ocr import FakeOCRProvider, InksightOCRProvider
     from image_translator.rag import workspace
     from image_translator.registry import builtin
 
@@ -103,6 +107,7 @@ def fake_embeddings(monkeypatch):
 
     monkeypatch.setattr(workspace.SeriesWorkspace, "uses_offline_embeddings", False)
     monkeypatch.setattr(workspace, "_build_embedding_function", Quick)
+    monkeypatch.setattr(InksightOCRProvider, "is_installed", classmethod(lambda cls: False))
     monkeypatch.setattr(builtin, "MangaOCRProvider",
                         lambda **kw: FakeOCRProvider(default_text="テスト"))
 

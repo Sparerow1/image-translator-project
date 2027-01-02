@@ -73,8 +73,15 @@ class SettingsDialog(QDialog):
             "installed. Basic: built-in, "
             "needs no download, less accurate.")
         form.addRow("Detector", self._detector)
-        self._ocr = self._combo(
-            registry.available(Stage.OCR, compute), config.models.ocr)
+        self._ocr = QComboBox()
+        for model_id in registry.available(Stage.OCR, compute):
+            self._ocr.addItem(registry.entry(Stage.OCR, model_id).label, model_id)
+        self._ocr.setCurrentIndex(max(0, self._ocr.findData(config.models.ocr)))
+        self._shown_ocr = self._ocr.currentData()
+        self._ocr.setToolTip(
+            "Inksight OCR: our own model and the default, with about half as many "
+            "errors; listed only when its weights file is installed. MangaOCR: used "
+            "when it isn't.")
         form.addRow("OCR", self._ocr)
         self._restorer = self._combo(
             registry.available(Stage.RESTORATION, compute), config.models.restorer)
@@ -187,7 +194,9 @@ class SettingsDialog(QDialog):
         """Return a new :class:`AppConfig` reflecting the dialog's selections."""
         cfg = self._config.model_copy(deep=True)
         cfg.models.detector = self._detector.currentData()
-        cfg.models.ocr = self._ocr.currentText()
+        if self._ocr.currentData() != self._shown_ocr:
+            # Left alone, the saved choice stays, even while its weights are missing.
+            cfg.models.ocr = self._ocr.currentData()
         cfg.models.restorer = self._restorer.currentText()
         cfg.providers.provider = self._provider.currentText()
         cfg.providers.page_review = self._page_review.currentText()

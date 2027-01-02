@@ -44,7 +44,8 @@ class _NoBackendKeyring:
 def test_config_defaults_match_plan():
     cfg = AppConfig()
     assert cfg.models.detector == "ctd"
-    assert cfg.models.ocr == "manga_ocr"
+    # Our own OCR model replaced MangaOCR as the default on 2027-01-01 (D13).
+    assert cfg.models.ocr == "inksight_ocr"
     # big-LaMa replaced PLAN.md's LaMa MPE default on 2026-12-14 (D3/D5).
     assert cfg.models.restorer == "lama_manga"
     assert cfg.providers.claude_model.startswith("claude")
@@ -95,14 +96,28 @@ def test_legacy_config_with_manhwa_fields_loads(tmp_path):
     loaded = AppConfig.load(path)
     assert loaded.target_lang is TargetLang.ZH
     assert loaded.models.detector == "ctd"
-    assert loaded.models.ocr == "manga_ocr"
+    assert loaded.models.ocr == "inksight_ocr"
     assert loaded.models.restorer == "lama_manga"   # aot removed -> default
     assert not hasattr(loaded, "content_type")
 
 
 def test_legacy_removed_ocr_id_resets_to_default():
     models = ModelSelection.model_validate({"ocr_manga": "easyocr_ja"})
-    assert models.ocr == "manga_ocr"
+    assert models.ocr == "inksight_ocr"
+
+
+def test_manga_ocr_saved_as_the_only_choice_becomes_the_new_default(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"models": {"detector": "opencv", "ocr": "manga_ocr"}}),
+                    encoding="utf-8")
+    loaded = AppConfig.load(path)
+    assert loaded.models.ocr == "inksight_ocr" and loaded.models.detector == "opencv"
+
+
+def test_manga_ocr_chosen_since_then_is_kept(tmp_path):
+    path = tmp_path / "config.json"
+    AppConfig(models=ModelSelection(ocr="manga_ocr")).save(path)
+    assert AppConfig.load(path).models.ocr == "manga_ocr"
 
 
 def test_keyring_set_get_delete(fake_keyring):
