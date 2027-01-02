@@ -194,8 +194,9 @@ class SettingsDialog(QDialog):
         """Return a new :class:`AppConfig` reflecting the dialog's selections."""
         cfg = self._config.model_copy(deep=True)
         cfg.models.detector = self._detector.currentData()
-        if self._ocr.currentData() != self._shown_ocr:
-            # Left alone, the saved choice stays, even while its weights are missing.
+        # Left alone, the saved choice stays, even while its weights are missing.
+        known = (Stage.OCR, cfg.models.ocr) in self._registry
+        if self._ocr.currentData() != self._shown_ocr or not known:
             cfg.models.ocr = self._ocr.currentData()
         cfg.models.restorer = self._restorer.currentText()
         cfg.providers.provider = self._provider.currentText()

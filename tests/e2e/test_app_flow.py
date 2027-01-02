@@ -350,6 +350,19 @@ def test_choosing_manga_ocr_in_settings_is_saved_as_its_id(qtbot, fake_keyring, 
     assert again.updated_config().models.ocr == "inksight_ocr"
 
 
+def test_settings_replaces_an_unknown_ocr_model_with_the_one_shown(
+        qtbot, fake_keyring, monkeypatch):
+    from image_translator.providers.ocr import InksightOCRProvider
+    from image_translator.registry.builtin import build_default_registry
+    from image_translator.ui.settings_dialog import SettingsDialog
+
+    monkeypatch.setattr(InksightOCRProvider, "is_installed", lambda: False)
+    config = AppConfig(models=ModelSelection(ocr="no_such_model"))
+    dialog = SettingsDialog(config, build_default_registry(), CPUBackend())
+    qtbot.addWidget(dialog)
+    assert dialog.updated_config().models.ocr == "manga_ocr"
+
+
 def test_settings_offers_big_lama_as_default_restorer(qtbot, fake_keyring):
     from image_translator.registry.builtin import build_default_registry
     from image_translator.ui.settings_dialog import SettingsDialog
